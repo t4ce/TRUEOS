@@ -479,7 +479,12 @@ fn render_ppgtt_pml4_phys() -> u64 {
     RENDER_PPGTT_PML4_PHYS.load(Ordering::Acquire)
 }
 
+// DECONSTRUCT AFTER THE CATCH: let the opt-in watchdog cancel just an indexed
+// texture that is still waiting to map. The caller unwinds its unpublished
+// allocation. An acquired mapping always runs to completion.
 pub(crate) fn map_render_ppgtt_range(gpu: u64, phys: u64, bytes: usize) -> bool {
+    use crate::gpu::render0_lock_watchdog::{self, TextureMap};
+
     // Render0 has one boot-lifetime PPGTT root.  Resident resources may be
     // created by Helio tasks on other CPU carriers while GuC is executing a
     // frame, so the page-table mutex alone is not sufficient: it only
@@ -487,7 +492,26 @@ pub(crate) fn map_render_ppgtt_range(gpu: u64, phys: u64, bytes: usize) -> bool 
     // RENDER_SUBMIT_RUNTIME is held from ring publication through the exact
     // saved-HEAD retirement proof. Taking it here therefore makes every PPGTT
     // mutation part of the same Render0 storage lease as submission.
-    let _render0_quiescent = RENDER_SUBMIT_RUNTIME.lock();
+    let mut map_probe = render0_lock_watchdog::texture_runtime_wait(TextureMap::Map);
+    let _render0_quiescent = if render0_lock_watchdog::RECOVER_AFTER_CATCH && map_probe.is_tracking() {
+        loop {
+            if !RENDER_SUBMIT_RUNTIME.is_locked()
+                && let Some(guard) = RENDER_SUBMIT_RUNTIME.try_lock()
+            {
+                break guard;
+            }
+            if map_probe.abort_requested()
+                || crate::gpu::render0_watchdog_runtime::recovery_active()
+            {
+                map_probe.record_abort();
+                return false;
+            }
+            core::hint::spin_loop();
+        }
+    } else {
+        RENDER_SUBMIT_RUNTIME.lock()
+    };
+    map_probe.acquired();
     let mut guard = RENDER_PPGTT.lock();
     let Some(ppgtt) = guard.as_mut() else {
         return false;
@@ -508,8 +532,14 @@ pub(crate) fn map_render_ppgtt_scanout_range(gpu: u64, phys: u64, bytes: usize) 
         .is_some()
 }
 
+// DECONSTRUCT AFTER THE CATCH: record an indexed texture unmap wait for
+// evidence. The watchdog can cancel a fresh map only.
 pub(crate) fn unmap_render_ppgtt_range(gpu: u64, bytes: usize) -> bool {
+    use crate::gpu::render0_lock_watchdog::{self, TextureMap};
+
+    let mut unmap_probe = render0_lock_watchdog::texture_runtime_wait(TextureMap::Unmap);
     let _render0_quiescent = RENDER_SUBMIT_RUNTIME.lock();
+    unmap_probe.acquired();
     let mut guard = RENDER_PPGTT.lock();
     let Some(ppgtt) = guard.as_mut() else {
         return false;

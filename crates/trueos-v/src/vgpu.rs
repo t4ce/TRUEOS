@@ -255,13 +255,19 @@ pub const INDEXED_DRAW_MSAA4: u32 = 1 << 6;
 /// Opt into 2× multisampling under the same single-draw contract as 4×.
 pub const INDEXED_DRAW_MSAA2: u32 = 1 << 7;
 pub const INDEXED_DRAW_MSAA_MASK: u32 = INDEXED_DRAW_MSAA2 | INDEXED_DRAW_MSAA4;
-pub const INDEXED_MSAA_MAX_WIDTH: u32 = 1280;
-pub const INDEXED_MSAA_MAX_HEIGHT: u32 = 720;
+pub const INDEXED_MSAA_MAX_WIDTH: u32 = 2560;
+pub const INDEXED_MSAA_MAX_HEIGHT: u32 = 1440;
+/// Admit a full 2560×1440 drawable within the per-axis limits.
+pub const INDEXED_MSAA_MAX_PIXELS: u32 = INDEXED_MSAA_MAX_WIDTH * INDEXED_MSAA_MAX_HEIGHT;
 pub const INDEXED_MSAA4_MAX_WIDTH: u32 = INDEXED_MSAA_MAX_WIDTH;
 pub const INDEXED_MSAA4_MAX_HEIGHT: u32 = INDEXED_MSAA_MAX_HEIGHT;
 
 pub const fn indexed_msaa_extent_supported(width: u32, height: u32) -> bool {
-    width != 0 && height != 0 && width <= INDEXED_MSAA_MAX_WIDTH && height <= INDEXED_MSAA_MAX_HEIGHT
+    width != 0
+        && height != 0
+        && width <= INDEXED_MSAA_MAX_WIDTH
+        && height <= INDEXED_MSAA_MAX_HEIGHT
+        && width * height <= INDEXED_MSAA_MAX_PIXELS
 }
 
 pub const fn indexed_msaa4_extent_supported(width: u32, height: u32) -> bool {
@@ -1592,13 +1598,22 @@ mod tests {
         assert!(!only_four.supports_indexed_msaa2());
         assert!(indexed_msaa_extent_supported(640, 560));
         assert!(indexed_msaa_extent_supported(1280, 720));
-        for extent in [[0, 560], [640, 0], [1281, 720], [1280, 721]] {
-            assert!(!indexed_msaa_extent_supported(extent[0], extent[1]));
+        for [width, height] in [[1280, 1440], [2560, 720], [1920, 1080], [2560, 1440]] {
+            assert!(indexed_msaa_extent_supported(width, height));
+            assert!(indexed_msaa4_extent_supported(width, height));
         }
-        assert_eq!(
-            indexed_msaa4_extent_supported(1280, 720),
-            indexed_msaa_extent_supported(1280, 720),
-        );
+        for [width, height] in [
+            [0, 560],
+            [640, 0],
+            [2561, 1440],
+            [2560, 1441],
+            [2561, 1],
+            [1, 1441],
+            [u32::MAX, u32::MAX],
+        ] {
+            assert!(!indexed_msaa_extent_supported(width, height));
+            assert!(!indexed_msaa4_extent_supported(width, height));
+        }
     }
 
     #[test]

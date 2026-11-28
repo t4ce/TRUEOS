@@ -167,6 +167,8 @@ fn reserve_warm_render_storage(
     }
 }
 
+// DECONSTRUCT AFTER THE CATCH: tie broker wait markers to the lifetime of
+// this exact Render0 runtime guard.
 fn submit_warm_render_batch(
     render_lease: &crate::gpu::executor::KernelContextLease,
     dev: crate::intel::Dev,
@@ -187,6 +189,7 @@ fn submit_warm_render_batch(
         return false;
     }
     let mut runtime = RENDER_SUBMIT_RUNTIME.lock();
+    let runtime_probe = crate::gpu::render0_lock_watchdog::render_runtime();
     let old_ring_tail_bytes = runtime.ring_tail_bytes;
     if runtime.context_initialized {
         let (saved, saved_head, wait_iters, wait_us) = wait_for_gen12_lrc_saved_head(
@@ -207,6 +210,7 @@ fn submit_warm_render_batch(
                 wait_us,
                 wait_iters,
             );
+            drop(runtime_probe);
             drop(runtime);
             let _ = crate::gpu::vgpu::isolate_kernel_context(render_client);
             return false;

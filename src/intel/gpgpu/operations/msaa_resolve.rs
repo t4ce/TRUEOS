@@ -1,10 +1,10 @@
 // Reuse the retired legacy resolve's reserved instruction address. The shader
 // bound here implements Gen12 Y0 MSS only, never the old Arc Tile64 layout.
 const RESOLVE_GEN12_Y0_MSAA_RGBA8_ADLS_GPU: u64 = 0x0D3C_0000;
-// The render context's color VA overlaps ParticleCraft in the compute PPGTT.
-// Alias the color backing into the gap below the UI4 producer arena.
-const DIRECT_RCS_MSAA_SOURCE_GPU: u64 = 0x1100_0000;
-const DIRECT_RCS_MSAA_SOURCE_MAX_BYTES: usize = 16 * 1024 * 1024;
+// Alias the color backing above both UI4 producer banks in the compute PPGTT.
+// Four Y0 color slices at 2560×1440 use 56.25 MiB.
+const DIRECT_RCS_MSAA_SOURCE_GPU: u64 = 0x7C00_0000;
+const DIRECT_RCS_MSAA_SOURCE_MAX_BYTES: usize = 64 * 1024 * 1024;
 const RESOLVE_GEN12_Y0_MSAA_RGBA8_ADLS_ARTIFACT: GpgpuKernelArtifact =
     GpgpuKernelArtifact::contracted(
         RESOLVE_GEN12_Y0_MSAA_RGBA8_KERNEL_NAME,
@@ -15,11 +15,11 @@ const RESOLVE_GEN12_Y0_MSAA_RGBA8_ADLS_ARTIFACT: GpgpuKernelArtifact =
 static RESOLVE_GEN12_Y0_MSAA_RGBA8_UPLOAD: Mutex<Option<UploadedKernelArtifact>> = Mutex::new(None);
 
 const _: () = {
-    assert!(DIRECT_RCS_GPU_VA_PARTICLE_CRAFT_LIMIT <= DIRECT_RCS_MSAA_SOURCE_GPU);
+    assert!(crate::r::ui_surface::UI_SURFACE_GPU_SPILL_LIMIT <= DIRECT_RCS_MSAA_SOURCE_GPU);
     assert!(DIRECT_RCS_MSAA_SOURCE_GPU.is_multiple_of(4096));
     assert!(
         DIRECT_RCS_MSAA_SOURCE_GPU + DIRECT_RCS_MSAA_SOURCE_MAX_BYTES as u64
-            <= crate::r::ui_surface::UI_SURFACE_GPU_BASE
+            <= DIRECT_RCS_PPGTT_LIMIT_BYTES
     );
     let contract = RESOLVE_GEN12_Y0_MSAA_RGBA8_ADLS_CPP_ABI_CONTRACT;
     assert!(matches!(contract.validate(), Ok(())));
@@ -272,6 +272,43 @@ fn direct_rcs_encode_gen12_y0_msaa_resolve(
 #[cfg(test)]
 mod gen12_y0_msaa_resolve_tests {
     use super::*;
+
+    #[test]
+    fn admitted_full_panel_targets_fit_the_resolve_source_alias() {
+        use v::vgpu::{INDEXED_MSAA_MAX_HEIGHT, INDEXED_MSAA_MAX_PIXELS, INDEXED_MSAA_MAX_WIDTH};
+
+        for width in 1..=INDEXED_MSAA_MAX_WIDTH {
+            let height = (INDEXED_MSAA_MAX_PIXELS / width).min(INDEXED_MSAA_MAX_HEIGHT);
+            let pitch = (width * 4).next_multiple_of(128);
+            let rows = height.next_multiple_of(32);
+            let slice_bytes = pitch * rows;
+            let bytes = slice_bytes as usize * 4;
+            let src = GpgpuRgba8Surface::new(
+                0x1000_0000,
+                DIRECT_RCS_MSAA_SOURCE_GPU,
+                bytes,
+                width,
+                height,
+                pitch,
+            )
+            .unwrap();
+            let dst = GpgpuRgba8Surface::new(
+                0x2000_0000,
+                crate::r::ui_surface::UI_SURFACE_GPU_SPILL_BASE,
+                (pitch * height) as usize,
+                width,
+                height,
+                pitch,
+            )
+            .unwrap();
+            assert_eq!(
+                gen12_y0_msaa_source_layout(src, rows, dst, 4),
+                Some((slice_bytes, bytes)),
+                "{width}x{height} needs {bytes} bytes for four samples",
+            );
+            assert!(fill_rect_2d_dispatch(width, height).is_some());
+        }
+    }
 
     #[test]
     fn admits_two_or_four_separate_y0_color_slices_and_a_linear_output() {

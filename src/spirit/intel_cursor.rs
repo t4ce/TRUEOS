@@ -331,6 +331,61 @@ pub(super) fn spirit_cursor_draw_solid_circle(
     Ok(())
 }
 
+// DECONSTRUCT AFTER THE CATCH: preserve the visible cursor and add a 64-pixel red fault marker to its CPU-owned back buffer.
+pub(super) fn spirit_cursor_draw_watchdog_marker(
+    access: SpiritCursorSurfaceAccess,
+) -> Result<(), SpiritCursorError> {
+    let surface = registered_surface(access)?;
+    let channel = channel_index(access.channel)?;
+    let front = {
+        let state = SPIRIT_CURSOR_STATE.lock();
+        let channel = &state.channels[channel];
+        if channel.pending.is_some() || channel.front == Some(access.surface) {
+            return Err(SpiritCursorError::FlipPending);
+        }
+        channel
+            .front
+            .filter(|_| channel.visible)
+            .and_then(|index| channel.surfaces[index as usize])
+    };
+    // Both mappings last for the boot. The cursor worker owns the write lease
+    // and is the only task that can change which frame is live on this channel.
+    let pixels = unsafe { core::slice::from_raw_parts_mut(surface.virt, surface.byte_len) };
+    if let Some(front) = front.filter(|front| front.byte_len == surface.byte_len) {
+        crate::intel::dma_flush(front.virt, front.byte_len);
+        pixels.copy_from_slice(unsafe { core::slice::from_raw_parts(front.virt, front.byte_len) });
+    } else {
+        pixels.fill(0);
+    }
+    draw_watchdog_circle(pixels, surface.width, surface.height, surface.pitch_bytes);
+    Ok(())
+}
+
+// DECONSTRUCT AFTER THE CATCH: use opaque premultiplied BGRA for the red disk.
+fn draw_watchdog_circle(pixels: &mut [u8], width: u32, height: u32, pitch_bytes: u32) {
+    const DIAMETER: usize = 64;
+    const DIAMETER_I32: i32 = DIAMETER as i32;
+    let top = (height as usize - DIAMETER) / 2;
+    let left_bytes = ((width as usize - DIAMETER) / 2) * 4;
+    for (y, row) in pixels
+        .chunks_exact_mut(pitch_bytes as usize)
+        .skip(top)
+        .take(DIAMETER)
+        .enumerate()
+    {
+        let dy = 2 * y as i32 + 1 - DIAMETER_I32;
+        for (x, pixel) in row[left_bytes..left_bytes + DIAMETER * 4]
+            .chunks_exact_mut(4)
+            .enumerate()
+        {
+            let dx = 2 * x as i32 + 1 - DIAMETER_I32;
+            if dx * dx + dy * dy <= DIAMETER_I32 * DIAMETER_I32 {
+                pixel.copy_from_slice(&[0, 0, 255, 255]);
+            }
+        }
+    }
+}
+
 pub(super) fn spirit_cursor_flush_cpu(
     access: SpiritCursorSurfaceAccess,
 ) -> Result<(), SpiritCursorError> {

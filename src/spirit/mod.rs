@@ -299,6 +299,8 @@ enum SpiritFrameProducer {
     External,
     Lilly,
     GpuLogger(u64),
+    // DECONSTRUCT AFTER THE CATCH: distinguish the fault marker from a normal frame.
+    WatchdogMarker,
 }
 
 impl QueuedFrame {
@@ -425,6 +427,7 @@ pub(crate) fn acquire_frame(
     acquire_frame_for(id, required, SpiritFrameProducer::External)
 }
 
+// DECONSTRUCT AFTER THE CATCH: reserve the cursor plane for the final fault marker once latched.
 fn acquire_frame_for(
     id: SpiritFenceId,
     required: SpiritBarrierSet,
@@ -435,7 +438,11 @@ fn acquire_frame_for(
     }
 
     let mut mailbox = MAILBOXES[id.index()].lock();
-    if mailbox.pending.is_some() || mailbox.rearming {
+    if mailbox.pending.is_some()
+        || mailbox.rearming
+        || (producer != SpiritFrameProducer::WatchdogMarker
+            && crate::gpu::render0_watchdog_runtime::marker_visible())
+    {
         return Err(SpiritSubmitError::Busy);
     }
     let surface = intel_cursor::spirit_cursor_back_surface(id.0).map_err(map_cursor_error)?;
@@ -558,6 +565,18 @@ fn submit_lilly_frame(
         release_cpu(lease)?;
         Ok(lease)
     })();
+    if result.is_err() {
+        cancel_pending(lease);
+    }
+    result
+}
+
+// DECONSTRUCT AFTER THE CATCH: author the red marker through an ordinary CPU cursor lease.
+fn submit_watchdog_marker(id: SpiritFenceId) -> Result<(), SpiritSubmitError> {
+    let lease = acquire_frame_for(id, SpiritBarrierSet::CPU, SpiritFrameProducer::WatchdogMarker)?;
+    let result = intel_cursor::spirit_cursor_draw_watchdog_marker(lease.surface)
+        .map_err(map_cursor_error)
+        .and_then(|()| release_cpu(lease));
     if result.is_err() {
         cancel_pending(lease);
     }
@@ -1155,6 +1174,7 @@ async fn bound_spirit_fence(worker_index: u8) -> SpiritFenceId {
     }
 }
 
+// DECONSTRUCT AFTER THE CATCH: let AP1 show and hold the marker through its existing cursor flip.
 async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
     if !id.is_active() {
         return;
@@ -1192,9 +1212,14 @@ async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
     let mut gpu_logger_frames = 0u64;
     loop {
         let package_now = Instant::now();
-        let gpu_logger_snapshot = gpu_logger::active_snapshot();
-        match (gpu_logger_pause_started, gpu_logger_snapshot) {
-            (None, Some(snapshot)) => {
+        let watchdog_marker_requested = crate::gpu::render0_watchdog_runtime::marker_visible();
+        let gpu_logger_snapshot = if watchdog_marker_requested {
+            None
+        } else {
+            gpu_logger::active_snapshot()
+        };
+        match (watchdog_marker_requested, gpu_logger_pause_started, gpu_logger_snapshot) {
+            (false, None, Some(snapshot)) => {
                 gpu_logger_pause_started = Some(package_now);
                 gpu_logger_next_deadline = package_now;
                 gpu_logger_cadence_phase = 0;
@@ -1207,7 +1232,7 @@ async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
                     snapshot.remaining_ms,
                 );
             }
-            (Some(paused_at), None) => {
+            (false, Some(paused_at), None) => {
                 let paused = package_now.saturating_duration_since(paused_at);
                 codex_handoff::shift_deadlines(paused.as_millis());
                 if id == SpiritFenceId::FENCE_0 {
@@ -1227,7 +1252,8 @@ async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
             }
             _ => {}
         }
-        if gpu_logger_snapshot.is_none()
+        if !watchdog_marker_requested
+            && gpu_logger_snapshot.is_none()
             && id == SpiritFenceId::FENCE_0
             && package_now >= package_next_boundary
         {
@@ -1257,6 +1283,11 @@ async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
         if let Some(mut active) = inflight {
             match intel_cursor::spirit_cursor_poll(active.flip) {
                 Ok(intel_cursor::SpiritCursorFlipState::Visible { ctl, base, live }) => {
+                    if active.frame.producer == SpiritFrameProducer::WatchdogMarker {
+                        complete_frame(active.frame.lease);
+                        crate::gpu::render0_watchdog_runtime::mark_presented();
+                        return;
+                    }
                     bringup_diag::display(id, true, active.polls, ctl, base, live);
                     if active.completes_fence {
                         complete_frame(active.frame.lease);
@@ -1490,6 +1521,12 @@ async fn spirit_cursor_worker_loop(id: SpiritFenceId) {
         };
 
         let Some((frame, completes_fence)) = candidate else {
+            if watchdog_marker_requested {
+                if submit_watchdog_marker(id).is_err() {
+                    Timer::after(Duration::from_millis(SPIRIT_RETRY_MS)).await;
+                }
+                continue;
+            }
             if let Some(snapshot) = gpu_logger_snapshot {
                 if Instant::now() < gpu_logger_next_deadline {
                     Timer::at(gpu_logger_next_deadline).await;

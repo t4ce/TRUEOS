@@ -576,6 +576,8 @@ fn spawn_gpu_fault_containment(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_spawner| crate::gpu::vgpu::gpu_fault_containment_task())
 }
 
+// DECONSTRUCT AFTER THE CATCH: put the temporary lock observer on Spirit's
+// AP1 executor so it runs independently of BSP and the render workers.
 fn spawn_trueos_spirit_workers(spawner: Spawner) -> SpawnAttempt {
     let _ = spawner;
     let Some(ap1_spawner) = crate::workers::ui_service_spawner() else {
@@ -618,6 +620,13 @@ fn spawn_trueos_spirit_workers(spawner: Spawner) -> SpawnAttempt {
     if spawned_combos == 0 {
         SpawnAttempt::Skipped
     } else {
+        if crate::gpu::render0_lock_watchdog::ENABLED {
+            match crate::gpu::render0_watchdog_runtime::monitor() {
+                Ok(token) => ap1_spawner.spawn(token),
+                Err(error) => crate::log_error!(target: "service";
+                    "render0-watchdog: observer spawn failed error={error:?}\n"),
+            }
+        }
         match crate::spirit::spirit_window_selection_task() {
             Ok(token) => ap1_spawner.spawn(token),
             Err(error) => {

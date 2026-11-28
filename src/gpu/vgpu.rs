@@ -3512,6 +3512,8 @@ fn record_cloud_draw_times(extent: (u32, u32), phases: [u64; 5], total_ns: u64) 
 /// Resolve one bounded WGPU indexed draw into the existing authenticated
 /// Render frontier. The broker understands only byte layouts, opaque handles,
 /// and the admitted shader-package interface.
+/// DECONSTRUCT AFTER THE CATCH: mark texture staging under BROKER and report
+/// a watchdog-cancelled, unpublished mapping as retryable draw backpressure.
 pub(crate) fn submit_ui4_indexed_draw(
     principal: Principal,
     device_handle: DeviceHandle,
@@ -3902,6 +3904,12 @@ pub(crate) fn submit_ui4_indexed_draw(
                 if let Some(cached) = cached {
                     Some(cached)
                 } else {
+                    let texture_probe = super::render0_lock_watchdog::indexed_texture(
+                        match principal {
+                            Principal::HullGuest(vm) => Some(vm),
+                            _ => None,
+                        },
+                    );
                     let released =
                         release_sampled_buffer(lookup_buffer_mut(device, draw.sampled_texture)?)?;
                     device.memory_used = device.memory_used.saturating_sub(released);
@@ -3945,6 +3953,9 @@ pub(crate) fn submit_ui4_indexed_draw(
                             texture_bytes,
                         )
                         .map_err(|reason| {
+                            if texture_probe.map_aborted() {
+                                return VgpuError::Busy;
+                            }
                             crate::log_warn!(target: "vgpu";
                                 "vgpu-indexed: resource-failed resource=texture reason={} bytes={} shape={}x{}\n",
                                 reason, texture_bytes.len(), draw.texture_width, draw.texture_height);
@@ -6968,6 +6979,8 @@ pub(crate) fn kernel_point_status(
 
 /// Admit one already-prepared kernel LRC through its privileged virtual
 /// device, then through the physical GuC scheduler.
+/// DECONSTRUCT AFTER THE CATCH: mark Render0's opposite lock order at the
+/// broker acquisition, before the context can reach GuC.
 pub(crate) fn submit_kernel_context(
     client: KernelClient,
     descriptor: PhysicalContextDescriptor,
@@ -6976,7 +6989,11 @@ pub(crate) fn submit_kernel_context(
         return Err(VgpuError::PermissionDenied);
     }
     let physical = require_physical()?;
+    let mut render_probe = super::render0_lock_watchdog::render_broker_wait(
+        super::render0_lock_watchdog::RenderBroker::Submit,
+    );
     let mut broker = BROKER.lock();
+    render_probe.acquired();
 
     // GuC's registration key includes the engine, but HWLRCA is still a global
     // graphics address naming physical context backing. Reject another broker
@@ -7354,12 +7371,18 @@ pub(crate) fn quarantine_picasso_carrier(lease: crate::intel::render::PicassoCar
 
 /// Retire one exact serialized kernel submission after its hardware
 /// marker/fence has been observed (or has definitively failed).
+/// DECONSTRUCT AFTER THE CATCH: distinguish waiting to retire from waiting
+/// to submit even when GPU work has already completed.
 pub(crate) fn complete_kernel_submission(
     client: KernelClient,
     point: TimelinePoint,
     completed: bool,
 ) -> Option<TimelinePoint> {
+    let mut render_probe = super::render0_lock_watchdog::render_broker_wait(
+        super::render0_lock_watchdog::RenderBroker::Retire,
+    );
     let mut broker = BROKER.lock();
+    render_probe.acquired();
     let principal = client.principal();
     let (_, device) = find_device_mut_by_principal(&mut broker, principal)?;
     let queue_handle = find_queue_by_class(device, client.queue_class())?;
@@ -7432,9 +7455,15 @@ pub(crate) struct KernelClientIsolation {
 /// Successful GuC context destruction disables scheduling before
 /// deregistration. Failed destructions remain bound in the lost virtual device
 /// so their IDs and backing storage cannot be reused unsafely.
+/// DECONSTRUCT AFTER THE CATCH: detect the same Render0 lock order when a
+/// failed submission enters containment.
 pub(crate) fn isolate_kernel_context(client: KernelClient) -> KernelClientIsolation {
     let physical = physical_device();
+    let mut render_probe = super::render0_lock_watchdog::render_broker_wait(
+        super::render0_lock_watchdog::RenderBroker::Isolate,
+    );
     let mut broker = BROKER.lock();
+    render_probe.acquired();
     let Some((handle, _)) = find_device_by_principal(&broker, client.principal()) else {
         // Isolation can race the interval after executor reservation but before
         // the first broker device is published. Fence that client in the
@@ -7754,6 +7783,8 @@ fn finish_physical_gpu_fault_service(result: PhysicalFaultServiceResult) {
     }
 }
 
+// DECONSTRUCT AFTER THE CATCH: record whether the BSP also reaches the
+// broker wait, since it shares its executor with networking and TCP logs.
 fn service_physical_gpu_faults_once() {
     let Some(physical) = physical_device() else {
         return;
@@ -7761,10 +7792,13 @@ fn service_physical_gpu_faults_once() {
     // Canonical ownership order is BROKER -> physical/GuC. Holding the broker
     // across snapshot, classification, and acknowledgement prevents any CPU
     // from beginning a new lease in the middle of fault attribution.
+    let mut fault_probe = super::render0_lock_watchdog::fault_broker_wait();
     let mut broker = BROKER.lock();
+    fault_probe.acquired();
     let mut result = PhysicalFaultServiceResult::default();
     service_physical_gpu_faults_locked(&mut broker, physical, &mut result);
     drop(broker);
+    drop(fault_probe);
     finish_physical_gpu_fault_service(result);
 }
 
