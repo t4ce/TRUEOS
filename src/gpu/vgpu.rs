@@ -3835,22 +3835,20 @@ pub(crate) fn submit_ui4_indexed_draw(
                     unsafe { vertex_virt.add(draw.vertex_offset) },
                     vertex_end - draw.vertex_offset,
                 );
+                let attribute_bytes = if figure {
+                    8
+                } else if textured {
+                    20
+                } else {
+                    12
+                };
                 let mut vertices = Vec::with_capacity(vertex_count);
                 for vertex in 0..vertex_count {
                     let start = draw.vertex_offset + vertex * vertex_stride + position_offset;
-                    let attribute_bytes = if figure {
-                        8
-                    } else if voxy {
-                        32
-                    } else if textured {
-                        20
-                    } else {
-                        12
-                    };
                     let raw = unsafe {
                         core::slice::from_raw_parts(vertex_virt.add(start), attribute_bytes)
                     };
-                    let mut attributes = [0.0; 16];
+                    let mut attributes = [0.0; 5];
                     for (component, bytes) in attributes.iter_mut().zip(raw.chunks_exact(4)) {
                         *component = f32::from_le_bytes(bytes.try_into().unwrap());
                     }
@@ -3996,11 +3994,7 @@ pub(crate) fn submit_ui4_indexed_draw(
             }
         };
         if figure_state.is_none() && voxy_camera.is_none() {
-            let legacy = vertices
-                .iter()
-                .map(|v| [v[0], v[1], v[2], v[3], v[4]])
-                .collect::<Vec<_>>();
-            canonicalize_ui4_single_indexed_winding(&legacy, &mut indices, draw.topology);
+            canonicalize_ui4_single_indexed_winding(&vertices, &mut indices, draw.topology);
         }
         device.voxy_stream_in_flight = voxy_camera.is_some() || figure_state.is_some();
         if device.voxy_stream_in_flight {
@@ -4036,7 +4030,7 @@ pub(crate) fn submit_ui4_indexed_draw(
     let first_vertex: Option<&[f32]> = if let Some(update) = &voxy_update {
         update.first_vertex.as_ref().map(|vertex| &vertex[..])
     } else {
-        vertices.first().map(|vertex| &vertex[..8])
+        vertices.first().map(|vertex| &vertex[..])
     };
 
     let timing_prepared = crate::chronos::monotonic_nanos();
@@ -4101,10 +4095,7 @@ pub(crate) fn submit_ui4_indexed_draw(
             crate::intel::render::create_resident_voxy_figure_mesh(&packed, &indices, state)
         } else if sampled_texture.is_some() && !geometry_clear {
             crate::intel::render::create_resident_textured_indexed_mesh(
-                &vertices
-                    .iter()
-                    .map(|v| [v[0], v[1], v[2], v[3], v[4]])
-                    .collect::<Vec<_>>(),
+                &vertices,
                 &indices,
                 draw.topology,
             )
