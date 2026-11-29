@@ -154,6 +154,8 @@ impl DeviceInfo {
     pub const FLAG_INDEXED_MSAA4: u32 = 1 << 2;
     /// The physical adapter supports the opt-in indexed 2× MSAA path.
     pub const FLAG_INDEXED_MSAA2: u32 = 1 << 3;
+    /// The device can reuse native resources across indexed draws.
+    pub const FLAG_INDEXED_STREAM_RESOURCES: u32 = 1 << 4;
 
     pub const fn is_lost(self) -> bool {
         self.flags & Self::FLAG_LOST != 0
@@ -169,6 +171,10 @@ impl DeviceInfo {
 
     pub const fn supports_indexed_msaa2(self) -> bool {
         self.flags & Self::FLAG_INDEXED_MSAA2 != 0
+    }
+
+    pub const fn supports_indexed_stream_resources(self) -> bool {
+        self.flags & Self::FLAG_INDEXED_STREAM_RESOURCES != 0
     }
 }
 
@@ -277,6 +283,9 @@ pub const fn indexed_msaa4_extent_supported(width: u32, height: u32) -> bool {
 /// GL comparison ordinal (NEVER through ALWAYS), not an Intel packet encoding.
 pub const INDEXED_DRAW_DEPTH_COMPARE_SHIFT: u32 = 8;
 pub const INDEXED_DRAW_DEPTH_COMPARE_MASK: u32 = 7 << INDEXED_DRAW_DEPTH_COMPARE_SHIFT;
+/// Reuse native resources for a standalone textured triangle draw that clears
+/// color and uses transient depth. Requires indexed stream resource support.
+pub const INDEXED_DRAW_STREAM_RESOURCES: u32 = 1 << 11;
 pub const INDEXED_DRAW_FLAGS_ALL: u32 = INDEXED_DRAW_LOAD_COLOR
     | INDEXED_DRAW_DRAWABLE_DEPTH
     | INDEXED_DRAW_DEPTH_TEST
@@ -284,9 +293,16 @@ pub const INDEXED_DRAW_FLAGS_ALL: u32 = INDEXED_DRAW_LOAD_COLOR
     | INDEXED_DRAW_CLEAR_DEPTH
     | INDEXED_DRAW_DEPTH_COMPARE_MASK
     | INDEXED_DRAW_GEOMETRY_CLEAR
-    | INDEXED_DRAW_MSAA_MASK;
+    | INDEXED_DRAW_MSAA_MASK
+    | INDEXED_DRAW_STREAM_RESOURCES;
 
 pub const fn indexed_draw_flags_valid(flags: u32) -> bool {
+    if flags & INDEXED_DRAW_STREAM_RESOURCES != 0 {
+        return matches!(
+            flags & !INDEXED_DRAW_STREAM_RESOURCES,
+            0 | INDEXED_DRAW_MSAA2 | INDEXED_DRAW_MSAA4
+        );
+    }
     if flags & INDEXED_DRAW_MSAA_MASK != 0 {
         return matches!(flags, INDEXED_DRAW_MSAA2 | INDEXED_DRAW_MSAA4);
     }
@@ -1578,6 +1594,28 @@ mod tests {
                 assert!(!indexed_draw_flags_valid(flag | incompatible));
             }
         }
+    }
+
+    #[test]
+    fn indexed_stream_resources_accepts_only_standalone_sample_modes() {
+        assert!(!DeviceInfo::default().supports_indexed_stream_resources());
+        assert!(
+            DeviceInfo {
+                flags: DeviceInfo::FLAG_INDEXED_STREAM_RESOURCES,
+                ..DeviceInfo::default()
+            }
+            .supports_indexed_stream_resources()
+        );
+        let flag = INDEXED_DRAW_STREAM_RESOURCES;
+        assert!(indexed_draw_flags_valid(flag));
+        assert!(indexed_draw_flags_valid(flag | INDEXED_DRAW_MSAA2));
+        assert!(indexed_draw_flags_valid(flag | INDEXED_DRAW_MSAA4));
+        assert!(!indexed_draw_flags_valid(
+            flag | INDEXED_DRAW_MSAA2 | INDEXED_DRAW_MSAA4
+        ));
+        assert!(!indexed_draw_flags_valid(flag | INDEXED_DRAW_LOAD_COLOR));
+        assert!(!indexed_draw_flags_valid(flag | INDEXED_DRAW_DRAWABLE_DEPTH));
+        assert!(!indexed_draw_flags_valid(flag | INDEXED_DRAW_GEOMETRY_CLEAR));
     }
 
     #[test]

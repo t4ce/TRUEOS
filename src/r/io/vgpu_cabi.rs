@@ -131,6 +131,12 @@ pub(crate) fn broker_device_info(
                 v::vgpu::DeviceInfo::FLAG_INDEXED_MSAA2
             } else {
                 0
+            }) | (if info.capabilities.contains(Capabilities::RENDER)
+                && info.capabilities.contains(Capabilities::PRESENT)
+            {
+                v::vgpu::DeviceInfo::FLAG_INDEXED_STREAM_RESOURCES
+            } else {
+                0
             }),
             reserved: 0,
         })
@@ -413,13 +419,16 @@ pub(crate) fn broker_ui4_indexed_submit(
             sampler_flags: draw.sampler_flags,
             load_color: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
             retain_texture: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
+            stream_resources: draw.texture_reserved & v::vgpu::INDEXED_DRAW_STREAM_RESOURCES != 0,
             sample_count: match draw.texture_reserved & v::vgpu::INDEXED_DRAW_MSAA_MASK {
                 v::vgpu::INDEXED_DRAW_MSAA2 => 2,
                 v::vgpu::INDEXED_DRAW_MSAA4 => 4,
                 _ => 1,
             },
             depth_flags: draw.texture_reserved
-                & !(v::vgpu::INDEXED_DRAW_LOAD_COLOR | v::vgpu::INDEXED_DRAW_MSAA_MASK),
+                & !(v::vgpu::INDEXED_DRAW_LOAD_COLOR
+                    | v::vgpu::INDEXED_DRAW_MSAA_MASK
+                    | v::vgpu::INDEXED_DRAW_STREAM_RESOURCES),
         },
     )
     .map_err(|error| {

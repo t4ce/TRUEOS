@@ -1017,10 +1017,122 @@ pub(crate) fn create_resident_textured_indexed_mesh(
     )
 }
 
+/// Charge the page-rounded backing, including the indirect draw record.
+pub(crate) fn resident_streaming_textured_indexed_mesh_storage_bytes(
+    vertex_capacity: usize,
+    index_capacity: usize,
+) -> Option<usize> {
+    resident_triangle_mesh_layout::<[f32; 5]>(vertex_capacity, index_capacity)
+        .map(|(_, _, bytes)| bytes)
+}
+
+pub(crate) fn create_resident_streaming_textured_indexed_mesh(
+    vertices: &[[f32; 5]],
+    indices: &[u32],
+    topology: ResidentScenePrimitiveTopology,
+    vertex_capacity: usize,
+    index_capacity: usize,
+) -> Result<ResidentTriangleMesh, &'static str> {
+    validate_resident_textured_mesh_shape(vertices, indices, topology)?;
+    create_resident_triangle_mesh_typed_with_capacity(
+        vertices,
+        indices,
+        TriangleVertexFormat::PosUv,
+        None,
+        vertex_capacity,
+        index_capacity,
+    )
+}
+
+pub(crate) fn resident_streaming_textured_indexed_mesh_fits(
+    mesh: &ResidentTriangleMesh,
+    vertex_count: usize,
+    index_count: usize,
+) -> bool {
+    resident_textured_mesh_payload_layout(mesh, vertex_count, index_count).is_some()
+}
+
+fn resident_textured_mesh_payload_layout(
+    mesh: &ResidentTriangleMesh,
+    vertex_count: usize,
+    index_count: usize,
+) -> Option<(usize, usize, usize)> {
+    let index_offset = usize::try_from(mesh.index_gpu_addr.checked_sub(mesh.gpu_base)?).ok()?;
+    let vertex_bytes = resident_mesh_payload_bytes::<[f32; 5]>(vertex_count)?;
+    let index_bytes = resident_mesh_payload_bytes::<u32>(index_count)?;
+    (mesh.vertex_format == TriangleVertexFormat::PosUv
+        && mesh.vertex_stride as usize == core::mem::size_of::<[f32; 5]>()
+        && mesh.carrier.is_none()
+        && !mesh.storage_virt.is_null()
+        && mesh.storage_virt.cast::<u32>().is_aligned()
+        && mesh.vertex_gpu_addr == mesh.gpu_base
+        && index_offset.is_multiple_of(64)
+        && vertex_bytes <= index_offset
+        && index_offset.checked_add(index_bytes)? <= mesh.indirect_args_offset
+        && mesh.indirect_args_offset.is_multiple_of(64)
+        && mesh.indirect_args_offset.checked_add(DRAW_INDEXED_INDIRECT_BYTES)? <= mesh.storage_bytes
+        && mesh.gpu_base.checked_add(mesh.indirect_args_offset as u64)? == mesh.indirect_args_gpu_addr)
+        .then_some((index_offset, vertex_bytes, index_bytes))
+}
+
+fn resident_mesh_payload_bytes<T>(count: usize) -> Option<usize> {
+    let bytes = count.checked_mul(core::mem::size_of::<T>())?;
+    (bytes <= u32::MAX as usize).then_some(bytes)
+}
+
+/// Update mapped geometry after the caller has proved exact retirement of
+/// every previous draw using this allocation. The caller owns the mesh
+/// through the next submission and retains it if retirement is uncertain.
+pub(crate) fn update_resident_streaming_textured_indexed_mesh(
+    mesh: &mut ResidentTriangleMesh,
+    vertices: &[[f32; 5]],
+    indices: &[u32],
+    topology: ResidentScenePrimitiveTopology,
+) -> Result<(), &'static str> {
+    validate_resident_textured_mesh_shape(vertices, indices, topology)?;
+    let (index_offset, vertex_bytes, index_bytes) =
+        resident_textured_mesh_payload_layout(mesh, vertices.len(), indices.len())
+            .ok_or("resident-textured-stream-capacity")?;
+    let index_count = indices.len() as u32;
+
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            vertices.as_ptr().cast::<u8>(),
+            mesh.storage_virt,
+            vertex_bytes,
+        );
+        crate::intel::dma_flush(mesh.storage_virt, vertex_bytes);
+
+        // Drawing never writes the IB. Keep it untouched while the winding and
+        // index plan match the previous payload.
+        let index_target = mesh.storage_virt.add(index_offset).cast::<u32>();
+        if core::slice::from_raw_parts(index_target, indices.len()) != indices {
+            core::ptr::copy_nonoverlapping(indices.as_ptr(), index_target, indices.len());
+            crate::intel::dma_flush(index_target.cast::<u8>(), index_bytes);
+        }
+        if mesh.index_count != index_count {
+            let indirect_target = mesh.storage_virt.add(mesh.indirect_args_offset);
+            core::ptr::copy_nonoverlapping(
+                index_count.to_le_bytes().as_ptr(),
+                indirect_target,
+                core::mem::size_of::<u32>(),
+            );
+            crate::intel::dma_flush(indirect_target, core::mem::size_of::<u32>());
+        }
+    }
+    mesh.vertex_count = vertices.len() as u32;
+    mesh.vertex_bytes = vertex_bytes as u32;
+    mesh.index_count = index_count;
+    mesh.index_bytes = index_bytes as u32;
+    Ok(())
+}
+
 #[cfg(test)]
 mod resident_textured_mesh_shape_tests {
     use super::{
-        ResidentScenePrimitiveTopology as Topology, validate_resident_textured_mesh_shape,
+        ResidentScenePrimitiveTopology as Topology, ResidentTriangleMesh, TriangleVertexFormat,
+        resident_streaming_textured_indexed_mesh_fits, resident_triangle_mesh_layout,
+        update_resident_streaming_textured_indexed_mesh, validate_resident_textured_mesh_shape,
     };
 
     const VERTICES: [[f32; 5]; 4] = [
@@ -1077,6 +1189,74 @@ mod resident_textured_mesh_shape_tests {
         );
         assert!(validate_resident_textured_mesh_shape(&VERTICES, &[], Topology::QuadList).is_err());
     }
+
+    #[test]
+    fn streaming_mesh_updates_active_bounds_and_indirect_count_without_moving_storage() {
+        let (index_offset, indirect_offset, bytes) =
+            resident_triangle_mesh_layout::<[f32; 5]>(8, 24).unwrap();
+        let mut storage = vec![0u32; bytes / 4];
+        storage[indirect_offset / 4 + 1] = 1;
+        let gpu_base = 0x2000_0000;
+        let mut mesh = ResidentTriangleMesh {
+            storage_phys: 0,
+            storage_virt: storage.as_mut_ptr().cast(),
+            storage_bytes: bytes,
+            gpu_base,
+            vertex_gpu_addr: gpu_base,
+            vertex_count: 0,
+            vertex_bytes: 0,
+            vertex_stride: 20,
+            vertex_format: TriangleVertexFormat::PosUv,
+            index_gpu_addr: gpu_base + index_offset as u64,
+            index_count: 0,
+            index_bytes: 0,
+            indirect_args_gpu_addr: gpu_base + indirect_offset as u64,
+            indirect_args_offset: indirect_offset,
+            carrier: None,
+        };
+        let expanded = [0, 1, 2, 0, 2, 3];
+        for (vertices, indices) in [
+            (&VERTICES[..], &expanded[..]),
+            (&VERTICES[..3], &expanded[..3]),
+            (&VERTICES[..], &expanded[..]),
+        ] {
+            assert!(resident_streaming_textured_indexed_mesh_fits(
+                &mesh,
+                vertices.len(),
+                indices.len(),
+            ));
+            update_resident_streaming_textured_indexed_mesh(
+                &mut mesh,
+                vertices,
+                indices,
+                Topology::TriangleList,
+            )
+            .unwrap();
+            assert_eq!(mesh.vertex_count as usize, vertices.len());
+            assert_eq!(mesh.vertex_bytes as usize, core::mem::size_of_val(vertices));
+            assert_eq!(mesh.index_count as usize, indices.len());
+            assert_eq!(mesh.index_bytes as usize, core::mem::size_of_val(indices));
+            assert_eq!(mesh.index_gpu_addr, gpu_base + index_offset as u64);
+            assert_eq!(mesh.indirect_args_gpu_addr, gpu_base + indirect_offset as u64);
+            assert_eq!(&storage[index_offset / 4..][..indices.len()], indices);
+            assert_eq!(
+                &storage[indirect_offset / 4..][..5],
+                &[indices.len() as u32, 1, 0, 0, 0],
+            );
+        }
+
+        assert!(!resident_streaming_textured_indexed_mesh_fits(&mesh, 32, 6));
+        let previous = storage.clone();
+        assert!(update_resident_streaming_textured_indexed_mesh(
+            &mut mesh,
+            &VERTICES[..3],
+            &expanded,
+            Topology::TriangleList,
+        )
+        .is_err());
+        assert_eq!(storage, previous);
+        assert_eq!((mesh.vertex_count, mesh.index_count), (4, 6));
+    }
 }
 
 pub(crate) fn create_picasso_resident_indexed_mesh(
@@ -1111,6 +1291,43 @@ fn create_resident_triangle_mesh_typed<T: Copy>(
     vertex_format: TriangleVertexFormat,
     carrier: Option<PicassoCarrierLease>,
 ) -> Result<ResidentTriangleMesh, &'static str> {
+    create_resident_triangle_mesh_typed_with_capacity(
+        draw_vertices,
+        draw_indices,
+        vertex_format,
+        carrier,
+        draw_vertices.len(),
+        draw_indices.len(),
+    )
+}
+
+fn resident_triangle_mesh_layout<T>(
+    vertex_capacity: usize,
+    index_capacity: usize,
+) -> Option<(usize, usize, usize)> {
+    let vertex_bytes = resident_mesh_payload_bytes::<T>(vertex_capacity)?;
+    let index_offset = crate::intel::align_up(vertex_bytes, 64)?;
+    let index_bytes = resident_mesh_payload_bytes::<u32>(index_capacity)?;
+    let index_end = index_offset.checked_add(index_bytes)?;
+    // Keep Helio's standard 20-byte indexed-indirect record in the same
+    // stable PPGTT allocation as the geometry it addresses.
+    let indirect_args_offset = crate::intel::align_up(index_end, 64)?;
+    let used_bytes = indirect_args_offset.checked_add(DRAW_INDEXED_INDIRECT_BYTES)?;
+    let storage_bytes = crate::intel::align_up(used_bytes, 4096)?;
+    Some((index_offset, indirect_args_offset, storage_bytes))
+}
+
+fn create_resident_triangle_mesh_typed_with_capacity<T: Copy>(
+    draw_vertices: &[T],
+    draw_indices: &[u32],
+    vertex_format: TriangleVertexFormat,
+    carrier: Option<PicassoCarrierLease>,
+    vertex_capacity: usize,
+    index_capacity: usize,
+) -> Result<ResidentTriangleMesh, &'static str> {
+    if draw_vertices.len() > vertex_capacity || draw_indices.len() > index_capacity {
+        return Err("resident-triangle-capacity");
+    }
     if crate::intel::claimed_device().is_none() {
         return Err("no-device");
     }
@@ -1121,38 +1338,21 @@ fn create_resident_triangle_mesh_typed<T: Copy>(
         }
     }
 
-    let vertex_bytes = draw_vertices
-        .len()
-        .checked_mul(core::mem::size_of::<T>())
-        .ok_or("resident-triangle-bytes")?;
-    let index_offset = crate::intel::align_up(vertex_bytes, 64).ok_or("resident-triangle-align")?;
-    let index_bytes = draw_indices
-        .len()
-        .checked_mul(core::mem::size_of::<u32>())
-        .ok_or("resident-triangle-bytes")?;
-    let index_end = index_offset
-        .checked_add(index_bytes)
-        .ok_or("resident-triangle-bytes")?;
-    // Keep Helio's standard 20-byte indexed-indirect record in the same
-    // stable PPGTT allocation as the geometry it addresses. This makes the
-    // record independently writable by a later cull/compaction pass without
-    // introducing target GPU addresses into the .helio artifact.
-    let indirect_args_offset =
-        crate::intel::align_up(index_end, 64).ok_or("resident-triangle-align")?;
-    let used_bytes = indirect_args_offset
-        .checked_add(DRAW_INDEXED_INDIRECT_BYTES)
-        .ok_or("resident-triangle-bytes")?;
-    let storage_bytes =
-        crate::intel::align_up(used_bytes, 4096).ok_or("resident-triangle-align")?;
+    let (index_offset, indirect_args_offset, storage_bytes) =
+        resident_triangle_mesh_layout::<T>(vertex_capacity, index_capacity)
+            .ok_or("resident-triangle-bytes")?;
+    let vertex_bytes = core::mem::size_of_val(draw_vertices);
+    let index_bytes = core::mem::size_of_val(draw_indices);
+    let vertex_count = u32::try_from(draw_vertices.len()).map_err(|_| "resident-triangle-count")?;
+    let vertex_bytes_u32 = u32::try_from(vertex_bytes).map_err(|_| "resident-triangle-count")?;
+    let index_count = u32::try_from(draw_indices.len()).map_err(|_| "resident-triangle-count")?;
+    let index_bytes_u32 = u32::try_from(index_bytes).map_err(|_| "resident-triangle-count")?;
+    let vertex_stride = u32::try_from(core::mem::size_of::<T>()).map_err(|_| "resident-triangle-count")?;
     let gpu_base = match carrier {
         Some(carrier) => reserve_picasso_render1_resource_va(carrier, storage_bytes)
             .ok_or("picasso-resident-triangle-va")?,
         None => reserve_persistent_render_gpu_va(storage_bytes).ok_or("resident-triangle-va")?,
     };
-    let vertex_count = u32::try_from(draw_vertices.len()).map_err(|_| "resident-triangle-count")?;
-    let vertex_bytes_u32 = u32::try_from(vertex_bytes).map_err(|_| "resident-triangle-count")?;
-    let index_count = u32::try_from(draw_indices.len()).map_err(|_| "resident-triangle-count")?;
-    let index_bytes_u32 = u32::try_from(index_bytes).map_err(|_| "resident-triangle-count")?;
     let index_gpu_addr = gpu_base
         .checked_add(index_offset as u64)
         .ok_or("resident-triangle-address")?;
@@ -1217,8 +1417,7 @@ fn create_resident_triangle_mesh_typed<T: Copy>(
         vertex_gpu_addr: gpu_base,
         vertex_count,
         vertex_bytes: vertex_bytes_u32,
-        vertex_stride: u32::try_from(core::mem::size_of::<T>())
-            .map_err(|_| "resident-triangle-count")?,
+        vertex_stride,
         vertex_format,
         index_gpu_addr,
         index_count,
@@ -3348,7 +3547,9 @@ pub(crate) fn import_resident_sampled_rgba8_texture(
         map_render_ppgtt_range(gpu_base, source.phys, source.bytes)
     };
     if !mapped {
-        // A partial map must never become a different source at the same VA.
+        // The PPGTT mapper rolls back leaves on partial installation and
+        // unmaps the transaction if verification fails.
+        recycle_persistent_render_gpu_va(gpu_base, source.bytes);
         return Err("resident-texture-import-map");
     }
     Ok(ResidentSampledTexture {

@@ -718,8 +718,23 @@ struct BufferRecord {
     in_flight: u32,
     mapping_digest: u64,
     sampled: Option<SampledBufferCache>,
+    indexed_atlas: Option<Arc<crate::intel::render::ResidentSampledTexture>>,
     write_revision: u64,
     dirty_ranges: Vec<core::ops::Range<usize>>,
+}
+
+#[derive(Clone, Copy)]
+struct IndexedStreamLease {
+    queue: QueueHandle,
+    surface: SurfaceHandle,
+    atlas: BufferHandle,
+}
+
+#[derive(Default)]
+struct IndexedStream {
+    lease: Option<IndexedStreamLease>,
+    mesh: Option<Arc<crate::intel::render::ResidentTriangleMesh>>,
+    quarantined: bool,
 }
 
 /// One persistent WGPU pass source. Handle generations and byte offsets are
@@ -1139,6 +1154,7 @@ struct VirtualDevice {
     retained_meshes: Vec<RetainedMeshSlot>,
     retained_textures: Vec<RetainedTextureSlot>,
     drawable_depths: Vec<(u32, Arc<crate::intel::render::DrawableDepth>)>,
+    indexed_stream: IndexedStream,
     /// Each source buffer pair retains its own physical GPU mesh.
     /// Selecting another draw restores its residency and dirty-range history.
     voxy_stream_mesh: Option<Arc<crate::intel::render::ResidentTriangleMesh>>,
@@ -1358,6 +1374,7 @@ pub(crate) fn open(
         retained_meshes: Vec::new(),
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
+        indexed_stream: IndexedStream::default(),
         voxy_stream_mesh: None,
         voxy_stream_source: None,
         voxy_stream_key: None,
@@ -1685,6 +1702,7 @@ pub(crate) fn create_buffer(
             in_flight: 0,
             mapping_digest: 0,
             sampled: None,
+            indexed_atlas: None,
             write_revision: 0,
             dirty_ranges: Vec::new(),
         },
@@ -1826,6 +1844,7 @@ pub(crate) fn create_vvideo_mem(
             in_flight: 0,
             mapping_digest,
             sampled: None,
+            indexed_atlas: None,
             write_revision: 0,
             dirty_ranges: Vec::new(),
         },
@@ -2078,6 +2097,28 @@ pub(crate) fn destroy_buffer(
     if lookup_buffer(device, buffer_handle)?.in_flight != 0 {
         return Err(VgpuError::Busy);
     }
+    if let Some(atlas) = lookup_buffer(device, buffer_handle)?.indexed_atlas.as_ref() {
+        if Arc::strong_count(atlas) != 1 {
+            return Err(VgpuError::Busy);
+        }
+        let atlas = Arc::clone(atlas);
+        lookup_buffer_mut(device, buffer_handle)?.in_flight = 1;
+        drop(broker);
+        let released = crate::intel::render::release_resident_sampled_texture(&atlas);
+        drop(atlas);
+        broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        let record = lookup_buffer_mut(device, buffer_handle)?;
+        record.in_flight = 0;
+        if !released {
+            device.indexed_stream.quarantined = true;
+            device.lost = true;
+            return Err(VgpuError::DeviceLost);
+        }
+        record.indexed_atlas = None;
+    }
+    let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+    ensure_live(device)?;
     release_voxy_retained_buffer(device, buffer_handle)?;
     let (slot, generation) = decode_handle(buffer_handle.raw())?;
     let buffer_slot = device
@@ -3266,6 +3307,7 @@ pub(crate) struct Ui4IndexedDrawDescriptor {
     pub(crate) sampler_flags: u32,
     pub(crate) load_color: bool,
     pub(crate) retain_texture: bool,
+    pub(crate) stream_resources: bool,
     pub(crate) depth_flags: u32,
     pub(crate) sample_count: u8,
 }
@@ -3563,6 +3605,7 @@ pub(crate) fn submit_ui4_indexed_draw(
         vertices,
         indices,
         sampled_texture,
+        indexed_atlas_source,
         drawable_depth,
         figure_state,
         voxy_camera,
@@ -3572,7 +3615,10 @@ pub(crate) fn submit_ui4_indexed_draw(
         let mut broker = BROKER.lock();
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
         ensure_live(device)?;
-        if device.picasso_setup_in_flight || device.voxy_stream_in_flight {
+        if device.picasso_setup_in_flight
+            || device.voxy_stream_in_flight
+            || device.indexed_stream.lease.is_some()
+        {
             return Err(VgpuError::Busy);
         }
         if !device.capabilities.contains(Capabilities::RENDER)
@@ -3648,6 +3694,22 @@ pub(crate) fn submit_ui4_indexed_draw(
             || figure
             || voxy_textured
             || pipeline.package_digest == SHADER_PACKAGE_CLIP_POSITION3_UV_TEXTURE_FNV1A64;
+        let indexed_atlas_source = if draw.stream_resources {
+            if pipeline.package_digest != SHADER_PACKAGE_CLIP_POSITION3_UV_TEXTURE_FNV1A64
+                || draw.topology != crate::intel::render::ResidentScenePrimitiveTopology::TriangleList
+                || draw.depth_flags != 0
+                || draw.load_color
+                || draw.retain_texture
+            {
+                return Err(unsupported("indexed-stream-contract"));
+            }
+            Some(indexed_stream_atlas_source(
+                lookup_buffer(device, draw.sampled_texture)?,
+                &draw,
+            )?)
+        } else {
+            None
+        };
         if (draw.retain_texture || voxy_textured)
             && textured
             && !geometry_clear
@@ -3688,20 +3750,21 @@ pub(crate) fn submit_ui4_indexed_draw(
                 return Err(unsupported("indexed-msaa-target"));
             }
         }
+        // Validate both handles before setting either in-flight bit.
+        let surface_epoch = device.epoch;
         {
+            let surface = lookup_surface_mut(device, draw.surface)?;
+            if surface.epoch != surface_epoch || surface.in_flight != 1 {
+                return Err(VgpuError::Busy);
+            }
             let queue = lookup_queue_mut(device, queue_handle)?;
             if queue.class != QueueClass::Render || queue.in_flight != 0 {
                 return Err(VgpuError::Busy);
             }
             queue.in_flight = 1;
         }
-        let surface_epoch = device.epoch;
         let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
             let surface = lookup_surface_mut(device, draw.surface)?;
-            if surface.epoch != surface_epoch || surface.in_flight != 1 {
-                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
-                return Err(VgpuError::Busy);
-            }
             surface.in_flight = 2;
             (
                 surface.window_id,
@@ -3797,11 +3860,18 @@ pub(crate) fn submit_ui4_indexed_draw(
                     BufferBacking::Dma { virt, .. } => virt,
                     BufferBacking::GuestPages { .. } => return Err(unsupported("index-backing")),
                 };
-                crate::intel::dma_flush(unsafe { index_virt.add(index_start) }, index_bytes);
+                if !draw.stream_resources
+                    || index_record.usage != (BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_INDEX)
+                {
+                    crate::intel::dma_flush(unsafe { index_virt.add(index_start) }, index_bytes);
+                }
                 let raw_indices = unsafe {
                     core::slice::from_raw_parts(index_virt.add(index_start), index_bytes)
                 };
-                let mut indices = Vec::with_capacity(draw.index_count as usize);
+                let mut indices = Vec::new();
+                indices
+                    .try_reserve_exact(draw.index_count as usize)
+                    .map_err(|_| VgpuError::OutOfMemory)?;
                 for raw in raw_indices.chunks_exact(4) {
                     indices.push(u32::from_le_bytes(raw.try_into().expect("four-byte index")));
                 }
@@ -3831,10 +3901,14 @@ pub(crate) fn submit_ui4_indexed_draw(
                     BufferBacking::Dma { virt, .. } => virt,
                     BufferBacking::GuestPages { .. } => return Err(unsupported("vertex-backing")),
                 };
-                crate::intel::dma_flush(
-                    unsafe { vertex_virt.add(draw.vertex_offset) },
-                    vertex_end - draw.vertex_offset,
-                );
+                if !draw.stream_resources
+                    || vertex_record.usage != (BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_VERTEX)
+                {
+                    crate::intel::dma_flush(
+                        unsafe { vertex_virt.add(draw.vertex_offset) },
+                        vertex_end - draw.vertex_offset,
+                    );
+                }
                 let attribute_bytes = if figure {
                     8
                 } else if textured {
@@ -3842,7 +3916,10 @@ pub(crate) fn submit_ui4_indexed_draw(
                 } else {
                     12
                 };
-                let mut vertices = Vec::with_capacity(vertex_count);
+                let mut vertices = Vec::new();
+                vertices
+                    .try_reserve_exact(vertex_count)
+                    .map_err(|_| VgpuError::OutOfMemory)?;
                 for vertex in 0..vertex_count {
                     let start = draw.vertex_offset + vertex * vertex_stride + position_offset;
                     let raw = unsafe {
@@ -3885,7 +3962,7 @@ pub(crate) fn submit_ui4_indexed_draw(
             // Voxy's mutable atlas is staged after dropping BROKER: resident
             // mapping takes the Render0 execution lease and must not invert
             // that executor's broker lock order.
-            let texture = if voxy_textured || figure {
+            let texture = if voxy_textured || figure || draw.stream_resources {
                 None
             } else if textured && !geometry_clear {
                 let shape = [
@@ -3993,7 +4070,14 @@ pub(crate) fn submit_ui4_indexed_draw(
                 return Err(error);
             }
         };
-        if figure_state.is_none() && voxy_camera.is_none() {
+        if draw.stream_resources {
+            lookup_buffer_mut(device, draw.sampled_texture)?.in_flight = 1;
+            device.indexed_stream.lease = Some(IndexedStreamLease {
+                queue: queue_handle,
+                surface: draw.surface,
+                atlas: draw.sampled_texture,
+            });
+        } else if figure_state.is_none() && voxy_camera.is_none() {
             canonicalize_ui4_single_indexed_winding(&vertices, &mut indices, draw.topology);
         }
         device.voxy_stream_in_flight = voxy_camera.is_some() || figure_state.is_some();
@@ -4014,6 +4098,7 @@ pub(crate) fn submit_ui4_indexed_draw(
             vertices,
             indices,
             sampled_texture,
+            indexed_atlas_source,
             drawable_depth,
             figure_state,
             voxy_camera,
@@ -4021,6 +4106,12 @@ pub(crate) fn submit_ui4_indexed_draw(
             flat_clouds,
         )
     };
+    let mut indices = indices;
+    if draw.stream_resources {
+        // The snapshot owns the projected vertices. Winding can change with
+        // the pose even when the client index buffer was untouched.
+        canonicalize_ui4_single_indexed_winding(&vertices, &mut indices, draw.topology);
+    }
     let vertex_count = voxy_update
         .as_ref()
         .map_or(vertices.len(), |update| update.vertex_count);
@@ -4073,7 +4164,34 @@ pub(crate) fn submit_ui4_indexed_draw(
     if figure_prepare_diagnostic {
         crate::log_important!(target: "render"; "voxy-figure: phase=mesh-prepare\n");
     }
-    let mesh = if let Some(update) = voxy_update.as_ref() {
+    let sampled_texture = if let Some(source) = indexed_atlas_source {
+        match prepare_indexed_stream_atlas(principal, device_handle, &draw, source) {
+            Ok(texture) => Some(texture),
+            Err(error) => {
+                rollback_indexed_submission_lease(principal, device_handle, queue_handle, draw.surface);
+                return Err(error);
+            }
+        }
+    } else {
+        sampled_texture
+    };
+    let timing_atlas = if draw.stream_resources {
+        crate::chronos::monotonic_nanos()
+    } else {
+        timing_prepared
+    };
+    let mesh = if draw.stream_resources {
+        match prepare_indexed_stream_mesh(
+            principal, device_handle, &vertices, &indices, draw.topology,
+        ) {
+            Ok(mesh) => mesh,
+            Err(error) => {
+                drop(sampled_texture);
+                rollback_indexed_submission_lease(principal, device_handle, queue_handle, draw.surface);
+                return Err(error);
+            }
+        }
+    } else if let Some(update) = voxy_update.as_ref() {
         match prepare_voxy_stream_mesh_raw(principal, device_handle, update) {
             Ok(mesh) => mesh,
             Err(error) => {
@@ -4291,7 +4409,9 @@ pub(crate) fn submit_ui4_indexed_draw(
     let released_mesh = if release.is_some() || clean_rejection {
         // Exact retirement or a clean rejection permits reuse of the streaming
         // allocation; other shader routes retain their existing release policy.
-        cached_voxy_mesh || crate::intel::render::release_resident_triangle_mesh(&mesh)
+        draw.stream_resources
+            || cached_voxy_mesh
+            || crate::intel::render::release_resident_triangle_mesh(&mesh)
     } else {
         // Physical completion is ambiguous. Keep the resident geometry pinned
         // with the lost device instead of recycling storage still reachable by
@@ -4302,12 +4422,15 @@ pub(crate) fn submit_ui4_indexed_draw(
     // through completion; writes and destruction invalidate only after retirement.
     let released_texture = (release.is_some() || clean_rejection)
         && (draw.retain_texture
+            || draw.stream_resources
             || cached_voxy_mesh
             || figure_state.is_some()
             || sampled_texture
                 .as_deref()
                 .is_none_or(crate::intel::render::release_resident_sampled_texture));
     if clean_rejection && released_mesh && released_texture {
+        drop(mesh);
+        drop(sampled_texture);
         rollback_indexed_submission_lease(principal, device_handle, queue_handle, draw.surface);
         return Err(if transient_busy {
             VgpuError::Busy
@@ -4334,11 +4457,15 @@ pub(crate) fn submit_ui4_indexed_draw(
             rendered.as_ref().is_ok_and(|result| result.present_copy_performed),
             released_mesh, released_texture,
         );
+        drop(mesh);
+        drop(sampled_texture);
         let mut broker = BROKER.lock();
         if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
             device.lost = true;
             clear_voxy_stream_lease(device, queue_handle, draw.surface);
             device.voxy_stream_quarantined |= cached_voxy_mesh;
+            clear_indexed_stream_lease(device, queue_handle, draw.surface);
+            device.indexed_stream.quarantined |= draw.stream_resources;
             if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
                 queue.in_flight = 0;
                 queue.timeline.failures = queue.timeline.failures.saturating_add(1);
@@ -4378,32 +4505,52 @@ pub(crate) fn submit_ui4_indexed_draw(
     if let Some(depth) = drawable_depth.as_deref() {
         depth.mark_initialized();
     }
-    let physical = require_physical()?;
+    let has_sampled_texture = sampled_texture.is_some();
+    drop(sampled_texture);
+    drop(mesh);
+    let physical = require_physical();
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
-    ensure_live(device)?;
-    let vm = match device.gpuvm {
-        GpuVmBinding::Owned(vm) => vm,
-        GpuVmBinding::Borrowed { .. } => return Err(unsupported("borrowed-gpuvm")),
-    };
-    let (slot, generation) = decode_handle(draw.surface.raw())?;
-    let surface_slot = device
-        .surfaces
-        .get_mut(slot)
-        .ok_or(VgpuError::InvalidHandle)?;
-    if surface_slot.generation != generation
-        || surface_slot
+    let retired_surface = (|| {
+        ensure_live(device)?;
+        let vm = match device.gpuvm {
+            GpuVmBinding::Owned(vm) => vm,
+            GpuVmBinding::Borrowed { .. } => return Err(unsupported("borrowed-gpuvm")),
+        };
+        let (slot, generation) = decode_handle(draw.surface.raw())?;
+        let surface = device
+            .surfaces
+            .get_mut(slot)
+            .ok_or(VgpuError::InvalidHandle)?;
+        let guest_gpu = surface
             .record
             .as_ref()
-            .is_none_or(|record| record.in_flight != 2)
-    {
-        return Err(VgpuError::DeviceLost);
+            .filter(|record| surface.generation == generation && record.in_flight == 2)
+            .ok_or(VgpuError::DeviceLost)?
+            .gpu;
+        physical?.unmap_gpuvm(vm, guest_gpu, bytes)?;
+        let record = surface.record.take().expect("validated surface");
+        device.memory_used = device.memory_used.saturating_sub(record.bytes);
+        Ok(())
+    })();
+    if let Err(error) = retired_surface {
+        if draw.stream_resources {
+            // The render fence retired, but the surface handoff did not.
+            // Keep its mapping quarantined and release the exact CPU leases.
+            device.lost = true;
+            clear_indexed_stream_lease(device, queue_handle, draw.surface);
+            if let Ok(surface) = lookup_surface_mut(device, draw.surface) {
+                surface.in_flight = 3;
+            }
+            if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
+                queue.in_flight = 0;
+                queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+            }
+        }
+        return Err(error);
     }
-    let guest_gpu = surface_slot.record.as_ref().expect("validated surface").gpu;
-    physical.unmap_gpuvm(vm, guest_gpu, bytes)?;
-    let record = surface_slot.record.take().expect("validated surface");
-    device.memory_used = device.memory_used.saturating_sub(record.bytes);
     clear_voxy_stream_lease(device, queue_handle, draw.surface);
+    clear_indexed_stream_lease(device, queue_handle, draw.surface);
     let queue = lookup_queue_mut(device, queue_handle)?;
     queue.in_flight = 0;
     queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
@@ -4415,6 +4562,7 @@ pub(crate) fn submit_ui4_indexed_draw(
         physical_serial: release.sequence(),
         physical_publish_sequence: release.sequence(),
     };
+    drop(broker);
     if flat_clouds {
         let end = crate::chronos::monotonic_nanos();
         record_cloud_draw_times(
@@ -4432,16 +4580,31 @@ pub(crate) fn submit_ui4_indexed_draw(
         );
     }
 
+    if draw.stream_resources {
+        static TIMINGS: crate::log_os::LogRateLimitState = crate::log_os::LogRateLimitState::new();
+        if TIMINGS.observe(1, 128).should_emit() {
+            let end = crate::chronos::monotonic_nanos();
+            let us = |start: u64, end: u64| end.saturating_sub(start) / 1000;
+            crate::log_important!(target: "vgpu";
+                "vgpu-indexed-stream: surface={} target={}x{} msaa={} vertices={} indices={} snapshot_us={} atlas_us={} mesh_us={} render_us={} resolve_wall_us={} retire_us={} total_us={}\n",
+                window_id, width, height, draw.sample_count, vertex_count, index_count,
+                us(timing_start, timing_prepared), us(timing_prepared, timing_atlas),
+                us(timing_atlas, timing_mesh), us(timing_mesh, timing_rendered),
+                rendered.as_ref().map_or(0, |result| result.resolve_us),
+                us(timing_rendered, end), us(timing_start, end));
+        }
+    }
+
     crate::log_info!(target: "vgpu";
         "vgpu: indexed UI4 draw retired principal={:?} shader_package=fnv1a64:{:016X} pipeline={} vertex_buffer={} index_buffer={} topology={:?} indices={} target={}x{} timeline={} render_release={} path=opaque-wgpu-objects->resident-render0->ui4\n",
         principal,
         if flat_clouds {
             v::vgpu::SHADER_PACKAGE_VOXY_FLAT_CLOUD_FNV1A64
         } else if voxy_camera.is_some() {
-            if sampled_texture.is_some() {
+            if has_sampled_texture {
                 v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_TEXTURE_FNV1A64
             } else { v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_FNV1A64 }
-        } else if sampled_texture.is_some() {
+        } else if has_sampled_texture {
             SHADER_PACKAGE_CLIP_POSITION3_UV_TEXTURE_FNV1A64
         } else {
             SHADER_PACKAGE_CLIP_POSITION3_RGBA_FNV1A64
@@ -5990,6 +6153,180 @@ fn prepare_figure_depth(
     }
 }
 
+fn indexed_stream_atlas_source(
+    record: &BufferRecord,
+    draw: &Ui4IndexedDrawDescriptor,
+) -> Result<crate::intel::gpgpu::GpgpuRgba8Surface, VgpuError> {
+    // Exact usage excludes storage, copy targets, and directly guest-mapped
+    // pages. The broker owns all writes to this host DMA staging buffer.
+    if record.usage != BUFFER_USAGE_MAP_WRITE
+        || draw.texture_width > 4096
+        || draw.texture_height > 4096
+        || draw.texture_pitch > 1 << 18 // Gen12 SURFACE_PITCH stores pitch minus one.
+        || draw.texture_pitch % 4 != 0
+        || (draw.texture_pitch as usize)
+            .checked_mul(draw.texture_height as usize)
+            .is_none_or(|bytes| bytes > record.bytes)
+    {
+        return Err(VgpuError::Unsupported);
+    }
+    if record.in_flight != 0 {
+        return Err(VgpuError::Busy);
+    }
+    let BufferBacking::Dma { phys, .. } = record.backing else {
+        return Err(VgpuError::Unsupported);
+    };
+    crate::intel::gpgpu::GpgpuRgba8Surface::new(
+        phys,
+        record.gpu,
+        record.bytes,
+        draw.texture_width,
+        draw.texture_height,
+        draw.texture_pitch,
+    )
+    .ok_or(VgpuError::Unsupported)
+}
+
+fn prepare_indexed_stream_atlas(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    draw: &Ui4IndexedDrawDescriptor,
+    source: crate::intel::gpgpu::GpgpuRgba8Surface,
+) -> Result<Arc<crate::intel::render::ResidentSampledTexture>, VgpuError> {
+    {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        let record = lookup_buffer_mut(device, draw.sampled_texture)?;
+        if let Some(atlas) = record.indexed_atlas.as_mut() {
+            // A shape change only changes the sampled view. The backing is
+            // mapped to its full capacity and locked against writes until
+            // the draw, including resolve, has retired.
+            let view = Arc::get_mut(atlas).ok_or(VgpuError::Busy)?;
+            view.width = source.width;
+            view.height = source.height;
+            view.pitch = source.pitch_bytes;
+            view.sampler_flags = draw.sampler_flags;
+            return Ok(Arc::clone(atlas));
+        }
+    }
+    // Map the original staging pages in Render0 outside BROKER. Buffer
+    // creation and writes already flush the bytes before publishing them.
+    let mut atlas = crate::intel::render::import_resident_sampled_rgba8_texture(source, false)
+        .map_err(|_| VgpuError::OutOfMemory)?;
+    atlas.sampler_flags = draw.sampler_flags;
+    let atlas = Arc::new(atlas);
+    let mut broker = BROKER.lock();
+    let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+    lookup_buffer_mut(device, draw.sampled_texture)?.indexed_atlas = Some(Arc::clone(&atlas));
+    ensure_live(device)?;
+    Ok(atlas)
+}
+
+fn prepare_indexed_stream_mesh(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    vertices: &[[f32; 5]],
+    indices: &[u32],
+    topology: crate::intel::render::ResidentScenePrimitiveTopology,
+) -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
+    use crate::intel::render;
+
+    let (mut previous, allocation) = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        let previous = device.indexed_stream.mesh.as_ref();
+        if previous.is_some_and(|mesh| Arc::strong_count(mesh) != 1) {
+            return Err(VgpuError::Busy);
+        }
+        let allocation = if previous.is_some_and(|mesh| {
+            render::resident_streaming_textured_indexed_mesh_fits(mesh, vertices.len(), indices.len())
+        }) {
+            None
+        } else {
+            let previous_bytes = previous.map_or(0, |mesh| mesh.storage_bytes);
+            let vertex_capacity = vertices
+                .len()
+                .checked_next_power_of_two()
+                .ok_or(VgpuError::OutOfMemory)?;
+            let index_capacity = indices
+                .len()
+                .checked_next_power_of_two()
+                .ok_or(VgpuError::OutOfMemory)?;
+            // Fit exact lengths near the device quota instead of rejecting
+            // a stream that would fit without the growth headroom.
+            let (vertex_capacity, index_capacity, charge, reserved) =
+                [(vertex_capacity, index_capacity), (vertices.len(), indices.len())]
+                .into_iter()
+                .find_map(|(vertices, indices)| {
+                    let charge = render::resident_streaming_textured_indexed_mesh_storage_bytes(
+                        vertices, indices,
+                    )?;
+                    let reserved = charge.saturating_sub(previous_bytes);
+                    (device.memory_used.saturating_add(reserved) <= device.quota.memory_bytes)
+                        .then_some((vertices, indices, charge, reserved))
+                })
+                .ok_or(VgpuError::QuotaExceeded)?;
+            device.memory_used += reserved;
+            Some((vertex_capacity, index_capacity, charge, reserved))
+        };
+        (device.indexed_stream.mesh.take(), allocation)
+    };
+
+    let mut released_bytes = 0;
+    let result = if let Some((vertex_capacity, index_capacity, _, reserved)) = allocation {
+        // The previous draw retired before we took this lease. Unmap the
+        // old mesh outside BROKER and keep it on an uncertain release.
+        if let Some(mesh) = previous.as_ref() {
+            if !render::release_resident_triangle_mesh(mesh) {
+                let mut broker = BROKER.lock();
+                let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+                device.memory_used -= reserved;
+                device.indexed_stream.mesh = previous;
+                device.indexed_stream.quarantined = true;
+                device.lost = true;
+                return Err(VgpuError::DeviceLost);
+            }
+            released_bytes = mesh.storage_bytes;
+            previous = None;
+        }
+        render::create_resident_streaming_textured_indexed_mesh(
+            vertices, indices, topology, vertex_capacity, index_capacity,
+        )
+        .map(Arc::new)
+        .map_err(|_| VgpuError::OutOfMemory)
+    } else {
+        let mesh = previous
+            .as_mut()
+            .and_then(Arc::get_mut)
+            .expect("leased resident mesh");
+        render::update_resident_streaming_textured_indexed_mesh(mesh, vertices, indices, topology)
+            .map(|()| previous.take().expect("updated resident mesh"))
+            .map_err(|_| VgpuError::Unsupported)
+    };
+
+    let mut broker = BROKER.lock();
+    let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+    match result {
+        Ok(mesh) => {
+            if let Some((_, _, charge, reserved)) = allocation {
+                device.memory_used -= released_bytes + reserved - charge;
+            }
+            device.indexed_stream.mesh = Some(Arc::clone(&mesh));
+            ensure_live(device)?;
+            Ok(mesh)
+        }
+        Err(error) => {
+            if let Some((_, _, _, reserved)) = allocation {
+                device.memory_used -= released_bytes + reserved;
+            }
+            device.indexed_stream.mesh = previous;
+            Err(error)
+        }
+    }
+}
+
 fn prepare_voxy_atlas(
     principal: Principal,
     device_handle: DeviceHandle,
@@ -6456,6 +6793,18 @@ fn clear_voxy_stream_lease(device: &mut VirtualDevice, queue: QueueHandle, surfa
     }
 }
 
+fn clear_indexed_stream_lease(device: &mut VirtualDevice, queue: QueueHandle, surface: SurfaceHandle) {
+    if let Some(lease) = device.indexed_stream.lease
+        && lease.queue == queue
+        && lease.surface == surface
+    {
+        device.indexed_stream.lease = None;
+        if let Ok(record) = lookup_buffer_mut(device, lease.atlas) {
+            record.in_flight = 0;
+        }
+    }
+}
+
 fn rollback_indexed_submission_lease(
     principal: Principal,
     device_handle: DeviceHandle,
@@ -6470,6 +6819,7 @@ fn rollback_indexed_submission_lease(
             device.voxy_stream_source = None;
         }
         clear_voxy_stream_lease(device, queue_handle, surface_handle);
+        clear_indexed_stream_lease(device, queue_handle, surface_handle);
         if let Ok(surface) = lookup_surface_mut(device, surface_handle)
             && surface.in_flight == 2
         {
@@ -8309,6 +8659,7 @@ fn ensure_kernel_device(
         retained_meshes: Vec::new(),
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
+        indexed_stream: IndexedStream::default(),
         voxy_stream_mesh: None,
         voxy_stream_source: None,
         voxy_stream_key: None,
@@ -8435,7 +8786,10 @@ fn destroy_device_resources(
     // An ambiguous carrier execution is boot-lifetime quarantine.  Check it
     // before taking any resident allocation or carrier token: RCS0 may still
     // own those pages, so teardown must not guess at release.
-    if device.picasso_carrier_quarantined || device.voxy_stream_quarantined {
+    if device.picasso_carrier_quarantined
+        || device.voxy_stream_quarantined
+        || device.indexed_stream.quarantined
+    {
         return Err(VgpuError::DeviceLost);
     }
     if device_has_operation_leases(device) {
@@ -8452,6 +8806,18 @@ fn destroy_device_resources(
     };
     if device.surfaces.iter().any(|slot| slot.record.is_some()) {
         return Err(VgpuError::Busy);
+    }
+    if let Some(mesh) = device.indexed_stream.mesh.as_ref() {
+        if Arc::strong_count(mesh) != 1 {
+            return Err(VgpuError::Busy);
+        }
+        if !crate::intel::render::release_resident_triangle_mesh(mesh) {
+            device.indexed_stream.quarantined = true;
+            device.lost = true;
+            return Err(VgpuError::DeviceLost);
+        }
+        device.memory_used -= mesh.storage_bytes;
+        device.indexed_stream.mesh = None;
     }
     if let Some(mesh) = device.voxy_stream_mesh.as_ref() {
         if Arc::strong_count(mesh) != 1 {
@@ -8542,6 +8908,17 @@ fn destroy_device_resources(
     device.shader_modules.clear();
     for slot in &mut device.buffers {
         if let Some(record) = slot.record.as_mut() {
+            if let Some(atlas) = record.indexed_atlas.as_ref() {
+                if Arc::strong_count(atlas) != 1 {
+                    return Err(VgpuError::Busy);
+                }
+                if !crate::intel::render::release_resident_sampled_texture(atlas) {
+                    device.indexed_stream.quarantined = true;
+                    device.lost = true;
+                    return Err(VgpuError::DeviceLost);
+                }
+                record.indexed_atlas = None;
+            }
             release_sampled_buffer(record)?;
         }
         if let Some(record) = slot.record.as_ref() {
@@ -8562,6 +8939,7 @@ fn destroy_device_resources(
 fn device_has_operation_leases(device: &VirtualDevice) -> bool {
     device.picasso_setup_in_flight
         || device.voxy_stream_in_flight
+        || device.indexed_stream.lease.is_some()
         || device
             .buffers
             .iter()
