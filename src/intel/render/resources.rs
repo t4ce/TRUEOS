@@ -1080,6 +1080,62 @@ fn resident_mesh_payload_bytes<T>(count: usize) -> Option<usize> {
     (bytes <= u32::MAX as usize).then_some(bytes)
 }
 
+#[derive(Default)]
+pub(crate) struct IndexedStreamMeshUpdateTiming {
+    pub(crate) validate_us: u64,
+    pub(crate) copy_us: u64,
+    pub(crate) flush_us: u64,
+    pub(crate) copied_bytes: usize,
+    /// Cache-line-rounded footprint of the flushed payload ranges.
+    pub(crate) flushed_bytes: usize,
+    pub(crate) used_flushopt: bool,
+}
+
+pub(crate) fn indexed_stream_mesh_flushopt_supported() -> bool {
+    use core::arch::x86_64::{__cpuid, __cpuid_count};
+
+    const CPUID_7_0_EBX_CLFLUSHOPT: u32 = 1 << 23;
+    __cpuid(0).eax >= 7 && __cpuid_count(7, 0).ebx & CPUID_7_0_EBX_CLFLUSHOPT != 0
+}
+
+#[inline]
+fn indexed_stream_mesh_tsc() -> u64 {
+    use core::arch::x86_64::{_mm_lfence, _rdtsc};
+
+    unsafe {
+        _mm_lfence();
+        let ticks = _rdtsc();
+        _mm_lfence();
+        ticks
+    }
+}
+
+fn flush_indexed_stream_mesh_range(ptr: *mut u8, bytes: usize, use_flushopt: bool) -> usize {
+    if bytes == 0 {
+        return 0;
+    }
+    const CACHE_LINE_BYTES: usize = 64;
+    let first = (ptr as usize) & !(CACHE_LINE_BYTES - 1);
+    let end = ptr as usize + bytes;
+    if use_flushopt {
+        for line in (first..end).step_by(CACHE_LINE_BYTES) {
+            unsafe {
+                core::arch::asm!(
+                    "clflushopt [{line}]",
+                    line = in(reg) line,
+                    options(nostack, preserves_flags),
+                );
+            }
+        }
+        // Drain the writes before the draw can expose the updated payload to
+        // the GPU. Keep the fence identical to the legacy DMA flush.
+        unsafe { core::arch::x86_64::_mm_mfence() };
+    } else {
+        crate::intel::dma_flush(ptr, bytes);
+    }
+    (end - first).div_ceil(CACHE_LINE_BYTES) * CACHE_LINE_BYTES
+}
+
 /// Update mapped geometry after the caller has proved exact retirement of
 /// every previous draw using this allocation. The caller owns the mesh
 /// through the next submission and retains it if retirement is uncertain.
@@ -1088,51 +1144,74 @@ pub(crate) fn update_resident_streaming_textured_indexed_mesh(
     vertices: &[[f32; 5]],
     indices: &[u32],
     topology: ResidentScenePrimitiveTopology,
-) -> Result<(), &'static str> {
+    use_flushopt: bool,
+) -> Result<IndexedStreamMeshUpdateTiming, &'static str> {
+    let hz = crate::time::tsc_hz();
+    let elapsed_us = |start: u64, end: u64| {
+        (u128::from(end.saturating_sub(start)) * 1_000_000 / u128::from(hz)) as u64
+    };
+    // Check on the executing CPU so a mode request never authorizes an
+    // unsupported instruction on another VM carrier.
+    let use_flushopt = use_flushopt && indexed_stream_mesh_flushopt_supported();
+    let validate_started = indexed_stream_mesh_tsc();
     validate_resident_textured_mesh_shape(vertices, indices, topology)?;
     let (index_offset, vertex_bytes, index_bytes) =
         resident_textured_mesh_payload_layout(mesh, vertices.len(), indices.len())
             .ok_or("resident-textured-stream-capacity")?;
     let index_count = indices.len() as u32;
 
+    let copy_started = indexed_stream_mesh_tsc();
+    let index_target = unsafe { mesh.storage_virt.add(index_offset).cast::<u32>() };
+    let indirect_target = unsafe { mesh.storage_virt.add(mesh.indirect_args_offset) };
+    let mut copied_index_bytes = 0;
+    let mut copied_indirect_bytes = 0;
     unsafe {
         core::ptr::copy_nonoverlapping(
             vertices.as_ptr().cast::<u8>(),
             mesh.storage_virt,
             vertex_bytes,
         );
-        crate::intel::dma_flush(mesh.storage_virt, vertex_bytes);
-
         // Drawing never writes the IB. Keep it untouched while the winding and
         // index plan match the previous payload.
-        let index_target = mesh.storage_virt.add(index_offset).cast::<u32>();
         if core::slice::from_raw_parts(index_target, indices.len()) != indices {
             core::ptr::copy_nonoverlapping(indices.as_ptr(), index_target, indices.len());
-            crate::intel::dma_flush(index_target.cast::<u8>(), index_bytes);
+            copied_index_bytes = index_bytes;
         }
         if mesh.index_count != index_count {
-            let indirect_target = mesh.storage_virt.add(mesh.indirect_args_offset);
+            copied_indirect_bytes = core::mem::size_of::<u32>();
             core::ptr::copy_nonoverlapping(
                 index_count.to_le_bytes().as_ptr(),
                 indirect_target,
-                core::mem::size_of::<u32>(),
+                copied_indirect_bytes,
             );
-            crate::intel::dma_flush(indirect_target, core::mem::size_of::<u32>());
         }
     }
+    let flush_started = indexed_stream_mesh_tsc();
+    let flushed_bytes = flush_indexed_stream_mesh_range(mesh.storage_virt, vertex_bytes, use_flushopt)
+        + flush_indexed_stream_mesh_range(index_target.cast(), copied_index_bytes, use_flushopt)
+        + flush_indexed_stream_mesh_range(indirect_target, copied_indirect_bytes, use_flushopt);
+    let flush_finished = indexed_stream_mesh_tsc();
     mesh.vertex_count = vertices.len() as u32;
     mesh.vertex_bytes = vertex_bytes as u32;
     mesh.index_count = index_count;
     mesh.index_bytes = index_bytes as u32;
-    Ok(())
+    Ok(IndexedStreamMeshUpdateTiming {
+        validate_us: elapsed_us(validate_started, copy_started),
+        copy_us: elapsed_us(copy_started, flush_started),
+        flush_us: elapsed_us(flush_started, flush_finished),
+        copied_bytes: vertex_bytes + copied_index_bytes + copied_indirect_bytes,
+        flushed_bytes,
+        used_flushopt: use_flushopt,
+    })
 }
 
 #[cfg(test)]
 mod resident_textured_mesh_shape_tests {
     use super::{
         ResidentScenePrimitiveTopology as Topology, ResidentTriangleMesh, TriangleVertexFormat,
-        resident_streaming_textured_indexed_mesh_fits, resident_triangle_mesh_layout,
-        update_resident_streaming_textured_indexed_mesh, validate_resident_textured_mesh_shape,
+        indexed_stream_mesh_flushopt_supported, resident_streaming_textured_indexed_mesh_fits,
+        resident_triangle_mesh_layout, update_resident_streaming_textured_indexed_mesh,
+        validate_resident_textured_mesh_shape,
     };
 
     const VERTICES: [[f32; 5]; 4] = [
@@ -1215,23 +1294,34 @@ mod resident_textured_mesh_shape_tests {
             carrier: None,
         };
         let expanded = [0, 1, 2, 0, 2, 3];
-        for (vertices, indices) in [
-            (&VERTICES[..], &expanded[..]),
-            (&VERTICES[..3], &expanded[..3]),
-            (&VERTICES[..], &expanded[..]),
+        let changed = [0, 1, 2, 0, 3, 2];
+        for (vertices, indices, use_flushopt, copied_bytes) in [
+            (&VERTICES[..], &expanded[..], false, 108),
+            (&VERTICES[..3], &expanded[..3], true, 64),
+            (&VERTICES[..], &expanded[..], false, 84),
+            (&VERTICES[..], &changed[..], true, 104),
+            (&VERTICES[..], &changed[..], false, 80),
         ] {
             assert!(resident_streaming_textured_indexed_mesh_fits(
                 &mesh,
                 vertices.len(),
                 indices.len(),
             ));
-            update_resident_streaming_textured_indexed_mesh(
+            let timing = update_resident_streaming_textured_indexed_mesh(
                 &mut mesh,
                 vertices,
                 indices,
                 Topology::TriangleList,
+                use_flushopt,
             )
             .unwrap();
+            assert_eq!(timing.copied_bytes, copied_bytes);
+            assert!(timing.flushed_bytes >= copied_bytes);
+            assert!(timing.flushed_bytes.is_multiple_of(64));
+            assert_eq!(
+                timing.used_flushopt,
+                use_flushopt && indexed_stream_mesh_flushopt_supported(),
+            );
             assert_eq!(mesh.vertex_count as usize, vertices.len());
             assert_eq!(mesh.vertex_bytes as usize, core::mem::size_of_val(vertices));
             assert_eq!(mesh.index_count as usize, indices.len());
@@ -1252,6 +1342,7 @@ mod resident_textured_mesh_shape_tests {
             &VERTICES[..3],
             &expanded,
             Topology::TriangleList,
+            false,
         )
         .is_err());
         assert_eq!(storage, previous);

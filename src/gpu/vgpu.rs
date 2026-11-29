@@ -10,6 +10,7 @@ extern crate alloc;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 use spin::Mutex;
 use trueos_time::{Duration, Timer};
 
@@ -735,6 +736,16 @@ struct IndexedStream {
     lease: Option<IndexedStreamLease>,
     mesh: Option<Arc<crate::intel::render::ResidentTriangleMesh>>,
     quarantined: bool,
+}
+
+static INDEXED_STREAM_FLUSHOPT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn indexed_stream_flushopt_enabled() -> bool {
+    INDEXED_STREAM_FLUSHOPT.load(Ordering::Relaxed)
+}
+
+pub(crate) fn set_indexed_stream_flushopt_enabled(enabled: bool) {
+    INDEXED_STREAM_FLUSHOPT.store(enabled, Ordering::Relaxed);
 }
 
 /// One persistent WGPU pass source. Handle generations and byte offsets are
@@ -3563,6 +3574,22 @@ pub(crate) fn submit_ui4_indexed_draw(
     draw: Ui4IndexedDrawDescriptor,
 ) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
     let timing_start = crate::chronos::monotonic_nanos();
+    let snapshot_stamp = || {
+        if !draw.stream_resources {
+            return 0;
+        }
+        use core::arch::x86_64::{_mm_lfence, _rdtsc};
+        unsafe {
+            _mm_lfence();
+            let ticks = _rdtsc();
+            _mm_lfence();
+            ticks
+        }
+    };
+    let snapshot_started = snapshot_stamp();
+    let snapshot_lock_ticks;
+    let mut snapshot_index_ticks = 0;
+    let mut snapshot_vertex_ticks = 0;
     let unsupported = |reason: &'static str| {
         crate::log_warn!(target: "vgpu";
             "vgpu-indexed: rejected reason={} flags=0x{:X} samples={} indices={} vertex_offset={} texture={}x{} pitch={} sampler=0x{:X}\n",
@@ -3612,7 +3639,9 @@ pub(crate) fn submit_ui4_indexed_draw(
         voxy_update,
         flat_clouds,
     ) = {
+        let lock_started = snapshot_stamp();
         let mut broker = BROKER.lock();
+        snapshot_lock_ticks = snapshot_stamp().saturating_sub(lock_started);
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
         ensure_live(device)?;
         if device.picasso_setup_in_flight
@@ -3836,6 +3865,7 @@ pub(crate) fn submit_ui4_indexed_draw(
                 let update = stage_voxy_stream_update(device, &draw)?;
                 (Vec::new(), Vec::new(), Some(update.camera), Some(update))
             } else {
+                let index_started = snapshot_stamp();
                 let index_record = lookup_buffer(device, draw.index_buffer)?;
                 if index_record.usage & BUFFER_USAGE_INDEX == 0 {
                     return Err(VgpuError::PermissionDenied);
@@ -3882,6 +3912,8 @@ pub(crate) fn submit_ui4_indexed_draw(
                     .ok_or_else(|| unsupported("empty-indices"))?
                     as usize
                     + 1;
+                let vertex_started = snapshot_stamp();
+                snapshot_index_ticks = vertex_started.saturating_sub(index_started);
                 let vertex_record = lookup_buffer(device, draw.vertex_buffer)?;
                 if vertex_record.usage & BUFFER_USAGE_VERTEX == 0 {
                     return Err(VgpuError::PermissionDenied);
@@ -3931,6 +3963,7 @@ pub(crate) fn submit_ui4_indexed_draw(
                     }
                     vertices.push(attributes);
                 }
+                snapshot_vertex_ticks = snapshot_stamp().saturating_sub(vertex_started);
                 (vertices, indices, None, None)
             };
             let figure_state = if figure {
@@ -4107,11 +4140,15 @@ pub(crate) fn submit_ui4_indexed_draw(
         )
     };
     let mut indices = indices;
-    if draw.stream_resources {
+    let snapshot_winding_ticks = if draw.stream_resources {
+        let winding_started = snapshot_stamp();
         // The snapshot owns the projected vertices. Winding can change with
         // the pose even when the client index buffer was untouched.
         canonicalize_ui4_single_indexed_winding(&vertices, &mut indices, draw.topology);
-    }
+        snapshot_stamp().saturating_sub(winding_started)
+    } else {
+        0
+    };
     let vertex_count = voxy_update
         .as_ref()
         .map_or(vertices.len(), |update| update.vertex_count);
@@ -4124,6 +4161,7 @@ pub(crate) fn submit_ui4_indexed_draw(
         vertices.first().map(|vertex| &vertex[..])
     };
 
+    let snapshot_ticks = snapshot_stamp().saturating_sub(snapshot_started);
     let timing_prepared = crate::chronos::monotonic_nanos();
     let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
         phys,
@@ -4180,11 +4218,15 @@ pub(crate) fn submit_ui4_indexed_draw(
     } else {
         timing_prepared
     };
+    let mut stream_mesh_timing = None;
     let mesh = if draw.stream_resources {
         match prepare_indexed_stream_mesh(
             principal, device_handle, &vertices, &indices, draw.topology,
         ) {
-            Ok(mesh) => mesh,
+            Ok((mesh, timing)) => {
+                stream_mesh_timing = timing;
+                mesh
+            }
             Err(error) => {
                 drop(sampled_texture);
                 rollback_indexed_submission_lease(principal, device_handle, queue_handle, draw.surface);
@@ -4585,13 +4627,30 @@ pub(crate) fn submit_ui4_indexed_draw(
         if TIMINGS.observe(1, 128).should_emit() {
             let end = crate::chronos::monotonic_nanos();
             let us = |start: u64, end: u64| end.saturating_sub(start) / 1000;
+            let flush_mode = match stream_mesh_timing.as_ref() {
+                Some(timing) if timing.used_flushopt => "clflushopt",
+                Some(_) => "clflush",
+                None => "allocate",
+            };
+            let mesh = stream_mesh_timing.unwrap_or_default();
+            let hz = u128::from(crate::time::tsc_hz());
+            let tsc_us = |ticks: u64| (u128::from(ticks) * 1_000_000 / hz) as u64;
+            let snapshot_other_ticks = snapshot_ticks
+                .saturating_sub(snapshot_lock_ticks)
+                .saturating_sub(snapshot_index_ticks)
+                .saturating_sub(snapshot_vertex_ticks)
+                .saturating_sub(snapshot_winding_ticks);
             crate::log_important!(target: "vgpu";
-                "vgpu-indexed-stream: surface={} target={}x{} msaa={} vertices={} indices={} snapshot_us={} atlas_us={} mesh_us={} render_us={} resolve_wall_us={} retire_us={} total_us={}\n",
+                "vgpu-indexed-stream: surface={} target={}x{} msaa={} vertices={} indices={} snapshot_us={} atlas_us={} mesh_us={} render_us={} resolve_wall_us={} retire_us={} total_us={} mesh_flush_mode={} mesh_validate_us={} mesh_copy_us={} mesh_flush_us={} mesh_copied_bytes={} mesh_flushed_bytes={} snapshot_tsc_us={} snapshot_lock_us={} snapshot_index_us={} snapshot_vertex_us={} snapshot_winding_us={} snapshot_other_us={}\n",
                 window_id, width, height, draw.sample_count, vertex_count, index_count,
                 us(timing_start, timing_prepared), us(timing_prepared, timing_atlas),
                 us(timing_atlas, timing_mesh), us(timing_mesh, timing_rendered),
                 rendered.as_ref().map_or(0, |result| result.resolve_us),
-                us(timing_rendered, end), us(timing_start, end));
+                us(timing_rendered, end), us(timing_start, end), flush_mode,
+                mesh.validate_us, mesh.copy_us, mesh.flush_us, mesh.copied_bytes, mesh.flushed_bytes,
+                tsc_us(snapshot_ticks), tsc_us(snapshot_lock_ticks), tsc_us(snapshot_index_ticks),
+                tsc_us(snapshot_vertex_ticks), tsc_us(snapshot_winding_ticks),
+                tsc_us(snapshot_other_ticks));
         }
     }
 
@@ -6229,7 +6288,10 @@ fn prepare_indexed_stream_mesh(
     vertices: &[[f32; 5]],
     indices: &[u32],
     topology: crate::intel::render::ResidentScenePrimitiveTopology,
-) -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
+) -> Result<(
+    Arc<crate::intel::render::ResidentTriangleMesh>,
+    Option<crate::intel::render::IndexedStreamMeshUpdateTiming>,
+), VgpuError> {
     use crate::intel::render;
 
     let (mut previous, allocation) = {
@@ -6294,28 +6356,30 @@ fn prepare_indexed_stream_mesh(
         render::create_resident_streaming_textured_indexed_mesh(
             vertices, indices, topology, vertex_capacity, index_capacity,
         )
-        .map(Arc::new)
+        .map(|mesh| (Arc::new(mesh), None))
         .map_err(|_| VgpuError::OutOfMemory)
     } else {
         let mesh = previous
             .as_mut()
             .and_then(Arc::get_mut)
             .expect("leased resident mesh");
-        render::update_resident_streaming_textured_indexed_mesh(mesh, vertices, indices, topology)
-            .map(|()| previous.take().expect("updated resident mesh"))
-            .map_err(|_| VgpuError::Unsupported)
+        render::update_resident_streaming_textured_indexed_mesh(
+            mesh, vertices, indices, topology, indexed_stream_flushopt_enabled(),
+        )
+        .map(|timing| (previous.take().expect("updated resident mesh"), Some(timing)))
+        .map_err(|_| VgpuError::Unsupported)
     };
 
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
     match result {
-        Ok(mesh) => {
+        Ok((mesh, timing)) => {
             if let Some((_, _, charge, reserved)) = allocation {
                 device.memory_used -= released_bytes + reserved - charge;
             }
             device.indexed_stream.mesh = Some(Arc::clone(&mesh));
             ensure_live(device)?;
-            Ok(mesh)
+            Ok((mesh, timing))
         }
         Err(error) => {
             if let Some((_, _, _, reserved)) = allocation {

@@ -13,12 +13,17 @@ fn usage(io: &Output) {
     Output::line(io, "gpu cull on|off (Picasso diagnostic)");
     Output::line(io, "gpu pipeline pbr|uv (Picasso diagnostic)");
     Output::line(io, "gpu capture vue (one Picasso draw)");
+    Output::line(io, "gpu stream-flush [clflush|clflushopt] (streamed mesh trial)");
 }
 
 pub(super) async fn execute(io: &Output, rest: &str) {
     let mut args = rest.split_whitespace();
     match (args.next(), args.next(), args.next()) {
         (Some(cmd), None, None) if cmd.eq_ignore_ascii_case("status") => print_status(io),
+        (Some("stream-flush"), mode, None) => match mode {
+            None | Some("clflush") | Some("clflushopt") => stream_flush(io, mode),
+            _ => usage(io),
+        },
         (Some(cmd), Some("vue"), None) if cmd.eq_ignore_ascii_case("capture") => {
             crate::intel::render::request_picasso_vue_capture();
             Output::line(
@@ -88,6 +93,23 @@ pub(super) async fn execute(io: &Output, rest: &str) {
         }
         _ => usage(io),
     }
+}
+
+fn stream_flush(io: &Output, mode: Option<&str>) {
+    let supported = crate::intel::render::indexed_stream_mesh_flushopt_supported();
+    match mode {
+        Some("clflush") => gpu::set_indexed_stream_flushopt_enabled(false),
+        Some("clflushopt") if supported => gpu::set_indexed_stream_flushopt_enabled(true),
+        _ => {}
+    }
+    let active = if gpu::indexed_stream_flushopt_enabled() {
+        "clflushopt"
+    } else {
+        "clflush"
+    };
+    Output::line(io, &format!(
+        "gpu stream-flush: mode={active} clflushopt_supported={}", u8::from(supported)
+    ));
 }
 
 fn test_font_r8(io: &Output) -> bool {
@@ -615,6 +637,9 @@ const ACTIONS: &[&str] = &[
     "frush stop",
     "frush status",
     "test chroma-dsb",
+    "stream-flush",
+    "stream-flush clflush",
+    "stream-flush clflushopt",
 ];
 pub(super) fn start(frontend: Frontend) -> Result<(), String> {
     let Some((target, spawner)) = helper::admit("gpu", frontend)? else {
