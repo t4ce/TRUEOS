@@ -810,6 +810,18 @@ fn render_offscreen_rgba8(
         ui_surface::destroy_surface(allocation);
         return Err(-5);
     };
+    let release_backing = || {
+        // The vGPU import and the render target alias are separate mappings.
+        // Keep this allocation live if the renderer cannot detach its alias.
+        if !crate::intel::render::release_resident_scene_direct_ui4_target(
+            access.phys,
+            access.byte_len,
+        ) {
+            return Err(-5);
+        }
+        ui_surface::destroy_surface(allocation);
+        Ok(())
+    };
     let imported = match vgpu::import_ui4_surface(
         principal,
         device_handle,
@@ -836,7 +848,7 @@ fn render_offscreen_rgba8(
             // Discard succeeds only before GPU admission or after a definitive
             // rollback. Uncertain retirement quarantines both mappings/backing.
             if vgpu::discard_ui4_surface(principal, device_handle, imported.handle).is_ok() {
-                ui_surface::destroy_surface(allocation);
+                release_backing()?;
             }
             return Err(error.errno());
         }
@@ -853,7 +865,7 @@ fn render_offscreen_rgba8(
             );
         }
     }
-    ui_surface::destroy_surface(allocation);
+    release_backing()?;
     let copied = vgpu::write_buffer(principal, device_handle, output, 0, &pixels)
         // GPU work already retired: do not report a retryable pre-admission Busy.
         .map_err(|error| {
@@ -917,17 +929,24 @@ pub(crate) fn broker_offscreen_indexed_draw_v1(
     request: v::vgpu::OffscreenIndexedDrawV1,
 ) -> Result<v::vgpu::TimelinePoint, i32> {
     let draw = request.draw;
-    let (max_width, max_height) = crate::intel::render::ui4_frame_extent_limit();
     if draw.surface != 0
         || draw.topology != v::vgpu::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
         || draw.sampled_texture == 0
         || draw.texture_reserved != 0
-        || request.width > max_width
-        || request.height > max_height
+        || crate::intel::render::drawable_depth_bytes(request.width, request.height).is_none()
     {
         return Err(-22);
     }
     let mut descriptor = decode_indexed_draw(draw)?;
+    // Window ID zero is used only for private targets. Its device-owned D32
+    // attachment keeps the shadow/readback pass out of the visible scene's
+    // shared single-sample depth and Hi-Z storage.
+    const GL_LEQUAL: u32 = 3;
+    descriptor.depth_flags = v::vgpu::INDEXED_DRAW_DRAWABLE_DEPTH
+        | v::vgpu::INDEXED_DRAW_DEPTH_TEST
+        | v::vgpu::INDEXED_DRAW_DEPTH_WRITE
+        | v::vgpu::INDEXED_DRAW_CLEAR_DEPTH
+        | (GL_LEQUAL << v::vgpu::INDEXED_DRAW_DEPTH_COMPARE_SHIFT);
     let device = DeviceHandle::from_raw(device);
     render_offscreen_rgba8(
         principal,

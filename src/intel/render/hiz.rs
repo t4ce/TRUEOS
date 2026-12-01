@@ -33,8 +33,14 @@ pub(crate) fn layout(device: u16, width: usize, height: usize) -> Option<Layout>
         height: (height.div_ceil(4) * 4) as u32,
     })
 }
-pub(crate) fn clear_packet(layout: Layout) -> [u32; 5] {
+pub(crate) fn clear_packets(layout: Layout) -> [u32; 9] {
+    // WM_HZ_OP runs before ordinary drawing commands. Bind this target's
+    // rectangle before it can inherit the extent of the preceding pass.
     [
+        super::CMD_3DSTATE_DRAWING_RECTANGLE,
+        0,
+        (layout.width - 1) | ((layout.height - 1) << 16),
+        0,
         0x7852_0003,
         (1 << 30) | (1 << 25),
         0,
@@ -89,8 +95,18 @@ mod tests {
     #[test]
     fn fast_clear_is_full_surface_not_a_resolve_or_stencil_operation() {
         assert_eq!(
-            clear_packet(layout(0xa780, 785, 443).unwrap()),
-            [0x78520003, 0x42000000, 0, (444 << 16) | 792, 0xffff]
+            clear_packets(layout(0xa780, 785, 443).unwrap()),
+            [
+                0x79000002,
+                0,
+                (443 << 16) | 791,
+                0,
+                0x78520003,
+                0x42000000,
+                0,
+                (444 << 16) | 792,
+                0xffff,
+            ]
         );
     }
 }

@@ -5466,8 +5466,8 @@ fn encode_triangle_probe_batch(
     if let Some(depth) = depth_config.filter(|depth| depth.hiz_clear) {
         let aux = depth.hiz.ok_or("hiz-clear-without-aux")?;
         // BLORP gfx8+ sequence: single-sample state + valid CC viewport,
-        // disable PS/PS_EXTRA/WM, execute HZ_OP, immediate-write-only PC,
-        // then reset HZ_OP. Ordinary WM/PS state is emitted below afterwards.
+        // disable PS/PS_EXTRA/WM, set the current drawing rectangle, execute
+        // HZ_OP, then commit with immediate-write-only PC and reset HZ_OP.
         log_batch_offset(cursor, "HiZ full depth clear (no shader dispatch)");
         push(batch_dwords, &mut cursor, CMD_3DSTATE_MULTISAMPLE)?;
         push(batch_dwords, &mut cursor, 0)?;
@@ -5479,7 +5479,7 @@ fn encode_triangle_probe_batch(
         push(batch_dwords, &mut cursor, 0)?;
         push(batch_dwords, &mut cursor, CMD_3DSTATE_WM)?;
         push(batch_dwords, &mut cursor, 0)?;
-        for word in hiz::clear_packet(aux) {
+        for word in hiz::clear_packets(aux) {
             push(batch_dwords, &mut cursor, word)?;
         }
         let offset = RESULT_SLOT_DEPTH_STATE_WA_DWORD * 4;

@@ -56,7 +56,7 @@ def harness_source() -> str:
         "SURFTYPE_2D", "RENDER_MOCS", "GPU_VA_RESIDENT_SCENE_MSAA_COLOR_BASE",
         "GPU_VA_RESIDENT_SCENE_MSAA_DEPTH_BASE", "SHADER_CHANNEL_RED",
         "SHADER_CHANNEL_GREEN", "SHADER_CHANNEL_BLUE", "SHADER_CHANNEL_ALPHA",
-        "COMPARE_FUNCTION_LEQUAL",
+        "COMPARE_FUNCTION_LEQUAL", "CMD_3DSTATE_DRAWING_RECTANGLE",
     ))
     declarations.append(constant(PIPELINE, "MESA_POINT_SAMPLE_MASK_DW"))
     declarations.extend(item(PIPELINE, name) for name in (
