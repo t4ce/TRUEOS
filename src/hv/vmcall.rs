@@ -162,6 +162,8 @@ pub const OP_BP_VID_OPEN_V1: u32 = 0x182; // primary-root video path -> queued/r
 pub const OP_BP_VID_OPEN_V2: u32 = 0x183; // disc-qualified TRUEOSFS video path -> queued/rc
 pub const OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT: u32 = 0x141; // arg0 device,arg1 queue,payload IndexedDrawBatch -> TimelinePoint
 pub const OP_BP_VGPU_OFFSCREEN_INDEXED_BATCH_V1: u32 = 0x190;
+pub const OP_BP_VGPU_OFFSCREEN_INDEXED_DRAW_V1: u32 =
+    trueos_vm::vmcall::OP_BP_VGPU_OFFSCREEN_INDEXED_DRAW_V1;
 pub const OP_BP_SPIRIT_AGENTS_PUBLISH_V1: u32 = trueos_vm::vmcall::OP_BP_SPIRIT_AGENTS_PUBLISH_V1;
 pub const OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT_V2: u32 = 0x14C; // arg0 device,arg1 queue,payload IndexedDrawBatchV2 -> TimelinePoint
 pub const OP_BP_VGPU_RETAINED_MESH_CREATE: u32 = 0x14D; // arg0 device,payload RetainedMeshDescriptor -> handle
@@ -1665,6 +1667,28 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             let result = batch.ok_or(-22).and_then(|batch| {
                 crate::r::io::vgpu_cabi::broker_ui4_indexed_batch_submit(
                     principal, arg0, arg1, batch,
+                )
+            });
+            match result {
+                Ok(point) => write_record_response(vm_id, seq, 0, &point),
+                Err(rc) => write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_OFFSCREEN_INDEXED_DRAW_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let request = request_payload(vm_id, req_len)
+                .filter(|payload| {
+                    payload.len() == core::mem::size_of::<v::vgpu::OffscreenIndexedDrawV1>()
+                })
+                .map(|payload| unsafe {
+                    core::ptr::read_unaligned(
+                        payload.as_ptr().cast::<v::vgpu::OffscreenIndexedDrawV1>(),
+                    )
+                });
+            let result = request.ok_or(-22).and_then(|request| {
+                crate::r::io::vgpu_cabi::broker_offscreen_indexed_draw_v1(
+                    principal, arg0, arg1, request,
                 )
             });
             match result {

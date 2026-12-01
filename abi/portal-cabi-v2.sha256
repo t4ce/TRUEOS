@@ -59,4 +59,5 @@
 # Additive non-consuming final GET URL metadata; all 369 previous signatures verified unchanged.
 # Intentional retirement of the QJS-only mouse stream; every surviving signature verified unchanged.
 # Additive UI4 logical keyboard events with cursor identity v1. Existing signatures unchanged.
-460ac59523a55523674b375f6d1b5d2d37527c08a794bd9cd59c5a38c8bda208
+# Additive depth-tested native offscreen indexed draw v1; all existing signatures unchanged.
+ec8a758b46d5a72f50d0db789a860b7a00d0d60c76686b11424040ad89ca895e

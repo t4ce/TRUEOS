@@ -1531,6 +1531,14 @@ unsafe extern "C" {
         buffer: u64,
         out_info: *mut crate::vgpu::BufferInfo,
     ) -> i32;
+    /// Render a textured triangle list with depth testing into a private RGBA8 readback.
+    pub fn trueos_cabi_vgpu_offscreen_indexed_draw_v1(
+        device: u64,
+        queue: u64,
+        request: *const crate::vgpu::OffscreenIndexedDrawV1,
+        out_point: *mut crate::vgpu::TimelinePoint,
+    ) -> i32;
+
     pub fn trueos_cabi_vgpu_offscreen_indexed_batch_v1(
         device: u64,
         queue: u64,

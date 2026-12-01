@@ -836,6 +836,16 @@ pub struct OffscreenIndexedBatchV1 {
     pub batch: IndexedDrawBatchV2,
 }
 
+/// One depth-tested indexed draw into an ordinary RGBA8 readback buffer.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(C)]
+pub struct OffscreenIndexedDrawV1 {
+    pub output_buffer: u64,
+    pub width: u32,
+    pub height: u32,
+    pub draw: IndexedDraw,
+}
+
 impl Device {
     pub fn open(requested: Capabilities) -> Result<Self, i32> {
         let mut handle = 0u64;
@@ -1060,6 +1070,41 @@ impl Device {
                 queue.handle,
                 &request,
                 &mut point,
+            )
+        })?;
+        Ok(point)
+    }
+
+    /// Render one textured triangle list into a private color and depth target.
+    /// GPU retirement precedes readback. The output must be an ordinary
+    /// MAP_READ | MAP_WRITE buffer of at least width * height * 4 bytes.
+    pub fn submit_offscreen_indexed_draw_v1(
+        self,
+        queue: Queue,
+        output: Buffer,
+        extent: [u32; 2],
+        pipeline: RenderPipeline,
+        vertices: Buffer,
+        indices: Buffer,
+        mut draw: IndexedDraw,
+    ) -> Result<TimelinePoint, i32> {
+        if queue.device != self {
+            return Err(ERR_BAD_HANDLE);
+        }
+        draw.surface = 0;
+        draw.pipeline = pipeline.0;
+        draw.vertex_buffer = vertices.0;
+        draw.index_buffer = indices.0;
+        let request = OffscreenIndexedDrawV1 {
+            output_buffer: output.0,
+            width: extent[0],
+            height: extent[1],
+            draw,
+        };
+        let mut point = TimelinePoint::default();
+        rc_result(unsafe {
+            vcabi::trueos_cabi_vgpu_offscreen_indexed_draw_v1(
+                self.0, queue.handle, &request, &mut point,
             )
         })?;
         Ok(point)

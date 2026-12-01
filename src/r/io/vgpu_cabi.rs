@@ -385,51 +385,56 @@ mod indexed_draw_topology_tests {
     }
 }
 
+fn decode_indexed_draw(draw: v::vgpu::IndexedDraw) -> Result<vgpu::Ui4IndexedDrawDescriptor, i32> {
+    let topology = broker_indexed_draw_topology(draw.topology)?;
+    if !v::vgpu::indexed_draw_flags_valid(draw.texture_reserved) {
+        return Err(-22);
+    }
+    Ok(vgpu::Ui4IndexedDrawDescriptor {
+        surface: SurfaceHandle::from_raw(draw.surface),
+        pipeline: RenderPipelineHandle::from_raw(draw.pipeline),
+        vertex_buffer: BufferHandle::from_raw(draw.vertex_buffer),
+        index_buffer: BufferHandle::from_raw(draw.index_buffer),
+        vertex_offset: usize::try_from(draw.vertex_offset).map_err(|_| -22)?,
+        index_offset: usize::try_from(draw.index_offset).map_err(|_| -22)?,
+        index_count: draw.index_count,
+        first_index: draw.first_index,
+        base_vertex: draw.base_vertex,
+        clear_rgba8_srgb: draw.clear_rgba8_srgb,
+        topology,
+        sampled_texture: BufferHandle::from_raw(draw.sampled_texture),
+        texture_width: draw.texture_width,
+        texture_height: draw.texture_height,
+        texture_pitch: draw.texture_pitch,
+        sampler_flags: draw.sampler_flags,
+        load_color: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
+        retain_texture: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
+        stream_resources: draw.texture_reserved & v::vgpu::INDEXED_DRAW_STREAM_RESOURCES != 0,
+        sample_count: match draw.texture_reserved & v::vgpu::INDEXED_DRAW_MSAA_MASK {
+            v::vgpu::INDEXED_DRAW_MSAA2 => 2,
+            v::vgpu::INDEXED_DRAW_MSAA4 => 4,
+            _ => 1,
+        },
+        depth_flags: draw.texture_reserved
+            & !(v::vgpu::INDEXED_DRAW_LOAD_COLOR
+                | v::vgpu::INDEXED_DRAW_MSAA_MASK
+                | v::vgpu::INDEXED_DRAW_STREAM_RESOURCES),
+    })
+}
+
 pub(crate) fn broker_ui4_indexed_submit(
     principal: Principal,
     device: u64,
     queue: u64,
     draw: v::vgpu::IndexedDraw,
 ) -> Result<v::vgpu::TimelinePoint, i32> {
-    let topology = broker_indexed_draw_topology(draw.topology)?;
-    if !v::vgpu::indexed_draw_flags_valid(draw.texture_reserved) {
-        return Err(-22);
-    }
+    let descriptor = decode_indexed_draw(draw)?;
     let owner = ui4_owner(principal)?;
     let completed = vgpu::submit_ui4_indexed_draw(
         principal,
         DeviceHandle::from_raw(device),
         QueueHandle::from_raw(queue),
-        vgpu::Ui4IndexedDrawDescriptor {
-            surface: SurfaceHandle::from_raw(draw.surface),
-            pipeline: RenderPipelineHandle::from_raw(draw.pipeline),
-            vertex_buffer: BufferHandle::from_raw(draw.vertex_buffer),
-            index_buffer: BufferHandle::from_raw(draw.index_buffer),
-            vertex_offset: usize::try_from(draw.vertex_offset).map_err(|_| -22)?,
-            index_offset: usize::try_from(draw.index_offset).map_err(|_| -22)?,
-            index_count: draw.index_count,
-            first_index: draw.first_index,
-            base_vertex: draw.base_vertex,
-            clear_rgba8_srgb: draw.clear_rgba8_srgb,
-            topology,
-            sampled_texture: BufferHandle::from_raw(draw.sampled_texture),
-            texture_width: draw.texture_width,
-            texture_height: draw.texture_height,
-            texture_pitch: draw.texture_pitch,
-            sampler_flags: draw.sampler_flags,
-            load_color: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
-            retain_texture: draw.texture_reserved & v::vgpu::INDEXED_DRAW_LOAD_COLOR != 0,
-            stream_resources: draw.texture_reserved & v::vgpu::INDEXED_DRAW_STREAM_RESOURCES != 0,
-            sample_count: match draw.texture_reserved & v::vgpu::INDEXED_DRAW_MSAA_MASK {
-                v::vgpu::INDEXED_DRAW_MSAA2 => 2,
-                v::vgpu::INDEXED_DRAW_MSAA4 => 4,
-                _ => 1,
-            },
-            depth_flags: draw.texture_reserved
-                & !(v::vgpu::INDEXED_DRAW_LOAD_COLOR
-                    | v::vgpu::INDEXED_DRAW_MSAA_MASK
-                    | v::vgpu::INDEXED_DRAW_STREAM_RESOURCES),
-        },
+        descriptor,
     )
     .map_err(|error| {
         crate::log_warn!(target: "vgpu";
@@ -775,38 +780,29 @@ pub(crate) fn broker_ui4_indexed_batch_submit_v2(
     })
 }
 
-/// Private producer allocation, native primitives, exact retirement, then
-/// tightly packed readback. No window registration or compositor publication.
-pub(crate) fn broker_offscreen_indexed_batch_v1(
+/// Private producer allocation, exact retirement, then tightly packed RGBA8
+/// readback. The imported surface has no compositor window.
+fn render_offscreen_rgba8(
     principal: Principal,
-    device: u64,
-    queue: u64,
-    request: v::vgpu::OffscreenIndexedBatchV1,
+    device_handle: DeviceHandle,
+    output: BufferHandle,
+    [width, height]: [u32; 2],
+    submit: impl FnOnce(SurfaceHandle) -> Result<vgpu::Ui4SurfaceIndexedCompletion, vgpu::VgpuError>,
 ) -> Result<v::vgpu::TimelinePoint, i32> {
     use crate::r::ui_surface;
-    let batch = request.batch;
-    if batch.surface != 0
-        || batch.draws[0].reserved & v::vgpu::INDEXED_BATCH_V2_LOAD_COLOR != 0
-        || request.width == 0
-        || request.height == 0
-        || request.width > 4096
-        || request.height > 4096
-    {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err(-22);
     }
-    let draws = decode_indexed_batch_v2(&batch)?;
-    let row_bytes = request.width as usize * 4;
-    let bytes = row_bytes * request.height as usize;
-    let device_handle = DeviceHandle::from_raw(device);
-    let output = BufferHandle::from_raw(request.output_buffer);
+    let row_bytes = width as usize * 4;
+    let bytes = row_bytes * height as usize;
     let info = vgpu::buffer_info(principal, device_handle, output).map_err(|e| e.errno())?;
     let usage = v::vgpu::BUFFER_USAGE_MAP_READ | v::vgpu::BUFFER_USAGE_MAP_WRITE;
     if info.bytes < bytes || info.usage & usage != usage || info.flags != 0 {
         return Err(-22);
     }
     let allocation = ui_surface::create_gpu_full_overwrite_surface(
-        request.width,
-        request.height,
+        width,
+        height,
         crate::graphics::primitives::UiSurfaceFormat::Rgba8888,
     )
     .map_err(|_| -12)?;
@@ -822,8 +818,8 @@ pub(crate) fn broker_offscreen_indexed_batch_v1(
             phys: access.phys,
             producer_gpu: access.gpu,
             bytes: access.byte_len,
-            width: request.width,
-            height: request.height,
+            width,
+            height,
             pitch: access.pitch,
         },
     ) {
@@ -833,22 +829,7 @@ pub(crate) fn broker_offscreen_indexed_batch_v1(
             return Err(error.errno());
         }
     };
-    let result = vgpu::submit_ui4_indexed_batch(
-        principal,
-        device_handle,
-        QueueHandle::from_raw(queue),
-        vgpu::Ui4IndexedBatchDescriptor {
-            surface: imported.handle,
-            pipeline: RenderPipelineHandle::from_raw(batch.pipeline),
-            vertex_buffer: BufferHandle::from_raw(batch.vertex_buffer),
-            index_buffer: BufferHandle::from_raw(batch.index_buffer),
-            vertex_offset: batch.vertex_offset as usize,
-            index_offset: batch.index_offset as usize,
-            clear_rgba8_srgb: batch.clear_rgba8_srgb,
-            load_color: false,
-            draws,
-        },
-    );
+    let result = submit(imported.handle);
     let completed = match result {
         Ok(completed) => completed,
         Err(error) => {
@@ -860,7 +841,7 @@ pub(crate) fn broker_offscreen_indexed_batch_v1(
             return Err(error.errno());
         }
     };
-    // submit_ui4_indexed_batch checks the exact release and retires the import.
+    // Both native draw paths validate the release and retire the import.
     crate::intel::dma_flush(access.virt, access.byte_len);
     let mut pixels = alloc::vec![0u8; bytes];
     for (row, destination) in pixels.chunks_exact_mut(row_bytes).enumerate() {
@@ -889,6 +870,77 @@ pub(crate) fn broker_offscreen_indexed_batch_v1(
         value: completed.point.value,
         physical_serial: completed.point.physical_serial,
     })
+}
+
+pub(crate) fn broker_offscreen_indexed_batch_v1(
+    principal: Principal,
+    device: u64,
+    queue: u64,
+    request: v::vgpu::OffscreenIndexedBatchV1,
+) -> Result<v::vgpu::TimelinePoint, i32> {
+    let batch = request.batch;
+    if batch.surface != 0 || batch.draws[0].reserved & v::vgpu::INDEXED_BATCH_V2_LOAD_COLOR != 0 {
+        return Err(-22);
+    }
+    let draws = decode_indexed_batch_v2(&batch)?;
+    let device = DeviceHandle::from_raw(device);
+    render_offscreen_rgba8(
+        principal,
+        device,
+        BufferHandle::from_raw(request.output_buffer),
+        [request.width, request.height],
+        |surface| {
+            vgpu::submit_ui4_indexed_batch(
+                principal,
+                device,
+                QueueHandle::from_raw(queue),
+                vgpu::Ui4IndexedBatchDescriptor {
+                    surface,
+                    pipeline: RenderPipelineHandle::from_raw(batch.pipeline),
+                    vertex_buffer: BufferHandle::from_raw(batch.vertex_buffer),
+                    index_buffer: BufferHandle::from_raw(batch.index_buffer),
+                    vertex_offset: batch.vertex_offset as usize,
+                    index_offset: batch.index_offset as usize,
+                    clear_rgba8_srgb: batch.clear_rgba8_srgb,
+                    load_color: false,
+                    draws,
+                },
+            )
+        },
+    )
+}
+
+pub(crate) fn broker_offscreen_indexed_draw_v1(
+    principal: Principal,
+    device: u64,
+    queue: u64,
+    request: v::vgpu::OffscreenIndexedDrawV1,
+) -> Result<v::vgpu::TimelinePoint, i32> {
+    let draw = request.draw;
+    let (max_width, max_height) = crate::intel::render::ui4_frame_extent_limit();
+    if draw.surface != 0
+        || draw.topology != v::vgpu::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+        || draw.sampled_texture == 0
+        || draw.texture_reserved != 0
+        || request.width > max_width
+        || request.height > max_height
+    {
+        return Err(-22);
+    }
+    let mut descriptor = decode_indexed_draw(draw)?;
+    let device = DeviceHandle::from_raw(device);
+    render_offscreen_rgba8(
+        principal,
+        device,
+        BufferHandle::from_raw(request.output_buffer),
+        [request.width, request.height],
+        |surface| {
+            descriptor.surface = surface;
+            vgpu::submit_ui4_indexed_draw(
+                principal, device, QueueHandle::from_raw(queue), descriptor,
+            )
+        },
+    )
 }
 
 pub(crate) fn broker_retained_mesh_create(
@@ -1526,6 +1578,42 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_indexed_batch_submit(
         guest_record(trueos_vm::vmcall::OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT, device, queue, payload)
     } else {
         broker_ui4_indexed_batch_submit(direct_principal(), device, queue, batch)
+    };
+    match result {
+        Ok(point) => {
+            unsafe { out_point.write(point) };
+            0
+        }
+        Err(rc) => rc,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_offscreen_indexed_draw_v1(
+    device: u64,
+    queue: u64,
+    request: *const v::vgpu::OffscreenIndexedDrawV1,
+    out_point: *mut v::vgpu::TimelinePoint,
+) -> i32 {
+    if request.is_null() || out_point.is_null() {
+        return -14;
+    }
+    let request = unsafe { request.read() };
+    let result = if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let payload = unsafe {
+            core::slice::from_raw_parts(
+                (&request as *const v::vgpu::OffscreenIndexedDrawV1).cast::<u8>(),
+                core::mem::size_of::<v::vgpu::OffscreenIndexedDrawV1>(),
+            )
+        };
+        guest_record(
+            trueos_vm::vmcall::OP_BP_VGPU_OFFSCREEN_INDEXED_DRAW_V1,
+            device,
+            queue,
+            payload,
+        )
+    } else {
+        broker_offscreen_indexed_draw_v1(direct_principal(), device, queue, request)
     };
     match result {
         Ok(point) => {
