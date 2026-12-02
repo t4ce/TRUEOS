@@ -19,6 +19,8 @@ const EMOMODEL_SKIN_KERNEL_GPU: u64 = 0x6000_0000;
 const EMOMODEL_SKIN_INPUT_GPU: u64 = 0x6001_0000;
 const EMOMODEL_SKIN_OUTPUT_GPU: u64 = 0x6080_0000;
 const EMOMODEL_SKIN_GPU_LIMIT: u64 = 0x6100_0000;
+pub(crate) const EMOMODEL_SKIN_OUTPUT_MAX_VERTICES: usize =
+    (EMOMODEL_SKIN_GPU_LIMIT - EMOMODEL_SKIN_OUTPUT_GPU) as usize / EMOMODEL_SKIN_VERTEX_BYTES;
 static EMOMODEL_SKIN_IN_USE: AtomicBool = AtomicBool::new(false);
 static EMOMODEL_SKIN_UPLOAD: Mutex<Option<UploadedKernelArtifact>> = Mutex::new(None);
 
@@ -64,6 +66,7 @@ const _: () = {
     assert!(EMOMODEL_SKIN_GPU_LIMIT <= DIRECT_RCS_MSAA_SOURCE_GPU);
     assert!(EMOMODEL_SKIN_GPU_LIMIT <= DIRECT_RCS_PPGTT_LIMIT_BYTES);
     assert!(EMOMODEL_SKIN_PAYLOAD + 192 <= DIRECT_RCS_BATCH_BYTES);
+    assert!(EMOMODEL_SKIN_OUTPUT_MAX_VERTICES <= 1 << f32::MANTISSA_DIGITS);
 };
 
 /// The renderer owns the output allocation and retires its previous draw
@@ -79,6 +82,8 @@ pub(crate) struct EmomodelSkinGpu {
     frame_offset: usize,
     output_phys: u64,
     output_map_bytes: usize,
+    output_vertex_bytes: usize,
+    scatter_capacity: Option<u32>,
     vertex_count: u32,
     joint_count: u32,
     upload: UploadedKernelArtifact,
@@ -96,6 +101,49 @@ pub(crate) fn prepare_emomodel_skin(
     output_bytes: usize,
     bind: &[u8],
     joint_count: usize,
+) -> Result<EmomodelSkinGpu, &'static str> {
+    prepare_emomodel_skin_output(output_phys, output_bytes, bind, joint_count, None)
+}
+
+/// Bind this producer to a fixed-capacity draw allocation. The owner must
+/// release the producer before recycling that allocation.
+pub(crate) fn prepare_emomodel_skin_positions(
+    output_phys: u64,
+    output_bytes: usize,
+    output_vertices: usize,
+    bind: &[u8],
+    joint_count: usize,
+) -> Result<EmomodelSkinGpu, &'static str> {
+    if !(1..=EMOMODEL_SKIN_OUTPUT_MAX_VERTICES).contains(&output_vertices) {
+        return Err("emomodel-skin-shape");
+    }
+    let rows = bind.as_chunks::<EMOMODEL_SKIN_BIND_BYTES>().0;
+    let mut previous = None;
+    for row in rows {
+        let destination = u32::from_le_bytes(row[12..16].try_into().unwrap());
+        if destination as usize >= output_vertices
+            || previous.is_some_and(|last| destination <= last)
+            || row[16..24] != [0; 8]
+        {
+            return Err("emomodel-skin-scatter-indices");
+        }
+        previous = Some(destination);
+    }
+    prepare_emomodel_skin_output(
+        output_phys,
+        output_bytes,
+        bind,
+        joint_count,
+        Some(output_vertices as u32),
+    )
+}
+
+fn prepare_emomodel_skin_output(
+    output_phys: u64,
+    output_bytes: usize,
+    bind: &[u8],
+    joint_count: usize,
+    scatter_capacity: Option<u32>,
 ) -> Result<EmomodelSkinGpu, &'static str> {
     let dev = super::claimed_device().ok_or("emomodel-skin-no-device")?;
     let physical = crate::pci::config_read_u32(dev.bus, dev.slot, dev.function, 0);
@@ -126,7 +174,8 @@ pub(crate) fn prepare_emomodel_skin(
         .checked_add(EMOMODEL_SKIN_FRAME_BYTES)
         .and_then(|bytes| align_up(bytes, EMOMODEL_SKIN_PAGE_BYTES))
         .ok_or("emomodel-skin-shape")?;
-    let output_vertex_bytes = vertex_count
+    let output_vertex_count = scatter_capacity.map_or(vertex_count, |count| count as usize);
+    let output_vertex_bytes = output_vertex_count
         .checked_mul(EMOMODEL_SKIN_VERTEX_BYTES)
         .ok_or("emomodel-skin-shape")?;
     let output_map_bytes =
@@ -184,6 +233,8 @@ pub(crate) fn prepare_emomodel_skin(
         frame_offset,
         output_phys,
         output_map_bytes,
+        output_vertex_bytes,
+        scatter_capacity,
         vertex_count: vertex_count as u32,
         joint_count: joint_count as u32,
         upload,
@@ -195,6 +246,29 @@ pub(crate) fn prepare_emomodel_skin(
 
 impl EmomodelSkinGpu {
     pub(crate) fn skin(&mut self, palette: &[u8], frame: &[f32; 24]) -> Result<(), &'static str> {
+        if self.scatter_capacity.is_some() {
+            return Err("emomodel-skin-frame-shape");
+        }
+        let mut frame = *frame;
+        frame[19] = 0.0;
+        self.dispatch(palette, &frame)
+    }
+
+    /// Recompute only XYZ at the selected vertex slots. The caller stages UVs
+    /// and CPU-generated vertices and flushes them before this dispatch.
+    pub(crate) fn skin_positions(
+        &mut self,
+        palette: &[u8],
+        view_projection: &[f32; 16],
+    ) -> Result<(), &'static str> {
+        let capacity = self.scatter_capacity.ok_or("emomodel-skin-frame-shape")?;
+        let mut frame = [0.0; 24];
+        frame[..16].copy_from_slice(view_projection);
+        frame[19] = capacity as f32;
+        self.dispatch(palette, &frame)
+    }
+
+    fn dispatch(&mut self, palette: &[u8], frame: &[f32; 24]) -> Result<(), &'static str> {
         if self.retirement_uncertain {
             return Err("emomodel-skin-retirement-uncertain");
         }
@@ -342,7 +416,7 @@ fn encode_emomodel_skin_batch(state: DirectRcsState, skin: &EmomodelSkinGpu) -> 
         skin.bind_bytes,
         skin.palette_bytes,
         EMOMODEL_SKIN_FRAME_BYTES,
-        skin.vertex_count as usize * EMOMODEL_SKIN_VERTEX_BYTES,
+        skin.output_vertex_bytes,
     ];
 
     if !direct_rcs_write_interface_descriptor_at(

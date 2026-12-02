@@ -137,6 +137,10 @@ pub(crate) fn broker_device_info(
                 v::vgpu::DeviceInfo::FLAG_INDEXED_STREAM_RESOURCES
             } else {
                 0
+            }) | (if info.emomodel_live_skin {
+                v::vgpu::DeviceInfo::FLAG_EMOMODEL_LIVE_SKIN
+            } else {
+                0
             }),
             reserved: 0,
         })
@@ -428,13 +432,24 @@ pub(crate) fn broker_ui4_indexed_submit(
     queue: u64,
     draw: v::vgpu::IndexedDraw,
 ) -> Result<v::vgpu::TimelinePoint, i32> {
+    broker_ui4_indexed_submit_with_skin(principal, device, queue, draw, None)
+}
+
+pub(super) fn broker_ui4_indexed_submit_with_skin(
+    principal: Principal,
+    device: u64,
+    queue: u64,
+    draw: v::vgpu::IndexedDraw,
+    live_skin: Option<vgpu::emomodel_live_skin::LiveSkinFrame<'_>>,
+) -> Result<v::vgpu::TimelinePoint, i32> {
     let descriptor = decode_indexed_draw(draw)?;
     let owner = ui4_owner(principal)?;
-    let completed = vgpu::submit_ui4_indexed_draw(
+    let completed = vgpu::submit_ui4_indexed_draw_with_skin(
         principal,
         DeviceHandle::from_raw(device),
         QueueHandle::from_raw(queue),
         descriptor,
+        live_skin,
     )
     .map_err(|error| {
         crate::log_warn!(target: "vgpu";

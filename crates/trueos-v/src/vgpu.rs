@@ -156,6 +156,8 @@ impl DeviceInfo {
     pub const FLAG_INDEXED_MSAA2: u32 = 1 << 3;
     /// The device can reuse native resources across indexed draws.
     pub const FLAG_INDEXED_STREAM_RESOURCES: u32 = 1 << 4;
+    /// The indexed renderer can replace live Body Skin positions with a resident GPU result.
+    pub const FLAG_EMOMODEL_LIVE_SKIN: u32 = 1 << 5;
 
     pub const fn is_lost(self) -> bool {
         self.flags & Self::FLAG_LOST != 0
@@ -175,6 +177,10 @@ impl DeviceInfo {
 
     pub const fn supports_indexed_stream_resources(self) -> bool {
         self.flags & Self::FLAG_INDEXED_STREAM_RESOURCES != 0
+    }
+
+    pub const fn supports_emomodel_live_skin(self) -> bool {
+        self.flags & Self::FLAG_EMOMODEL_LIVE_SKIN != 0
     }
 }
 
@@ -1171,6 +1177,78 @@ impl Device {
         let mut point = TimelinePoint::default();
         rc_result(unsafe {
             vcabi::trueos_cabi_vgpu_ui4_indexed_submit(self.0, queue.handle, &draw, &mut point)
+        })?;
+        surface.live = false;
+        Ok(point)
+    }
+
+    /// Register immutable Body Skin bind rows for an existing streaming window.
+    /// A bind row is XYZ, destination index, two zero words, four joint
+    /// indices and four weights. The two capacities are vertex and index counts.
+    pub fn create_emomodel_live_skin(
+        self,
+        window: u32,
+        bind: &[u8],
+        joint_count: u32,
+        vertex_capacity: usize,
+        index_capacity: usize,
+    ) -> Result<(), i32> {
+        let bind_bytes = u32::try_from(bind.len()).map_err(|_| ERR_UNSUPPORTED)?;
+        let vertex_capacity = u32::try_from(vertex_capacity).map_err(|_| ERR_UNSUPPORTED)?;
+        let index_capacity = u32::try_from(index_capacity).map_err(|_| ERR_UNSUPPORTED)?;
+        if bind.is_empty() || !bind.len().is_multiple_of(56) {
+            return Err(ERR_UNSUPPORTED);
+        }
+        let staging = self.create_buffer(bind.len(), BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE)?;
+        let create = (|| {
+            if self.write_buffer(staging, 0, bind)? != bind.len() {
+                return Err(ERR_IO);
+            }
+            rc_result(unsafe {
+                vcabi::trueos_cabi_vgpu_emomodel_live_skin_create_v1(
+                    self.0,
+                    window,
+                    staging.0,
+                    bind_bytes,
+                    joint_count,
+                    vertex_capacity,
+                    index_capacity,
+                )
+            })
+        })();
+        create.and(self.destroy_buffer(staging))
+    }
+
+    /// Submit the same indexed scene with optional GPU positions for the registered rows.
+    pub fn submit_ui4_emomodel_live_skin(
+        self,
+        queue: Queue,
+        mut surface: Ui4Surface,
+        pipeline: RenderPipeline,
+        vertex_buffer: Buffer,
+        index_buffer: Buffer,
+        mut draw: IndexedDraw,
+        palette: &[u8],
+        view_projection: &[f32; 16],
+    ) -> Result<TimelinePoint, i32> {
+        if queue.device != self || surface.device != self {
+            return Err(ERR_BAD_HANDLE);
+        }
+        draw.surface = surface.surface.0;
+        draw.pipeline = pipeline.0;
+        draw.vertex_buffer = vertex_buffer.0;
+        draw.index_buffer = index_buffer.0;
+        let mut point = TimelinePoint::default();
+        rc_result(unsafe {
+            vcabi::trueos_cabi_vgpu_emomodel_live_skin_submit_v1(
+                self.0,
+                queue.handle,
+                &draw,
+                palette.as_ptr(),
+                palette.len(),
+                view_projection.as_ptr(),
+                &mut point,
+            )
         })?;
         surface.live = false;
         Ok(point)

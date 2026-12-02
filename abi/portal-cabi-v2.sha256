@@ -1,3 +1,4 @@
+# Additive live EmoModel indexed body position production v1.
 # Additive owner/window-scoped resident EmoModel skinning v1; all existing signatures unchanged.
 # Additive owned-frame UI4 bottom color readback; all existing signatures unchanged.
 # Additive Lily contextual playback v1; all existing signatures unchanged.
@@ -61,4 +62,4 @@
 # Intentional retirement of the QJS-only mouse stream; every surviving signature verified unchanged.
 # Additive UI4 logical keyboard events with cursor identity v1. Existing signatures unchanged.
 # Additive depth-tested native offscreen indexed draw v1; all existing signatures unchanged.
-d3ab258e5745bc425b6414655afc3b079f5222cfb625ddb37f432fbcc2cc2a91
+4ad05a3519245a04b1e6f85b0256e91f314f5be2c2aad10d302643078234f24d

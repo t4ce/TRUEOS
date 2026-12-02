@@ -1,7 +1,9 @@
 // A work item skins one vertex and writes the native textured draw stream.
 // Bind vertex: position3, normal3, joint indices4, weights4 (56 bytes).
+// In position-only mode the normal words carry the destination index and two zeros.
 // Palette entry: three affine float4 rows (48 bytes).
 // Frame: column-major view-projection, world light direction, two atlas U values.
+// Frame word 19 is zero for diffuse mode or the output vertex capacity for scatter.
 // Result: divided clip position3, material UV2 (20 bytes).
 __attribute__((intel_reqd_sub_group_size(16)))
 __kernel void emomodel_skin(
@@ -18,13 +20,18 @@ __kernel void emomodel_skin(
     }
 
     const uint source = vertex * 14u;
+    const float output_capacity = frame[19u];
+    const bool positions_only = output_capacity > 0.0f;
+    const uint output_vertex = positions_only ? bind_vertices[source + 3u] : vertex;
+    if (positions_only && output_vertex >= static_cast<uint>(output_capacity)) {
+        return;
+    }
     const float3 bind_position = (float3)(
         as_float(bind_vertices[source]),
         as_float(bind_vertices[source + 1u]),
         as_float(bind_vertices[source + 2u]));
-    const float3 bind_normal = (float3)(
-        as_float(bind_vertices[source + 3u]),
-        as_float(bind_vertices[source + 4u]),
+    const float3 bind_normal = positions_only ? (float3)(0.0f) : (float3)(
+        as_float(bind_vertices[source + 3u]), as_float(bind_vertices[source + 4u]),
         as_float(bind_vertices[source + 5u]));
     const float4 point = (float4)(bind_position, 1.0f);
     float3 position = (float3)(0.0f);
@@ -40,17 +47,10 @@ __kernel void emomodel_skin(
         const float4 y = vload4(first_row + 1u, joint_rows);
         const float4 z = vload4(first_row + 2u, joint_rows);
         position += weight * (float3)(dot(x, point), dot(y, point), dot(z, point));
-        normal += weight * (float3)(
-            dot(x.xyz, bind_normal), dot(y.xyz, bind_normal), dot(z.xyz, bind_normal));
-    }
-
-    const float inverse_normal_length = rsqrt(dot(normal, normal));
-    if (isfinite(inverse_normal_length) && inverse_normal_length > 0.0f) {
-        normal *= inverse_normal_length;
-    } else {
-        const float inverse_bind_length = rsqrt(dot(bind_normal, bind_normal));
-        normal = isfinite(inverse_bind_length) && inverse_bind_length > 0.0f
-            ? bind_normal * inverse_bind_length : (float3)(0.0f);
+        if (!positions_only) {
+            normal += weight * (float3)(
+                dot(x.xyz, bind_normal), dot(y.xyz, bind_normal), dot(z.xyz, bind_normal));
+        }
     }
 
     const float4 clip = vload4(0u, frame) * position.x
@@ -64,14 +64,27 @@ __kernel void emomodel_skin(
     const float3 safe_position = all(isfinite(projected))
         ? clamp(projected, (float3)(-4096.0f), (float3)(4096.0f))
         : (float3)(2.0f, 2.0f, 2.0f);
+
+    const uint destination = output_vertex * 5u;
+    clip_vertices[destination] = safe_position.x;
+    clip_vertices[destination + 1u] = safe_position.y;
+    clip_vertices[destination + 2u] = safe_position.z;
+    if (positions_only) {
+        return;
+    }
+
+    const float inverse_normal_length = rsqrt(dot(normal, normal));
+    if (isfinite(inverse_normal_length) && inverse_normal_length > 0.0f) {
+        normal *= inverse_normal_length;
+    } else {
+        const float inverse_bind_length = rsqrt(dot(bind_normal, bind_normal));
+        normal = isfinite(inverse_bind_length) && inverse_bind_length > 0.0f
+            ? bind_normal * inverse_bind_length : (float3)(0.0f);
+    }
     const float3 light_direction = vload4(4u, frame).xyz;
     const float diffuse = clamp(dot(normal, light_direction), 0.0f, 1.0f);
     const float u = mix(frame[20u], frame[21u], diffuse);
 
-    const uint destination = vertex * 5u;
-    clip_vertices[destination] = safe_position.x;
-    clip_vertices[destination + 1u] = safe_position.y;
-    clip_vertices[destination + 2u] = safe_position.z;
     clip_vertices[destination + 3u] = u;
     clip_vertices[destination + 4u] = 0.5f;
 }

@@ -10,6 +10,8 @@ extern crate alloc;
 
 #[path = "vgpu/emomodel_skin.rs"]
 pub(crate) mod emomodel_skin;
+#[path = "vgpu/emomodel_live_skin.rs"]
+pub(crate) mod emomodel_live_skin;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -577,6 +579,7 @@ pub(crate) struct DeviceInfo {
     pub(crate) adjacency_topology_rendering: bool,
     pub(crate) indexed_msaa2: bool,
     pub(crate) indexed_msaa4: bool,
+    pub(crate) emomodel_live_skin: bool,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -738,6 +741,7 @@ struct IndexedStreamLease {
 struct IndexedStream {
     lease: Option<IndexedStreamLease>,
     mesh: Option<Arc<crate::intel::render::ResidentTriangleMesh>>,
+    live_skin: Option<emomodel_live_skin::LiveSkin>,
     quarantined: bool,
 }
 
@@ -1608,6 +1612,10 @@ pub(crate) fn device_info(
         adjacency_topology_rendering,
         indexed_msaa2,
         indexed_msaa4,
+        emomodel_live_skin: !device.lost
+            && device.capabilities.contains(Capabilities::RENDER)
+            && device.capabilities.contains(Capabilities::PRESENT)
+            && adapter.is_some_and(emomodel_live_skin::adapter_supported),
     })
 }
 
@@ -3578,6 +3586,16 @@ pub(crate) fn submit_ui4_indexed_draw(
     queue_handle: QueueHandle,
     draw: Ui4IndexedDrawDescriptor,
 ) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
+    submit_ui4_indexed_draw_with_skin(principal, device_handle, queue_handle, draw, None)
+}
+
+pub(crate) fn submit_ui4_indexed_draw_with_skin(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    queue_handle: QueueHandle,
+    draw: Ui4IndexedDrawDescriptor,
+    live_skin: Option<emomodel_live_skin::LiveSkinFrame<'_>>,
+) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
     let timing_start = crate::chronos::monotonic_nanos();
     let snapshot_stamp = || {
         if !draw.stream_resources {
@@ -3616,6 +3634,7 @@ pub(crate) fn submit_ui4_indexed_draw(
     if !v::vgpu::indexed_draw_flags_valid(flags)
         || !ui4_single_indexed_topology_valid(draw.topology, draw.index_count)
         || draw.base_vertex != 0
+        || (live_skin.is_some() && !draw.stream_resources)
     {
         return Err(unsupported("draw-contract"));
     }
@@ -3649,6 +3668,9 @@ pub(crate) fn submit_ui4_indexed_draw(
         snapshot_lock_ticks = snapshot_stamp().saturating_sub(lock_started);
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
         ensure_live(device)?;
+        if device.indexed_stream.quarantined {
+            return Err(VgpuError::DeviceLost);
+        }
         if device.picasso_setup_in_flight
             || device.voxy_stream_in_flight
             || device.indexed_stream.lease.is_some()
@@ -3790,6 +3812,12 @@ pub(crate) fn submit_ui4_indexed_draw(
             let surface = lookup_surface_mut(device, draw.surface)?;
             if surface.epoch != surface_epoch || surface.in_flight != 1 {
                 return Err(VgpuError::Busy);
+            }
+            let window = surface.window_id;
+            if let Some(frame) = &live_skin
+                && !device.indexed_stream.live_skin.as_ref().is_some_and(|skin| skin.accepts(window, frame))
+            {
+                return Err(unsupported("live-skin-frame"));
             }
             let queue = lookup_queue_mut(device, queue_handle)?;
             if queue.class != QueueClass::Render || queue.in_flight != 0 {
@@ -4286,6 +4314,19 @@ pub(crate) fn submit_ui4_indexed_draw(
             }
         }
     };
+    let live_skin_rows = if let Some(frame) = &live_skin {
+        match emomodel_live_skin::produce(principal, device_handle, &mesh, frame) {
+            Ok(rows) => rows,
+            Err(error) => {
+                drop(mesh);
+                drop(sampled_texture);
+                rollback_indexed_submission_lease(principal, device_handle, queue_handle, draw.surface);
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     let sampled_texture =
         if (voxy_camera.is_some() || figure_state.is_some()) && draw.sampled_texture.raw() != 0 {
             if figure_prepare_diagnostic {
@@ -4598,6 +4639,9 @@ pub(crate) fn submit_ui4_indexed_draw(
     }
     clear_voxy_stream_lease(device, queue_handle, draw.surface);
     clear_indexed_stream_lease(device, queue_handle, draw.surface);
+    if live_skin_rows.is_some() && let Some(skin) = device.indexed_stream.live_skin.as_mut() {
+        skin.report_draw();
+    }
     let queue = lookup_queue_mut(device, queue_handle)?;
     queue.in_flight = 0;
     queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
@@ -4610,6 +4654,11 @@ pub(crate) fn submit_ui4_indexed_draw(
         physical_publish_sequence: release.sequence(),
     };
     drop(broker);
+    if let Some(rows) = live_skin_rows {
+        crate::log_important!(target: "render";
+            "EmoModel live skin retired: window={} gpu_position_rows={} cpu_staged_vertex_rows={} samples={} render_release={}\n",
+            window_id, rows, vertex_count, draw.sample_count, release.sequence());
+    }
     if flat_clouds {
         let end = crate::chronos::monotonic_nanos();
         record_cloud_draw_times(
@@ -6321,10 +6370,22 @@ fn prepare_indexed_stream_mesh(
                 .len()
                 .checked_next_power_of_two()
                 .ok_or(VgpuError::OutOfMemory)?;
-            // Fit exact lengths near the device quota instead of rejecting
-            // a stream that would fit without the growth headroom.
-            let (vertex_capacity, index_capacity, charge, reserved) =
+            let capacities = if let Some(skin) = device.indexed_stream.live_skin.as_ref() {
+                // Compute aliases these exact pages. Register before the
+                // first draw so the resident geometry can retain them.
+                if previous.is_some()
+                    || vertices.len() > skin.capacities.0
+                    || indices.len() > skin.capacities.1
+                {
+                    return Err(VgpuError::Unsupported);
+                }
+                [skin.capacities; 2]
+            } else {
+                // Fit the exact lengths if quota cannot accommodate growth.
                 [(vertex_capacity, index_capacity), (vertices.len(), indices.len())]
+            };
+            let (vertex_capacity, index_capacity, charge, reserved) =
+                capacities
                 .into_iter()
                 .find_map(|(vertices, indices)| {
                     let charge = render::resident_streaming_textured_indexed_mesh_storage_bytes(
@@ -8877,6 +8938,15 @@ fn destroy_device_resources(
     };
     if device.surfaces.iter().any(|slot| slot.record.is_some()) {
         return Err(VgpuError::Busy);
+    }
+    if let Some(skin) = device.indexed_stream.live_skin.take() {
+        let charge = skin.charge;
+        if !skin.release() {
+            device.indexed_stream.quarantined = true;
+            device.lost = true;
+            return Err(VgpuError::DeviceLost);
+        }
+        device.memory_used -= charge;
     }
     if let Some(mesh) = device.indexed_stream.mesh.as_ref() {
         if Arc::strong_count(mesh) != 1 {

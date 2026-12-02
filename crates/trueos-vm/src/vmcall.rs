@@ -56,6 +56,8 @@ pub const OP_BP_VGPU_RENDER_PIPELINE_DESTROY: u32 = 0x12A;
 pub const OP_BP_VGPU_EMOMODEL_SKIN_CREATE_V1: u32 = 0x260;
 pub const OP_BP_VGPU_EMOMODEL_SKIN_SUBMIT_V1: u32 = 0x261;
 pub const OP_BP_VGPU_EMOMODEL_SKIN_DESTROY_V1: u32 = 0x262;
+pub const OP_BP_VGPU_EMOMODEL_LIVE_SKIN_CREATE_V1: u32 = 0x263;
+pub const OP_BP_VGPU_EMOMODEL_LIVE_SKIN_SUBMIT_V1: u32 = 0x264;
 pub const OP_BP_VGPU_UI4_INDEXED_SUBMIT: u32 = 0x12B;
 pub const OP_BP_ASYNC_FS_RECORD_KEY_START: u32 = 0x12C;
 /// Publish an active BlueprintScene lease after its kernel-owned compute

@@ -5,10 +5,10 @@
       "class": 64,
       "endianness": "little",
       "machine": 205,
-      "sha256": "97cc1cd8daf613006bd64f15f4d4d8b5467374cef3aa5845592f724b1f162ab1",
-      "size_bytes": 27600,
+      "sha256": "c07384a194da58b8bfb60cb511d22e96f882237124e255dd795a097d0513f1a6",
+      "size_bytes": 29896,
       "type": "relocatable",
-      "ze_info_section_offset": 22640,
+      "ze_info_section_offset": 24936,
       "ze_info_section_size": 4146
     },
     "kernels": [
@@ -226,13 +226,13 @@
         ],
         "text": {
           "entry_offset": 64,
-          "entry_size": 4192,
+          "entry_size": 4992,
           "section_alignment": 0,
           "section_name": ".text.emomodel_skin",
           "section_offset": 64,
-          "section_size": 4352,
-          "sha256": "2fbb9b5885c86139f54f945cd60f76c6c05932902f58ab8e8117978dfa9a17a0",
-          "symbol_size": 4192,
+          "section_size": 5120,
+          "sha256": "87f185bea43e16f80e6d9a0aedf622c68b12b242f96f4b26dcde0cecc5132bc3",
+          "symbol_size": 4992,
           "symbol_value": 0
         },
         "user_attributes": {
@@ -248,10 +248,10 @@
       }
     ],
     "spirv": {
-      "embedded_section_offset": 4488,
-      "embedded_section_size": 18076,
-      "sha256": "0da6937add00ba2cde36bdd25d46aa3e734e74c498f3c2af2c6c2390864c7bf9",
-      "size_bytes": 18076
+      "embedded_section_offset": 5256,
+      "embedded_section_size": 19608,
+      "sha256": "015ef29a722dac31fe7a7cdb08c20f5888fd14265bf57c78214d55ca6d48dc48",
+      "size_bytes": 19608
     }
   },
   "provenance": {
@@ -451,8 +451,8 @@
     "inputs": [
       {
         "path": "crates/trueos-shader/gpgpu/kernels/emomodel_skin.clcpp",
-        "sha256": "0f10e1586755bf32076fa652cc23b55983b435bfbf6ad5c807553e88ce1dfaaf",
-        "size_bytes": 3485
+        "sha256": "47fffb17d2a3fda9286406dccd0e9598666b11abdd72d8237a5c720bbade1d3a",
+        "size_bytes": 4076
       }
     ],
     "language": "C++ for OpenCL",
