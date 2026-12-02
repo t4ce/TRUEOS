@@ -3,6 +3,7 @@
     { "name": "cub", "blueprint": "cubes.bp" },
     { "name": "td", "blueprint": "termdir" },
     { "name": "li", "blueprint": "lico.bp" },
+    { "name": "emo", "blueprint": "emomodel.bp" },
     { "name": "cdx", "blueprint": "codex.bp" }
   ],
   "solara": {
