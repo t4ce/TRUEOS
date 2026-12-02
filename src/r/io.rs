@@ -533,6 +533,7 @@ pub mod fs_cabi;
 pub mod shell3_sessions_cabi;
 pub mod input_cabi;
 pub mod vgpu_cabi;
+pub(crate) mod vgpu_emomodel_skin;
 
 pub mod cabi {
     pub use super::async_fs_cabi::{

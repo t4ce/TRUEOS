@@ -60,6 +60,8 @@ include!("operations/cloud_brush.rs");
 include!("operations/shadertoy_catalog.rs");
 include!("operations/shadertoy_environment.rs");
 include!("operations/particle_craft.rs");
+include!("operations/hair_control.rs");
+include!("operations/emomodel_skin.rs");
 include!("operations/helio_retained_transform.rs");
 include!("operations/worklists.rs");
 include!("artifacts/runtime.rs");

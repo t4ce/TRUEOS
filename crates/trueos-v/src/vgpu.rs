@@ -1176,6 +1176,88 @@ impl Device {
         Ok(point)
     }
 
+    /// Create a resident mesh for an owned UI4 window. The bind and index data
+    /// are uploaded only during creation, through an ordinary broker buffer.
+    pub fn create_emomodel_skin(
+        self,
+        window: u32,
+        bind: &[u8],
+        indices: &[u32],
+        rgba: &[u8],
+        width: u32,
+        joint_count: u32,
+    ) -> Result<(), i32> {
+        let bind_bytes = u32::try_from(bind.len()).map_err(|_| ERR_UNSUPPORTED)?;
+        let index_count = u32::try_from(indices.len()).map_err(|_| ERR_UNSUPPORTED)?;
+        let index_bytes = size_of_val(indices);
+        let total = bind
+            .len()
+            .checked_add(index_bytes)
+            .and_then(|bytes| bytes.checked_add(rgba.len()))
+            .ok_or(ERR_UNSUPPORTED)?;
+        if bind.is_empty() || indices.is_empty() || rgba.len() != width as usize * 4 {
+            return Err(ERR_UNSUPPORTED);
+        }
+        let staging = self.create_buffer(total, BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE)?;
+        let index_data =
+            unsafe { core::slice::from_raw_parts(indices.as_ptr().cast::<u8>(), index_bytes) };
+        let result = (|| {
+            for (offset, bytes) in [
+                (0, bind),
+                (bind.len(), index_data),
+                (bind.len() + index_bytes, rgba),
+            ] {
+                if self.write_buffer(staging, offset, bytes)? != bytes.len() {
+                    return Err(ERR_IO);
+                }
+            }
+            rc_result(unsafe {
+                vcabi::trueos_cabi_vgpu_emomodel_skin_create_v1(
+                    self.0,
+                    window,
+                    staging.0,
+                    bind_bytes,
+                    index_count,
+                    width,
+                    joint_count,
+                )
+            })
+        })();
+        let cleanup = self.destroy_buffer(staging);
+        result.and(cleanup)
+    }
+
+    /// Skin and draw through the GPU, then stage the ordinary UI4 render fence.
+    pub fn submit_emomodel_skin(
+        self,
+        queue: Queue,
+        mut surface: Ui4Surface,
+        palette: &[u8],
+        frame: &[f32; 24],
+    ) -> Result<TimelinePoint, i32> {
+        if queue.device != self || surface.device != self {
+            return Err(ERR_BAD_HANDLE);
+        }
+        let mut point = TimelinePoint::default();
+        rc_result(unsafe {
+            vcabi::trueos_cabi_vgpu_emomodel_skin_submit_v1(
+                self.0,
+                queue.handle,
+                surface.surface.0,
+                palette.as_ptr(),
+                palette.len(),
+                frame.as_ptr(),
+                &mut point,
+            )
+        })?;
+        surface.live = false;
+        Ok(point)
+    }
+
+    pub fn destroy_emomodel_skin(self, window: u32) -> Result<(), i32> {
+        rc_result(unsafe { vcabi::trueos_cabi_vgpu_emomodel_skin_destroy_v1(self.0, window) })
+    }
+
     pub fn submit_ui4_indexed_batch(
         self,
         queue: Queue,

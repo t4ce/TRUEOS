@@ -1572,6 +1572,25 @@ unsafe extern "C" {
         out_pipeline: *mut u64,
     ) -> i32;
     pub fn trueos_cabi_vgpu_render_pipeline_destroy(device: u64, pipeline: u64) -> i32;
+    pub fn trueos_cabi_vgpu_emomodel_skin_create_v1(
+        device: u64,
+        window: u32,
+        staging: u64,
+        bind_bytes: u32,
+        index_count: u32,
+        width: u32,
+        joint_count: u32,
+    ) -> i32;
+    pub fn trueos_cabi_vgpu_emomodel_skin_submit_v1(
+        device: u64,
+        queue: u64,
+        surface: u64,
+        palette: *const u8,
+        palette_bytes: usize,
+        frame: *const f32,
+        out: *mut crate::vgpu::TimelinePoint,
+    ) -> i32;
+    pub fn trueos_cabi_vgpu_emomodel_skin_destroy_v1(device: u64, window: u32) -> i32;
     pub fn trueos_cabi_vgpu_ui4_indexed_submit(
         device: u64,
         queue: u64,

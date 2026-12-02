@@ -71,6 +71,9 @@ pub const OP_BP_VGPU_SHADER_MODULE_CREATE: u32 = 0x127; // arg0 device,arg1 pack
 pub const OP_BP_VGPU_SHADER_MODULE_DESTROY: u32 = 0x128; // arg0 device,arg1 shader -> rc
 pub const OP_BP_VGPU_RENDER_PIPELINE_CREATE: u32 = 0x129; // arg0 device,arg1 shader,payload stride+position -> pipeline
 pub const OP_BP_VGPU_RENDER_PIPELINE_DESTROY: u32 = 0x12A; // arg0 device,arg1 pipeline -> rc
+pub const OP_BP_VGPU_EMOMODEL_SKIN_CREATE_V1: u32 = 0x260;
+pub const OP_BP_VGPU_EMOMODEL_SKIN_SUBMIT_V1: u32 = 0x261;
+pub const OP_BP_VGPU_EMOMODEL_SKIN_DESTROY_V1: u32 = 0x262;
 pub const OP_BP_VGPU_UI4_INDEXED_SUBMIT: u32 = 0x12B; // arg0 device,arg1 queue,payload IndexedDraw -> TimelinePoint
 pub const OP_BP_ASYNC_FS_RECORD_KEY_START: u32 = 0x12C; // payload resolved file path -> operation id/rc
 // arg0 window,arg1 x/y,payload w/h -> rc. The active BlueprintScene producer
@@ -1636,6 +1639,32 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
         OP_BP_VGPU_RENDER_PIPELINE_DESTROY => {
             let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
             let rc = crate::r::io::vgpu_cabi::broker_render_pipeline_destroy(principal, arg0, arg1);
+            write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_EMOMODEL_SKIN_CREATE_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let rc = request_payload(vm_id, req_len).ok_or(-22).and_then(|payload| {
+                crate::r::io::vgpu_emomodel_skin::broker_emomodel_skin_create(principal, arg0, arg1, payload)
+            }).err().unwrap_or(0);
+            write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_EMOMODEL_SKIN_SUBMIT_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let result = request_payload(vm_id, req_len).ok_or(-22).and_then(|payload| {
+                crate::r::io::vgpu_emomodel_skin::broker_emomodel_skin_submit(principal, arg0, arg1, payload)
+            });
+            match result {
+                Ok(point) => write_record_response(vm_id, seq, 0, &point),
+                Err(rc) => write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_EMOMODEL_SKIN_DESTROY_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let rc = crate::r::io::vgpu_emomodel_skin::broker_emomodel_skin_destroy(principal, arg0, arg1)
+                .err().unwrap_or(0);
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }

@@ -1,3 +1,4 @@
+# Additive owner/window-scoped resident EmoModel skinning v1; all existing signatures unchanged.
 # Additive owned-frame UI4 bottom color readback; all existing signatures unchanged.
 # Additive Lily contextual playback v1; all existing signatures unchanged.
 # Additive progressive HTTP audio stream v1; all 373 existing signatures unchanged.
@@ -60,4 +61,4 @@
 # Intentional retirement of the QJS-only mouse stream; every surviving signature verified unchanged.
 # Additive UI4 logical keyboard events with cursor identity v1. Existing signatures unchanged.
 # Additive depth-tested native offscreen indexed draw v1; all existing signatures unchanged.
-ec8a758b46d5a72f50d0db789a860b7a00d0d60c76686b11424040ad89ca895e
+d3ab258e5745bc425b6414655afc3b079f5222cfb625ddb37f432fbcc2cc2a91

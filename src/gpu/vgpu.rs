@@ -8,6 +8,9 @@
 
 extern crate alloc;
 
+#[path = "vgpu/emomodel_skin.rs"]
+pub(crate) mod emomodel_skin;
+
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -1166,6 +1169,7 @@ struct VirtualDevice {
     retained_textures: Vec<RetainedTextureSlot>,
     drawable_depths: Vec<(u32, Arc<crate::intel::render::DrawableDepth>)>,
     indexed_stream: IndexedStream,
+    emomodel_skin: emomodel_skin::Slot,
     /// Each source buffer pair retains its own physical GPU mesh.
     /// Selecting another draw restores its residency and dirty-range history.
     voxy_stream_mesh: Option<Arc<crate::intel::render::ResidentTriangleMesh>>,
@@ -1386,6 +1390,7 @@ pub(crate) fn open(
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
         indexed_stream: IndexedStream::default(),
+        emomodel_skin: emomodel_skin::Slot::default(),
         voxy_stream_mesh: None,
         voxy_stream_source: None,
         voxy_stream_key: None,
@@ -8724,6 +8729,7 @@ fn ensure_kernel_device(
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
         indexed_stream: IndexedStream::default(),
+        emomodel_skin: emomodel_skin::Slot::default(),
         voxy_stream_mesh: None,
         voxy_stream_source: None,
         voxy_stream_key: None,
@@ -8853,6 +8859,7 @@ fn destroy_device_resources(
     if device.picasso_carrier_quarantined
         || device.voxy_stream_quarantined
         || device.indexed_stream.quarantined
+        || device.emomodel_skin.quarantined()
     {
         return Err(VgpuError::DeviceLost);
     }
@@ -9001,7 +9008,8 @@ fn destroy_device_resources(
 }
 
 fn device_has_operation_leases(device: &VirtualDevice) -> bool {
-    device.picasso_setup_in_flight
+    device.emomodel_skin.busy()
+        || device.picasso_setup_in_flight
         || device.voxy_stream_in_flight
         || device.indexed_stream.lease.is_some()
         || device

@@ -7,6 +7,8 @@ fn usage(io: &Output) {
     Output::line(io, "gpu status");
     Output::line(io, "gpu test broker|abi|guc|compute|blit|font-r8|all");
     Output::line(io, "gpu test compute-dispatch (offscreen rectangle benchmark)");
+    Output::line(io, "gpu test shader-control (persistently mapped shader input)");
+    Output::line(io, "gpu test hair-control (recorded guides, GPU ribbons)");
     Output::line(io, "gpu test chroma-dsb (Pipe A LUT upload benchmark)");
     Output::line(io, "gpu material pbr|base|normal|uv|solid");
     Output::line(io, "gpu depth on|off (Picasso diagnostic)");
@@ -73,6 +75,8 @@ pub(super) async fn execute(io: &Output, rest: &str) {
                 test if test.eq_ignore_ascii_case("guc") => test_guc(io),
                 test if test.eq_ignore_ascii_case("compute") => test_compute(io),
                 test if test.eq_ignore_ascii_case("compute-dispatch") => test_compute_dispatch(io),
+                test if test.eq_ignore_ascii_case("shader-control") => test_shader_control(io),
+                test if test.eq_ignore_ascii_case("hair-control") => test_hair_control(io).await,
                 test if test.eq_ignore_ascii_case("chroma-dsb") => test_chroma_dsb(io).await,
                 test if test.eq_ignore_ascii_case("blit") => test_blit(io),
                 test if test.eq_ignore_ascii_case("font-r8") => test_font_r8(io),
@@ -127,6 +131,45 @@ fn test_font_r8(io: &Output) -> bool {
         }
         Err(error) => {
             Output::line(io, format!("gpu font-r8: pass=0 error={error}").as_str());
+            false
+        }
+    }
+}
+
+fn test_shader_control(io: &Output) -> bool {
+    let proof = match crate::intel::render::probe_shader_control() {
+        Ok(proof) => proof,
+        Err(error) => {
+            io.line(&format!("gpu shader-control failed reason={error}"));
+            return false;
+        }
+    };
+    io.line(&format!(
+        "GPU shader control · {} verified draws · release {}",
+        proof.samples, proof.last_release_sequence,
+    ));
+    io.line(&format!(
+        "4-byte update + cache flush  p50={} p95={} ns",
+        proof.write_p50_ns, proof.write_p95_ns,
+    ));
+    io.line(&format!(
+        "Offscreen draw through retirement  p50={} p95={} ns",
+        proof.draw_p50_ns, proof.draw_p95_ns,
+    ));
+    true
+}
+
+async fn test_hair_control(io: &Output) -> bool {
+    match crate::intel::render::preview_hair_control().await {
+        Ok(report) => {
+            io.line(&format!(
+                "Hair GPU preview · {} draws · {} guide-pair publications · final release {}",
+                report.draws, report.publications, report.last_release,
+            ));
+            true
+        }
+        Err(error) => {
+            io.line(&format!("gpu hair-control failed reason={error}"));
             false
         }
     }
@@ -620,6 +663,8 @@ const ACTIONS: &[&str] = &[
     "test font-r8",
     "test all",
     "test compute-dispatch",
+    "test shader-control",
+    "test hair-control",
     "material pbr",
     "material base",
     "material normal",

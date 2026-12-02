@@ -21,7 +21,7 @@ fn queue_class(raw: u32) -> Result<QueueClass, i32> {
 /// jobs are different: the guest closure runs on a background service-lane
 /// stack, while `kernel_task_domain` retains the owning VM. Those calls must
 /// address the same tenant broker records, not fall through to HostRuntime.
-fn direct_principal() -> Principal {
+pub(super) fn direct_principal() -> Principal {
     crate::hv::current_guest_execution_context_vm_id()
         .map(|vm_id| Principal::HullGuest(vm_id as u16))
         .unwrap_or(Principal::HostRuntime)
@@ -173,7 +173,7 @@ pub(crate) fn broker_buffer_create(
         .map_err(|error| error.errno())
 }
 
-fn ui4_owner(principal: Principal) -> Result<crate::ui4::WindowOwner, i32> {
+pub(super) fn ui4_owner(principal: Principal) -> Result<crate::ui4::WindowOwner, i32> {
     match principal {
         Principal::HullGuest(vm_id) => u8::try_from(vm_id)
             .map(crate::ui4::WindowOwner::Vm)
@@ -1249,7 +1249,7 @@ pub(crate) fn broker_wait(principal: Principal, device: u64, queue: u64, value: 
     .unwrap_or_else(|error| error.errno())
 }
 
-fn guest_rc(op: u32, arg0: u64, arg1: u64, request: &[u8]) -> i32 {
+pub(super) fn guest_rc(op: u32, arg0: u64, arg1: u64, request: &[u8]) -> i32 {
     let (status, data) = trueos_vm::vmcall::call_with_payload(op, arg0, arg1, request, &mut []);
     if status == trueos_vm::vmcall::STATUS_OK {
         data as i64 as i32
@@ -1270,7 +1270,7 @@ fn guest_handle(op: u32, arg0: u64, arg1: u64, request: &[u8]) -> Result<u64, i3
     }
 }
 
-fn guest_record<T: Copy + Default>(
+pub(super) fn guest_record<T: Copy + Default>(
     op: u32,
     arg0: u64,
     arg1: u64,

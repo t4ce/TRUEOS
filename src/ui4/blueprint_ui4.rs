@@ -1588,6 +1588,10 @@ fn sprite_frame_clear_quad(clear_rgba: u32, region: DamageRect) -> TrueosUi4Spri
     }
 }
 
+pub(crate) fn owns_vgpu_window(owner: WindowOwner, window_id: u32) -> bool {
+    surface_mut(&mut SURFACES.lock(), owner, window_id).is_some()
+}
+
 pub(crate) fn begin_vgpu_surface_import(
     owner: WindowOwner,
     window_id: u32,

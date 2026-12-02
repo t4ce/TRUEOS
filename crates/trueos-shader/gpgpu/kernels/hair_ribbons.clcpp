@@ -1,0 +1,71 @@
+// A slot begins with 32 words, then previous and latest tightly packed XYZ.
+// Header words: segment count, point count, blend, clip half-pixel XY,
+// column-major view projection, and 11 reserved words.
+// Each segment contains two point indices and two screen-pixel widths.
+// The first index's high bit selects one of the two palette columns.
+
+static inline float3 projected_point(__global const uint *slot, uint point_count,
+    uint point, float blend, float4 column_x, float4 column_y,
+    float4 column_z, float4 translation)
+{
+    __global const uint *poses = slot + 32u;
+    float3 previous = as_float3(vload3(point, poses));
+    float3 latest = as_float3(vload3(point_count + point, poses));
+    float3 position = mix(previous, latest, blend);
+    return column_x.xyz * position.x + column_y.xyz * position.y
+        + column_z.xyz * position.z + translation.xyz;
+}
+
+static inline void store_vertex(__global float *dest, float3 position, float u) {
+    vstore3(position, 0, dest);
+    vstore2((float2)(u, 0.5f), 0, dest + 3);
+}
+
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void hair_ribbons(__global const uint *slot, __global const uint *segments,
+    __global float *vertices)
+{
+    uint segment = get_global_id(0);
+    if (segment >= slot[0]) return;
+
+    uint4 record = vload4(segment, segments);
+    uint point_count = slot[1];
+    uint point0 = record.x & 0x7fffffffu;
+    uint point1 = record.y;
+    float u = (record.x & 0x80000000u) != 0u ? 0.75f : 0.25f;
+    __global float *quad = vertices + segment * 20u;
+
+    if (point0 >= point_count || point1 >= point_count) {
+        // Keep the fixed index plan valid even if the input shape is rejected.
+        for (uint corner = 0u; corner < 4u; ++corner)
+            store_vertex(quad + 5u * corner, (float3)(0.0f), u);
+        return;
+    }
+
+    float blend = clamp(as_float(slot[2]), 0.0f, 1.0f);
+    float2 half_pixel = as_float2(vload2(0, slot + 3u));
+    __global const uint *matrix = slot + 5u;
+    float4 column_x = as_float4(vload4(0, matrix));
+    float4 column_y = as_float4(vload4(1, matrix));
+    float4 column_z = as_float4(vload4(2, matrix));
+    float4 translation = as_float4(vload4(3, matrix));
+    float3 start = projected_point(slot, point_count, point0, blend,
+        column_x, column_y, column_z, translation);
+    float3 end = projected_point(slot, point_count, point1, blend,
+        column_x, column_y, column_z, translation);
+
+    float2 delta_pixels = (end.xy - start.xy) / half_pixel;
+    float length_sq = dot(delta_pixels, delta_pixels);
+    float2 perpendicular = length_sq > 1e-8f
+        ? (float2)(delta_pixels.y, -delta_pixels.x) * rsqrt(length_sq)
+        : (float2)(0.0f, -1.0f);
+    float2 half_width = perpendicular * half_pixel;
+    float3 start_offset = (float3)(half_width * fmax(as_float(record.z), 1.0f), 0.0f);
+    float3 end_offset = (float3)(half_width * fmax(as_float(record.w), 1.0f), 0.0f);
+
+    // The static index buffer uses 0,1,2 and 2,1,3 for each CCW quad.
+    store_vertex(quad, start - start_offset, u);
+    store_vertex(quad + 5u, start + start_offset, u);
+    store_vertex(quad + 10u, end - end_offset, u);
+    store_vertex(quad + 15u, end + end_offset, u);
+}

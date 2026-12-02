@@ -1,0 +1,77 @@
+// A work item skins one vertex and writes the native textured draw stream.
+// Bind vertex: position3, normal3, joint indices4, weights4 (56 bytes).
+// Palette entry: three affine float4 rows (48 bytes).
+// Frame: column-major view-projection, world light direction, two atlas U values.
+// Result: divided clip position3, material UV2 (20 bytes).
+__attribute__((intel_reqd_sub_group_size(16)))
+__kernel void emomodel_skin(
+    __global const uint *bind_vertices,
+    __global const float *joint_rows,
+    __global const float *frame,
+    __global float *clip_vertices,
+    uint vertex_count,
+    uint joint_count)
+{
+    const uint vertex = static_cast<uint>(get_global_id(0));
+    if (vertex >= vertex_count) {
+        return;
+    }
+
+    const uint source = vertex * 14u;
+    const float3 bind_position = (float3)(
+        as_float(bind_vertices[source]),
+        as_float(bind_vertices[source + 1u]),
+        as_float(bind_vertices[source + 2u]));
+    const float3 bind_normal = (float3)(
+        as_float(bind_vertices[source + 3u]),
+        as_float(bind_vertices[source + 4u]),
+        as_float(bind_vertices[source + 5u]));
+    const float4 point = (float4)(bind_position, 1.0f);
+    float3 position = (float3)(0.0f);
+    float3 normal = (float3)(0.0f);
+    for (uint influence = 0u; influence < 4u; ++influence) {
+        const uint joint = bind_vertices[source + 6u + influence];
+        const float weight = as_float(bind_vertices[source + 10u + influence]);
+        if (joint >= joint_count || !(weight > 0.0f)) {
+            continue;
+        }
+        const uint first_row = joint * 3u;
+        const float4 x = vload4(first_row, joint_rows);
+        const float4 y = vload4(first_row + 1u, joint_rows);
+        const float4 z = vload4(first_row + 2u, joint_rows);
+        position += weight * (float3)(dot(x, point), dot(y, point), dot(z, point));
+        normal += weight * (float3)(
+            dot(x.xyz, bind_normal), dot(y.xyz, bind_normal), dot(z.xyz, bind_normal));
+    }
+
+    const float inverse_normal_length = rsqrt(dot(normal, normal));
+    if (isfinite(inverse_normal_length) && inverse_normal_length > 0.0f) {
+        normal *= inverse_normal_length;
+    } else {
+        const float inverse_bind_length = rsqrt(dot(bind_normal, bind_normal));
+        normal = isfinite(inverse_bind_length) && inverse_bind_length > 0.0f
+            ? bind_normal * inverse_bind_length : (float3)(0.0f);
+    }
+
+    const float4 clip = vload4(0u, frame) * position.x
+        + vload4(1u, frame) * position.y
+        + vload4(2u, frame) * position.z
+        + vload4(3u, frame);
+    const float3 projected = isfinite(clip.w) && clip.w > 1.0e-8f
+        ? clip.xyz / clip.w : (float3)(2.0f, 2.0f, 2.0f);
+    // Keep an ample range for offscreen triangles while bounding finite
+    // outliers and rejecting overflow before vertex fetch.
+    const float3 safe_position = all(isfinite(projected))
+        ? clamp(projected, (float3)(-4096.0f), (float3)(4096.0f))
+        : (float3)(2.0f, 2.0f, 2.0f);
+    const float3 light_direction = vload4(4u, frame).xyz;
+    const float diffuse = clamp(dot(normal, light_direction), 0.0f, 1.0f);
+    const float u = mix(frame[20u], frame[21u], diffuse);
+
+    const uint destination = vertex * 5u;
+    clip_vertices[destination] = safe_position.x;
+    clip_vertices[destination + 1u] = safe_position.y;
+    clip_vertices[destination + 2u] = safe_position.z;
+    clip_vertices[destination + 3u] = u;
+    clip_vertices[destination + 4u] = 0.5f;
+}
