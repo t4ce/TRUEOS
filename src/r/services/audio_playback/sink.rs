@@ -6,6 +6,10 @@ use core::sync::atomic::{AtomicBool, Ordering};
 pub(crate) const MAX_CLIP_BYTES: usize = 48_000 * 4 * 120;
 pub(crate) const MAX_APPEND_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_PRODUCERS: usize = 2;
+pub(crate) const MAX_SPEECH_TEXT_BYTES: usize = 16 * 1024;
+pub(crate) const SPEECH_STATE_HEADER_BYTES: usize = 4 * size_of::<u64>();
+const MAX_SPEECH_STREAM_TEXT_BYTES: usize = 64 * 1024;
+const MAX_SPEECH_CHUNKS: usize = 512;
 const PCM_FRAME_BYTES: usize = 4;
 const VIDEO_PCM_CAPACITY: usize = 48_000 * PCM_FRAME_BYTES / 2;
 const PREBUFFER_BYTES: usize = 48_000 * PCM_FRAME_BYTES * 120 / 1000;
@@ -90,6 +94,13 @@ struct Source {
     routes: [bool; 2],
     pcm: Pcm,
     cursors: [Cursor; 2],
+    speech: Vec<SpeechChunk>,
+}
+
+struct SpeechChunk {
+    start_frame: u64,
+    duration_frames: u64,
+    text: Vec<u8>,
 }
 
 enum Pcm {
@@ -202,6 +213,17 @@ impl RouteSource {
 }
 
 impl Source {
+    fn speech_position(&self, output: OutputBucket) -> Option<(&SpeechChunk, u64)> {
+        let cursor = &self.cursors[output as usize];
+        if cursor.buffering && matches!(self.pcm, Pcm::Live { .. }) {
+            return None;
+        }
+        let played = (cursor.offset / PCM_FRAME_BYTES) as u64;
+        let chunk = self.speech.iter().rev().find(|chunk| chunk.start_frame < played)?;
+        (chunk.duration_frames == 0 || played < chunk.start_frame + chunk.duration_frames)
+            .then_some((chunk, played))
+    }
+
     fn read(&mut self, output: OutputBucket, bytes: usize) -> (&[u8], RenderReport) {
         let mut report = RenderReport::default();
         let cursor = &mut self.cursors[output as usize];
@@ -409,6 +431,7 @@ impl Sink {
             routes,
             pcm: Pcm::Complete(clip),
             cursors: [Cursor::new(None); 2],
+            speech: Vec::new(),
         });
         Ok(())
     }
@@ -438,6 +461,7 @@ impl Sink {
                 analog_monitor,
             },
             cursors: [Cursor::new(Some(now_ms)); 2],
+            speech: Vec::new(),
         });
         Ok(id)
     }
@@ -464,6 +488,7 @@ impl Sink {
             routes: self.routes_for(owner),
             pcm: Pcm::Video(queue),
             cursors: [Cursor::new(None); 2],
+            speech: Vec::new(),
         });
         Ok(id)
     }
@@ -563,6 +588,88 @@ impl Sink {
             }
         }
         Err(-2)
+    }
+
+    pub(crate) fn announce_speech(
+        &mut self,
+        owner: ProducerOwner,
+        id: u64,
+        start_frame: u64,
+        text: &[u8],
+    ) -> Result<(), i32> {
+        if start_frame >= (MAX_CLIP_BYTES / PCM_FRAME_BYTES) as u64
+            || text.is_empty()
+            || text.len() > MAX_SPEECH_TEXT_BYTES
+            || core::str::from_utf8(text).is_err()
+        {
+            return Err(-22);
+        }
+        let slot = self.owned_slot(owner, id)?;
+        let source = self.slots[slot].as_mut().expect("owned live stream");
+        let speech = &mut source.speech;
+        if speech.last().is_some_and(|last| {
+            last.duration_frames == 0 || start_frame < last.start_frame + last.duration_frames
+        }) {
+            return Err(-22);
+        }
+        if speech.len() == MAX_SPEECH_CHUNKS
+            || speech.iter().map(|chunk| chunk.text.len()).sum::<usize>() + text.len()
+                > MAX_SPEECH_STREAM_TEXT_BYTES
+        {
+            return Err(-27);
+        }
+        let mut stored = Vec::new();
+        stored.try_reserve_exact(text.len()).map_err(|_| -12)?;
+        stored.extend_from_slice(text);
+        speech.try_reserve(1).map_err(|_| -12)?;
+        speech.push(SpeechChunk { start_frame, duration_frames: 0, text: stored });
+        Ok(())
+    }
+
+    pub(crate) fn seal_speech(
+        &mut self,
+        owner: ProducerOwner,
+        id: u64,
+        start_frame: u64,
+        duration_frames: u64,
+    ) -> Result<(), i32> {
+        if duration_frames == 0 || start_frame.saturating_add(duration_frames)
+            > (MAX_CLIP_BYTES / PCM_FRAME_BYTES) as u64
+        {
+            return Err(-22);
+        }
+        let slot = self.owned_slot(owner, id)?;
+        let source = self.slots[slot].as_mut().expect("owned live stream");
+        let chunk = source.speech.last_mut().filter(|chunk| {
+            chunk.start_frame == start_frame && chunk.duration_frames == 0
+        }).ok_or(-22)?;
+        chunk.duration_frames = duration_frames;
+        Ok(())
+    }
+
+    pub(crate) fn speech_state(&self, out: &mut [u8]) -> Result<usize, i32> {
+        let current = self.slots.iter().flatten().filter_map(|source| {
+            let analog = source.routes[OutputBucket::Analog as usize];
+            let http = source.routes[OutputBucket::Http as usize];
+            let output = if self.local_enabled && analog && (self.analog_connected || !self.http_rendering) {
+                OutputBucket::Analog
+            } else if (self.http_rendering || !self.local_enabled) && http {
+                OutputBucket::Http
+            } else {
+                return None;
+            };
+            source.speech_position(output).map(|(chunk, played)| (source.id, chunk, played))
+        }).max_by_key(|&(id, ..)| id);
+        let Some((id, chunk, played)) = current else { return Ok(0) };
+        let len = SPEECH_STATE_HEADER_BYTES + chunk.text.len();
+        let record = out.get_mut(..len).ok_or(-28)?;
+        for (field, value) in record[..SPEECH_STATE_HEADER_BYTES].chunks_exact_mut(size_of::<u64>())
+            .zip([id, chunk.start_frame, played, chunk.duration_frames])
+        {
+            field.copy_from_slice(&value.to_le_bytes());
+        }
+        record[SPEECH_STATE_HEADER_BYTES..].copy_from_slice(&chunk.text);
+        Ok(len)
     }
 
     pub(crate) fn append(

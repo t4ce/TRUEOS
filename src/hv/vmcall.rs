@@ -4380,8 +4380,20 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             DispatchOutcome::Resume
         }
         OP_BP_HTTP_AUDIO_STREAM_V1 => {
-            if let Some(pcm) = request_payload(vm_id, req_len) {
-                let rc = crate::r::services::audio_http::handoff::stream_guest(vm_id, arg0, arg1, pcm);
+            use crate::r::services::audio_http::handoff;
+            if arg0 == handoff::SPEECH_QUERY {
+                let Some(cap) = handoff::speech_query_capacity(arg1).filter(|_| req_len == 0) else {
+                    write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
+                    return DispatchOutcome::Resume;
+                };
+                let Some(page) = host_ptr(vm_id) else {
+                    return DispatchOutcome::Resume;
+                };
+                let out = unsafe { &mut (&mut (*page).payload)[..cap] };
+                let rc = handoff::query_speech_guest(vm_id, out);
+                write_response(vm_id, seq, STATUS_OK, rc as u64, rc.max(0) as u32);
+            } else if let Some(pcm) = request_payload(vm_id, req_len) {
+                let rc = handoff::stream_guest(vm_id, arg0, arg1, pcm);
                 write_response(vm_id, seq, STATUS_OK, rc as u64, 0);
             } else {
                 write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);

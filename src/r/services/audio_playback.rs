@@ -8,7 +8,7 @@ use sink::Sink;
 pub(crate) use sink::{
     Clip, MAX_PRODUCERS, OutputBucket, ProducerOwner, RenderReport, RouteSource, VideoAudioOwner,
 };
-pub(super) use sink::{validate_append_size, validate_size};
+pub(super) use sink::{MAX_SPEECH_TEXT_BYTES, SPEECH_STATE_HEADER_BYTES, validate_append_size, validate_size};
 
 pub(super) static SINK: Mutex<Sink> = Mutex::new(Sink::new());
 

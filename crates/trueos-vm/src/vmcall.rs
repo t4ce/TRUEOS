@@ -460,7 +460,7 @@ pub const OP_BP_TIMEZONE_OFFSET_SECONDS: u32 = 0x24c;
 
 /// One complete PCM clip: arg0 guest heap pointer, arg1 byte length.
 pub const OP_BP_HTTP_AUDIO_CLIP_SUBMIT_V1: u32 = 0x259;
-/// Progressive PCM: arg0 is the action, arg1 is the token, payload is PCM.
+/// Progressive PCM and speech metadata. Arg0 selects the action.
 pub const OP_BP_HTTP_AUDIO_STREAM_V1: u32 = 0x25b;
 pub const OP_BP_LILYVFX_BACKGROUND_V1: u32 = 0x25c;
 
@@ -607,8 +607,8 @@ pub fn call_with_payload_reported_len(
         if resp_n != 0 {
             out[..resp_n].copy_from_slice(&(&(*p).payload)[..resp_n]);
         }
-        if op == OP_BP_CLIPBOARD_COMMAND_V1 {
-            // Clipboard bytes must not linger in the VM-call page.
+        if op == OP_BP_CLIPBOARD_COMMAND_V1 || (op == OP_BP_HTTP_AUDIO_STREAM_V1 && matches!(arg0, 7 | 9)) {
+            // Clipboard and speech text must not linger in the VM-call page.
             for index in 0..req_n.max(resp_n) {
                 core::ptr::write_volatile((*p).payload.as_mut_ptr().add(index), 0);
             }

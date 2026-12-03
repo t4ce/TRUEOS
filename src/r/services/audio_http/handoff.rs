@@ -1,11 +1,17 @@
 //! Host-owned complete clips and bounded progressive PCM handoff.
 use crate::r::services::audio_playback::{
-    ProducerOwner, SINK, monotonic_millis, validate_append_size, validate_size,
+    MAX_SPEECH_TEXT_BYTES, ProducerOwner, SINK, SPEECH_STATE_HEADER_BYTES, monotonic_millis,
+    validate_append_size, validate_size,
 };
 use crate::spirit::lilly_protocol::{self, SpeechCue, SpeechTurn};
 
 const SPIRIT_SPEECH_EVENT: u64 = 6;
 const SPIRIT_SPEECH_EVENT_BYTES: usize = 9;
+const SPEECH_ANNOUNCE: u64 = 7;
+const SPEECH_SEAL: u64 = 8;
+pub(crate) const SPEECH_QUERY: u64 = 9;
+const SPEECH_FRAME_BYTES: usize = size_of::<u64>();
+const SPEECH_QUERY_MAX_BYTES: usize = SPEECH_STATE_HEADER_BYTES + MAX_SPEECH_TEXT_BYTES;
 
 fn submit(owner: ProducerOwner, bytes: &[u8]) -> i32 {
     // The clip must outlive the caller and its VM heap/teardown.
@@ -42,12 +48,17 @@ pub(crate) fn submit_guest(vm_id: u8, address: u64, bytes: u64) -> i32 {
 }
 
 fn guest_pcm<'a>(vm_id: u8, address: usize, bytes: usize) -> Option<&'a [u8]> {
+    guest_heap_range(vm_id, address, bytes)?;
+    Some(unsafe { core::slice::from_raw_parts(address as *const u8, bytes) })
+}
+
+fn guest_heap_range(vm_id: u8, address: usize, bytes: usize) -> Option<()> {
     let (start, end) = crate::allocators::hv_guest_heap_bounds(vm_id)?;
     let limit = address.checked_add(bytes)?;
     if address == 0 || address < start || limit > end {
         return None;
     }
-    Some(unsafe { core::slice::from_raw_parts(address as *const u8, bytes) })
+    Some(())
 }
 
 /// Submit one complete stereo s16le/48 kHz clip, at most 120 seconds. Returns 0
@@ -92,8 +103,20 @@ fn validate_stream_request(action: u64, stream: u64, bytes: usize) -> Result<(),
         1 if (1..=i64::MAX as u64).contains(&stream) => validate_append_size(bytes),
         2 | 3 | 4 if (1..=i64::MAX as u64).contains(&stream) && bytes == 0 => Ok(()),
         SPIRIT_SPEECH_EVENT if stream <= i64::MAX as u64 && bytes == SPIRIT_SPEECH_EVENT_BYTES => Ok(()),
+        SPEECH_ANNOUNCE if (1..=i64::MAX as u64).contains(&stream)
+            && (SPEECH_FRAME_BYTES + 1..=SPEECH_FRAME_BYTES + MAX_SPEECH_TEXT_BYTES).contains(&bytes) => Ok(()),
+        SPEECH_SEAL if (1..=i64::MAX as u64).contains(&stream) && bytes == 2 * SPEECH_FRAME_BYTES => Ok(()),
         _ => Err(-22),
     }
+}
+
+fn is_blueprint(owner: ProducerOwner, name: &str, filename: &str) -> bool {
+    let ProducerOwner::Vm { id, generation } = owner else { return false };
+    crate::hv::with_blueprint_network_identity(id, generation, |archive, _| {
+        archive.rsplit('/').next().is_some_and(|entry| {
+            entry.eq_ignore_ascii_case(name) || entry.eq_ignore_ascii_case(filename)
+        })
+    }) == Some(true)
 }
 
 fn speech_event(owner: ProducerOwner, stream: u64, payload: &[u8]) -> i64 {
@@ -104,12 +127,7 @@ fn speech_event(owner: ProducerOwner, stream: u64, payload: &[u8]) -> i64 {
     let ProducerOwner::Vm { id: vm_id, generation } = owner else {
         return -13;
     };
-    let ptts = crate::hv::with_blueprint_network_identity(vm_id, generation, |archive, _| {
-        archive.rsplit('/').next().is_some_and(|name| {
-            name.eq_ignore_ascii_case("ptts.bp") || name.eq_ignore_ascii_case("ptts")
-        })
-    });
-    if ptts != Some(true) || (stream != 0 && !SINK.lock().owns_live_pcm(owner, stream)) {
+    if !is_blueprint(owner, "ptts", "ptts.bp") || (stream != 0 && !SINK.lock().owns_live_pcm(owner, stream)) {
         return -13;
     }
     crate::allocators::with_host_alloc_domain_strong(|| {
@@ -143,6 +161,9 @@ fn stream_for(owner: ProducerOwner, action: u64, stream: u64, pcm: &[u8]) -> i64
     if action == SPIRIT_SPEECH_EVENT {
         return speech_event(owner, stream, pcm);
     }
+    if matches!(action, SPEECH_ANNOUNCE | SPEECH_SEAL) && !is_blueprint(owner, "ptts", "ptts.bp") {
+        return -13;
+    }
     crate::allocators::with_host_alloc_domain_strong(|| {
         let mut sink = SINK.lock();
         let now_ms = monotonic_millis();
@@ -156,9 +177,36 @@ fn stream_for(owner: ProducerOwner, action: u64, stream: u64, pcm: &[u8]) -> i64
             // streams remain active until their queued samples are consumed.
             4 => Ok(i64::from(sink.active_ids().contains(&Some(stream)))),
             5 => sink.begin_analog_monitor(owner, now_ms).map(|id| id as i64),
+            SPEECH_ANNOUNCE | SPEECH_SEAL => {
+                let (start, remaining) = pcm.split_at(SPEECH_FRAME_BYTES);
+                let start_frame = u64::from_le_bytes(start.try_into().expect("validated speech frame"));
+                if action == SPEECH_ANNOUNCE {
+                    sink.announce_speech(owner, stream, start_frame, remaining).map(|()| 0)
+                } else {
+                    let duration = u64::from_le_bytes(remaining.try_into().expect("validated duration"));
+                    sink.seal_speech(owner, stream, start_frame, duration).map(|()| 0)
+                }
+            }
             _ => unreachable!("validated audio stream action"),
         };
         result.unwrap_or_else(i64::from)
+    })
+}
+
+pub(crate) fn speech_query_capacity(bytes: u64) -> Option<usize> {
+    let bytes = usize::try_from(bytes).ok()?;
+    (SPEECH_STATE_HEADER_BYTES..=SPEECH_QUERY_MAX_BYTES).contains(&bytes).then_some(bytes)
+}
+
+pub(crate) fn query_speech_guest(vm_id: u8, out: &mut [u8]) -> i64 {
+    let Some(generation) = crate::hv::vm_run_generation(vm_id) else { return -14 };
+    if !is_blueprint(ProducerOwner::Vm { id: vm_id, generation }, "emomodel", "emomodel.bp") {
+        return -13;
+    }
+    crate::allocators::with_host_alloc_domain_strong(|| {
+        let mut sink = SINK.lock();
+        let _ = sink.expire(monotonic_millis());
+        sink.speech_state(out).map_or_else(i64::from, |len| len as i64)
     })
 }
 
@@ -195,6 +243,12 @@ pub(crate) fn release_vm(id: u8, generation: u64) {
 /// little-endian u64 turn ID. Kinds 0–3 identify continuation, thought, answer,
 /// and completion PCM on an owned stream. Kinds 4 and 5 end or abort a turn
 /// without a stream.
+/// PTTS can announce (7) a speech chunk as its start frame (LE u64) followed
+/// by UTF-8 text, then seal it (8) with its start and duration (LE u64s).
+/// With stream zero, EmoModel can query (9) into a writable payload buffer.
+/// The returned length covers four LE u64 fields (stream ID, chunk start,
+/// absolute playback frame, chunk duration or zero) followed by UTF-8 text.
+/// Zero means no speech is currently playing. Frames refer to 48 kHz PCM.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_http_audio_stream_v1(
     action: u32,
@@ -203,6 +257,30 @@ pub unsafe extern "C" fn trueos_cabi_http_audio_stream_v1(
     pcm_bytes: usize,
 ) -> i64 {
     let action = u64::from(action);
+    if action == SPEECH_QUERY {
+        if stream != 0 || speech_query_capacity(pcm_bytes as u64).is_none() {
+            return -22;
+        }
+        let hull = crate::hv::current_hull_guest_context_vm_id();
+        let Some(vm_id) = hull.or_else(crate::hv::current_guest_execution_context_vm_id) else {
+            return -13;
+        };
+        if guest_heap_range(vm_id, pcm_ptr as usize, pcm_bytes).is_none() {
+            return -14;
+        }
+        let out = unsafe { core::slice::from_raw_parts_mut(pcm_ptr.cast_mut(), pcm_bytes) };
+        if hull.is_some() {
+            let (status, result) = trueos_vm::vmcall::call_with_payload(
+                trueos_vm::vmcall::OP_BP_HTTP_AUDIO_STREAM_V1,
+                action,
+                pcm_bytes as u64,
+                &[],
+                out,
+            );
+            return if status == trueos_vm::vmcall::STATUS_OK { result as i64 } else { -5 };
+        }
+        return query_speech_guest(vm_id, out);
+    }
     if let Err(error) = validate_stream_request(action, stream, pcm_bytes) {
         return i64::from(error);
     }
