@@ -282,7 +282,13 @@ pub(crate) fn broker_emomodel_live_skin_submit(
     }
     // IndexedDraw has only integer fields. The complete header is present
     // and may be unaligned in the VM request page.
-    let draw = unsafe { core::ptr::read_unaligned(header.as_ptr().cast::<v::vgpu::IndexedDraw>()) };
+    let mut draw = unsafe { core::ptr::read_unaligned(header.as_ptr().cast::<v::vgpu::IndexedDraw>()) };
+    let packed_bytes = if draw.texture_reserved & v::vgpu::INDEXED_DRAW_EMOMODEL_PACKED_SKIN != 0 {
+        draw.texture_reserved &= !v::vgpu::INDEXED_DRAW_EMOMODEL_PACKED_SKIN;
+        Some(usize::try_from(core::mem::take(&mut draw.vertex_offset)).map_err(|_| -22)?)
+    } else {
+        None
+    };
     let view_projection = core::array::from_fn(|i| {
         let start = LIVE_SKIN_DRAW_BYTES + i * 4;
         f32::from_le_bytes(header[start..start + 4].try_into().unwrap())
@@ -297,6 +303,7 @@ pub(crate) fn broker_emomodel_live_skin_submit(
         Some(vgpu::emomodel_live_skin::LiveSkinFrame {
             palette: &palette[..bytes.len()],
             view_projection: &view_projection,
+            packed_bytes,
         }),
     )
 }

@@ -158,6 +158,8 @@ impl DeviceInfo {
     pub const FLAG_INDEXED_STREAM_RESOURCES: u32 = 1 << 4;
     /// The indexed renderer can replace live Body Skin positions with a resident GPU result.
     pub const FLAG_EMOMODEL_LIVE_SKIN: u32 = 1 << 5;
+    /// Live skin draws can omit XYZ for vertices owned by the GPU.
+    pub const FLAG_EMOMODEL_PACKED_SKIN: u32 = 1 << 6;
 
     pub const fn is_lost(self) -> bool {
         self.flags & Self::FLAG_LOST != 0
@@ -181,6 +183,10 @@ impl DeviceInfo {
 
     pub const fn supports_emomodel_live_skin(self) -> bool {
         self.flags & Self::FLAG_EMOMODEL_LIVE_SKIN != 0
+    }
+
+    pub const fn supports_emomodel_packed_skin(self) -> bool {
+        self.flags & Self::FLAG_EMOMODEL_PACKED_SKIN != 0
     }
 }
 
@@ -292,6 +298,10 @@ pub const INDEXED_DRAW_DEPTH_COMPARE_MASK: u32 = 7 << INDEXED_DRAW_DEPTH_COMPARE
 /// Reuse native resources for a standalone textured triangle draw that clears
 /// color and uses transient depth. Requires indexed stream resource support.
 pub const INDEXED_DRAW_STREAM_RESOURCES: u32 = 1 << 11;
+/// Live skin submit only. Vertices are packed in index order: UV for each
+/// registered skin row and XYZUV for all other rows. The stream starts at
+/// offset zero, and `vertex_offset` carries its byte length in this mode.
+pub const INDEXED_DRAW_EMOMODEL_PACKED_SKIN: u32 = 1 << 12;
 pub const INDEXED_DRAW_FLAGS_ALL: u32 = INDEXED_DRAW_LOAD_COLOR
     | INDEXED_DRAW_DRAWABLE_DEPTH
     | INDEXED_DRAW_DEPTH_TEST

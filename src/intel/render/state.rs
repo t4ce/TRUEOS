@@ -834,6 +834,7 @@ struct TriangleProbeStateLayout {
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 struct TriangleFrontEndContract {
     label: &'static str,
+    two_sided: bool,
     vs_urb_output_length_override: Option<u8>,
     vs_urb_read_length: u8,
     sbe_read_offset: u8,

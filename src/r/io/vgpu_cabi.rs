@@ -139,6 +139,7 @@ pub(crate) fn broker_device_info(
                 0
             }) | (if info.emomodel_live_skin {
                 v::vgpu::DeviceInfo::FLAG_EMOMODEL_LIVE_SKIN
+                    | v::vgpu::DeviceInfo::FLAG_EMOMODEL_PACKED_SKIN
             } else {
                 0
             }),

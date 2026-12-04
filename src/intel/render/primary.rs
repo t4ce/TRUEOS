@@ -135,6 +135,7 @@ pub(crate) enum ResidentSceneFragmentContract {
     /// Immutable source-cell geometry, GPU width/scale expansion, R8 coverage.
     MicrofontMask(u64),
     ClipPosition3UvTexture,
+    ClipPosition3UvTextureTwoSided,
     ClipPosition3UvTexturePremultiplied,
     ClipPosition3UvTextureCopy,
     ConstantRgbaCopy,
@@ -161,6 +162,7 @@ fn resident_scene_shader_pipeline(
             Ok(crate::intel::shader::triangle_pipeline_simd16())
         }
         (ResidentSceneFragmentContract::ClipPosition3UvTexture
+            | ResidentSceneFragmentContract::ClipPosition3UvTextureTwoSided
             | ResidentSceneFragmentContract::ClipPosition3UvTexturePremultiplied
             | ResidentSceneFragmentContract::ClipPosition3UvTextureCopy, true)
             if vertex_format == TriangleVertexFormat::PosUv && vertex_stride == 20 =>
@@ -295,6 +297,21 @@ mod resident_scene_shader_pipeline_tests {
     }
 
     #[test]
+    fn two_sided_textured_scene_reuses_the_existing_pos_uv_pipeline() {
+        let pipeline = resident_scene_shader_pipeline(
+            Fragment::ClipPosition3UvTextureTwoSided,
+            true,
+            Vertex::PosUv,
+            20,
+        )
+        .unwrap();
+        assert!(core::ptr::eq(
+            pipeline,
+            crate::intel::shader::clip_position3_uv_texture_pipeline()
+        ));
+    }
+
+    #[test]
     fn mismatched_texture_and_vertex_contracts_are_rejected() {
         for (fragment, texture, vertex, stride) in [
             (Fragment::ConstantRgba, true, Vertex::PosUv, 20),
@@ -302,6 +319,8 @@ mod resident_scene_shader_pipeline_tests {
             (Fragment::ClipPosition3UvTexture, true, Vertex::Float3, 12),
             (Fragment::ClipPosition3UvTexture, true, Vertex::PosUv, 12),
             (Fragment::ClipPosition3UvTexture, true, Vertex::PosNormalUv, 32),
+            (Fragment::ClipPosition3UvTextureTwoSided, false, Vertex::PosUv, 20),
+            (Fragment::ClipPosition3UvTextureTwoSided, true, Vertex::Float3, 12),
         ] {
             assert!(resident_scene_shader_pipeline(fragment, texture, vertex, stride).is_err());
         }
@@ -1414,7 +1433,9 @@ pub(crate) fn render_resident_triangle_scene_frame_premultiplied_with_opaque_dep
         || clear_rgba.is_none()
         || !matches!(draws, [draw] if draw.depth_flags.is_none()
             && draw.topology == ResidentScenePrimitiveTopology::TriangleList
-            && draw.fragment_contract == ResidentSceneFragmentContract::ClipPosition3UvTexture
+            && matches!(draw.fragment_contract,
+                ResidentSceneFragmentContract::ClipPosition3UvTexture
+                    | ResidentSceneFragmentContract::ClipPosition3UvTextureTwoSided)
             && draw.sampled_texture.is_some())
         || !crate::intel::claimed_device().is_some_and(|dev| {
             indexed_msaa_target_supported(
@@ -1670,7 +1691,11 @@ fn stage_resident_scene_secondary(
         line_width_raw,
         clip_adjacency,
         StreamoutProofExperiment::HeaderAndPositionSlots01,
-        TRIANGLE_DEFAULT_FRONT_END_CONTRACT,
+        TriangleFrontEndContract {
+            two_sided: fragment_contract
+                == ResidentSceneFragmentContract::ClipPosition3UvTextureTwoSided,
+            ..TRIANGLE_DEFAULT_FRONT_END_CONTRACT
+        },
         viewport_translation_px,
         BackendProbeMode::MesaLike,
         // All scene secondaries execute below one primary batch. They only
@@ -2630,6 +2655,7 @@ fn encode_resident_scene_primary_batch(
     secondary_ppgtt: bool,
     stats_first_secondary: Option<usize>,
     timestamp_first_secondary: Option<usize>,
+    unbind_mask_constants: bool,
 ) -> Result<usize, &'static str> {
     let batch = unsafe {
         core::slice::from_raw_parts_mut(
@@ -2645,6 +2671,7 @@ fn encode_resident_scene_primary_batch(
         secondary_ppgtt,
         stats_first_secondary,
         timestamp_first_secondary,
+        unbind_mask_constants,
         warm.result_len,
     )
 }
@@ -2657,6 +2684,7 @@ fn encode_resident_scene_primary_commands(
     secondary_ppgtt: bool,
     stats_first_secondary: Option<usize>,
     timestamp_first_secondary: Option<usize>,
+    unbind_mask_constants: bool,
     result_bytes: usize,
 ) -> Result<usize, &'static str> {
     if let Some(first) = timestamp_first_secondary {
@@ -2778,6 +2806,15 @@ fn encode_resident_scene_primary_commands(
         emit_dista_gpu_timestamp(&mut push, result_ppgtt_gpu, DISTA_GPU_TARGET_READY_DWORD)?;
     }
 
+    if unbind_mask_constants {
+        // The ordered drain above retires the last reads of the mask's
+        // external VS/PS constants. Clear the bindings before publishing
+        // the cookie, since the caller may unmap that page after retirement.
+        for word in shader_constant_unbind_packets() {
+            push(word)?;
+        }
+    }
+
     // Retire the release with a second, ordered PIPE_CONTROL. The QWord
     // cookie is cleared before each submission; together with the saved HEAD
     // check it proves that the preceding RT/tile flush and CS stall ran;
@@ -2812,6 +2849,7 @@ mod picasso_pipeline_stats_tests {
             true,
             Some(2),
             None,
+            false,
             4096,
         )
         .unwrap();
@@ -2909,7 +2947,7 @@ mod picasso_pipeline_stats_tests {
             let mut batch = [0xA5A5_A5A5; 512];
             assert!(
                 encode_resident_scene_primary_commands(
-                    &mut batch, 4, 0x940000, ppgtt, use_ppgtt, first, None, bytes
+                    &mut batch, 4, 0x940000, ppgtt, use_ppgtt, first, None, false, bytes
                 )
                 .is_err()
             );
@@ -2925,12 +2963,13 @@ mod picasso_pipeline_stats_tests {
                 true,
                 Some(2),
                 None,
+                false,
                 232
             ),
             Ok(600)
         );
         let bytes = encode_resident_scene_primary_commands(
-            &mut batch, 4, 0x940000, 0x840000, true, None, None, 0,
+            &mut batch, 4, 0x940000, 0x840000, true, None, None, false, 0,
         )
         .unwrap();
         assert_eq!(bytes, 168);
@@ -2944,6 +2983,7 @@ mod picasso_pipeline_stats_tests {
                 true,
                 Some(2),
                 None,
+                false,
                 232
             )
             .is_err()
@@ -2987,6 +3027,7 @@ mod picasso_pipeline_stats_tests {
                     use_ppgtt,
                     None,
                     Some(first_draw),
+                    false,
                     848,
                 )
                 .unwrap();
@@ -3057,6 +3098,28 @@ mod picasso_pipeline_stats_tests {
     }
 
     #[test]
+    fn coverage_batch_unbinds_constants_after_drain_and_before_retirement() {
+        let mut batch = [0u32; 256];
+        let bytes = encode_resident_scene_primary_commands(
+            &mut batch, 3, 0x840000, 0x840000, false, None, Some(1), true, 4096,
+        )
+        .unwrap();
+        let commands = &batch[..bytes / 4];
+        let unbind = [0x786D_1100, RENDER_MOCS, 0x7826_0000, 0, 0x782A_0000, 0];
+        let mut matches = commands
+            .windows(unbind.len())
+            .enumerate()
+            .filter(|(_, words)| *words == unbind);
+        let (offset, _) = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert_eq!(commands[offset - 11], PIPE_CONTROL_SCENE_COLOR_RELEASE_BITS);
+        assert_eq!(
+            commands[offset + unbind.len() + 1],
+            PIPE_CONTROL_SCENE_RELEASE_MARKER_BITS
+        );
+    }
+
+    #[test]
     fn dista_timestamp_validation_does_not_write_packets_on_error() {
         for (first, result, bytes) in [
             (3, 0x840000, 848),
@@ -3076,6 +3139,7 @@ mod picasso_pipeline_stats_tests {
                     true,
                     None,
                     Some(first),
+                    false,
                     bytes,
                 )
                 .is_err()
@@ -3369,6 +3433,7 @@ fn submit_resident_scene_geometry_batched(
         carrier.is_some(),
         None,
         dista_first_secondary.filter(|first| *first < secondary_count),
+        render_target_surface_format == SURFACE_FORMAT_R8_UNORM,
     )?;
     crate::intel::dma_flush(warm.batch_virt, primary_bytes);
     if !RESIDENT_SCENE_BATCH_PATH_LOGGED.swap(true, Ordering::AcqRel) {
@@ -3785,6 +3850,7 @@ fn submit_resident_churn_forward_geometry_batched(
         carrier.is_some(),
         capture_pipeline_stats.then_some(1 + transform_secondary_count),
         None,
+        false,
     )?;
     crate::intel::dma_flush(warm.batch_virt, primary_bytes);
     if transform_handoff.is_some_and(RetainedGraphicsHandoff::uses_native_matrices) {

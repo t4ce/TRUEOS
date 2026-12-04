@@ -3894,6 +3894,8 @@ fn encode_triangle_probe_batch(
         raster_dw1
     };
     let raster_dw1 = microfont_line_aa_raster(raster_dw1, native_line_aa);
+    let (clip_dw1, raster_dw1) =
+        apply_triangle_face_culling(clip_dw1, raster_dw1, front_end_contract.two_sided);
     let raster_dw2 = 0;
     let raster_dw3 = 0;
     let raster_dw4 = 0;
@@ -6280,7 +6282,7 @@ fn encode_triangle_probe_batch(
             PIPE_CONTROL_BIG_PRE_DRAW_HEADER_BITS,
             PIPE_CONTROL_BIG_PRE_DRAW_BITS,
         )?;
-        for word in figure_unbind_packets() {
+        for word in shader_constant_unbind_packets() {
             push(batch_dwords, &mut cursor, word)?;
         }
     }
@@ -6786,6 +6788,31 @@ fn encode_triangle_probe_batch(
     );
 
     Ok(cursor * core::mem::size_of::<u32>())
+}
+
+fn apply_triangle_face_culling(clip_dw1: u32, raster_dw1: u32, two_sided: bool) -> (u32, u32) {
+    if two_sided {
+        // CLIP can reject backfaces before the RASTER cull mode applies.
+        (clip_dw1 & !(1 << 18), (raster_dw1 & !(0b11 << 16)) | (1 << 16))
+    } else {
+        (clip_dw1, raster_dw1)
+    }
+}
+
+#[cfg(test)]
+mod triangle_face_culling_tests {
+    use super::apply_triangle_face_culling;
+
+    #[test]
+    fn two_sided_triangles_override_only_clip_and_raster_cull_bits() {
+        let clip = 0x0004_0400;
+        let raster = 0x04A3_1003;
+        assert_eq!(apply_triangle_face_culling(clip, raster, false), (clip, raster));
+        assert_eq!(
+            apply_triangle_face_culling(clip, raster, true),
+            (0x0000_0400, 0x04A1_1003)
+        );
+    }
 }
 
 /// Validated gfx12 Xe-LP raster state. glTF's sole culling switch is material
@@ -7902,7 +7929,7 @@ fn figure_constant_packets(
 
 /// Gen12 CONSTANT_ALL is used only with zero addresses (Wa_16011448509).
 /// Clear both the pushed ranges and the pull-constant binding tables.
-fn figure_unbind_packets() -> [u32; 6] {
+fn shader_constant_unbind_packets() -> [u32; 6] {
     [
         CMD_3DSTATE_CONSTANT_ALL_EMPTY_VS_PS,
         RENDER_MOCS,

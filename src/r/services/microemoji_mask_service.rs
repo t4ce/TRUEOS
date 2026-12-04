@@ -176,7 +176,12 @@ fn build(character: char, size: usize) -> Tile {
     let mut pixels = buffer(size * size, 0u8)?;
 
     match native::render(&outline, size, size, &mut pixels) {
-        Ok(()) => return Ok(Arc::from(pixels)),
+        Ok(()) => {
+            crate::log_once!(target: "microemoji-mask";
+                "microemoji-mask: backend=gpu glyph=U+{:04X} size={} retired=1\n",
+                character as u32, size);
+            return Ok(Arc::from(pixels));
+        }
         Err(native::Error::Retry) => return Err(Error::Pending),
         Err(native::Error::Failed(reason)) => {
             crate::log_warn!(target: "microemoji-mask";

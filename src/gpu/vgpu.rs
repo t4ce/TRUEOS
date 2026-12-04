@@ -599,6 +599,8 @@ pub(crate) enum VgpuError {
     PermissionDenied,
     DeviceLost,
     Unsupported,
+    InvalidSkinInput,
+    SkinUnavailable,
     QuotaExceeded,
     OutOfMemory,
     Busy,
@@ -615,6 +617,8 @@ impl VgpuError {
             Self::PermissionDenied => "permission-denied",
             Self::DeviceLost => "device-lost",
             Self::Unsupported => "unsupported",
+            Self::InvalidSkinInput => "invalid-skin-input",
+            Self::SkinUnavailable => "skin-unavailable",
             Self::QuotaExceeded => "quota-exceeded",
             Self::OutOfMemory => "out-of-memory",
             Self::Busy => "busy",
@@ -630,6 +634,8 @@ impl VgpuError {
             Self::PermissionDenied => -13,
             Self::DeviceLost => -32,
             Self::Unsupported => -95,
+            Self::InvalidSkinInput => -22,
+            Self::SkinUnavailable => -61,
             Self::QuotaExceeded | Self::OutOfMemory => -12,
             Self::Busy | Self::NotComplete => -16,
             Self::Physical(_) => -5,
@@ -727,6 +733,7 @@ struct BufferRecord {
     sampled: Option<SampledBufferCache>,
     indexed_atlas: Option<Arc<crate::intel::render::ResidentSampledTexture>>,
     write_revision: u64,
+    uploaded_prefix_bytes: usize,
     dirty_ranges: Vec<core::ops::Range<usize>>,
 }
 
@@ -1728,6 +1735,7 @@ pub(crate) fn create_buffer(
             sampled: None,
             indexed_atlas: None,
             write_revision: 0,
+            uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
         },
     ))
@@ -1870,6 +1878,7 @@ pub(crate) fn create_vvideo_mem(
             sampled: None,
             indexed_atlas: None,
             write_revision: 0,
+            uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
         },
     ))
@@ -2016,6 +2025,9 @@ pub(crate) fn write_buffer(
             }
             crate::intel::dma_flush(unsafe { virt.add(offset) }, bytes.len());
             record.write_revision = record.write_revision.wrapping_add(1);
+            if offset == 0 || offset == record.uploaded_prefix_bytes {
+                record.uploaded_prefix_bytes = end;
+            }
             if record.usage & (BUFFER_USAGE_VERTEX | BUFFER_USAGE_INDEX) != 0 {
                 record_dirty_range(&mut record.dirty_ranges, offset..end);
             }
@@ -3597,6 +3609,7 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
     live_skin: Option<emomodel_live_skin::LiveSkinFrame<'_>>,
 ) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
     let timing_start = crate::chronos::monotonic_nanos();
+    let packed_skin_bytes = live_skin.as_ref().and_then(|frame| frame.packed_bytes);
     let snapshot_stamp = || {
         if !draw.stream_resources {
             return 0;
@@ -3951,13 +3964,27 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
                 if vertex_record.usage & BUFFER_USAGE_VERTEX == 0 {
                     return Err(VgpuError::PermissionDenied);
                 }
+                let vertex_bytes = if let Some(declared) = packed_skin_bytes {
+                    let expected = device
+                        .indexed_stream
+                        .live_skin
+                        .as_ref()
+                        .and_then(|skin| skin.packed_bytes(vertex_count, indices.len()));
+                    if expected != Some(declared) || vertex_record.uploaded_prefix_bytes != declared {
+                        crate::log_error!(target: "vgpu";
+                            "EmoModel packed skin contract failed: vertices={} indices={} expected_bytes={:?} declared_bytes={} uploaded_bytes={}\n",
+                            vertex_count, indices.len(), expected, declared, vertex_record.uploaded_prefix_bytes);
+                        return Err(VgpuError::InvalidSkinInput);
+                    }
+                    declared
+                } else {
+                    vertex_count
+                        .checked_mul(vertex_stride)
+                        .ok_or_else(|| unsupported("vertex-count-overflow"))?
+                };
                 let vertex_end = draw
                     .vertex_offset
-                    .checked_add(
-                        vertex_count
-                            .checked_mul(vertex_stride)
-                            .ok_or_else(|| unsupported("vertex-count-overflow"))?,
-                    )
+                    .checked_add(vertex_bytes)
                     .ok_or_else(|| unsupported("vertex-end-overflow"))?;
                 if vertex_end > vertex_record.bytes {
                     return Err(unsupported("vertex-bounds"));
@@ -3985,16 +4012,25 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
                 vertices
                     .try_reserve_exact(vertex_count)
                     .map_err(|_| VgpuError::OutOfMemory)?;
-                for vertex in 0..vertex_count {
-                    let start = draw.vertex_offset + vertex * vertex_stride + position_offset;
-                    let raw = unsafe {
-                        core::slice::from_raw_parts(vertex_virt.add(start), attribute_bytes)
-                    };
-                    let mut attributes = [0.0; 5];
-                    for (component, bytes) in attributes.iter_mut().zip(raw.chunks_exact(4)) {
-                        *component = f32::from_le_bytes(bytes.try_into().unwrap());
+                if packed_skin_bytes.is_some() {
+                    // The live draw decoder cleared vertex_offset and the
+                    // count, layout and written-byte prefix matched above.
+                    let raw = unsafe { core::slice::from_raw_parts(vertex_virt, vertex_bytes) };
+                    device.indexed_stream.live_skin.as_ref()
+                        .ok_or(VgpuError::InvalidSkinInput)?
+                        .unpack_vertices(raw, &mut vertices);
+                } else {
+                    for vertex in 0..vertex_count {
+                        let start = draw.vertex_offset + vertex * vertex_stride + position_offset;
+                        let raw = unsafe {
+                            core::slice::from_raw_parts(vertex_virt.add(start), attribute_bytes)
+                        };
+                        let mut attributes = [0.0; 5];
+                        for (component, bytes) in attributes.iter_mut().zip(raw.chunks_exact(4)) {
+                            *component = f32::from_le_bytes(bytes.try_into().unwrap());
+                        }
+                        vertices.push(attributes);
                     }
-                    vertices.push(attributes);
                 }
                 snapshot_vertex_ticks = snapshot_stamp().saturating_sub(vertex_started);
                 (vertices, indices, None, None)
@@ -4173,7 +4209,7 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
         )
     };
     let mut indices = indices;
-    let snapshot_winding_ticks = if draw.stream_resources {
+    let snapshot_winding_ticks = if draw.stream_resources && packed_skin_bytes.is_none() {
         let winding_started = snapshot_stamp();
         // The snapshot owns the projected vertices. Winding can change with
         // the pose even when the client index buffer was untouched.
@@ -4377,6 +4413,8 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
             } else {
                 crate::intel::render::ResidentSceneFragmentContract::VoxyHeadless
             }
+        } else if packed_skin_bytes.is_some() {
+            crate::intel::render::ResidentSceneFragmentContract::ClipPosition3UvTextureTwoSided
         } else if sampled_texture.is_some() && !geometry_clear {
             crate::intel::render::ResidentSceneFragmentContract::ClipPosition3UvTexture
         } else {
@@ -4656,8 +4694,9 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
     drop(broker);
     if let Some(rows) = live_skin_rows {
         crate::log_important!(target: "render";
-            "EmoModel live skin retired: window={} gpu_position_rows={} cpu_staged_vertex_rows={} samples={} render_release={}\n",
-            window_id, rows, vertex_count, draw.sample_count, release.sequence());
+            "EmoModel live skin retired: window={} gpu_position_rows={} cpu_position_rows={} vertex_rows={} packed_bytes={:?} samples={} render_release={}\n",
+            window_id, rows, if packed_skin_bytes.is_some() { vertex_count - rows } else { vertex_count },
+            vertex_count, packed_skin_bytes, draw.sample_count, release.sequence());
     }
     if flat_clouds {
         let end = crate::chronos::monotonic_nanos();

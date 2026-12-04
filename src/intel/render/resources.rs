@@ -1928,6 +1928,7 @@ fn configure_picasso_retained_uv_diagnostic(
     draw.metallic_roughness_texture = None;
     Ok(TriangleFrontEndContract {
         label: "picasso-retained-authored-uv-diagnostic-tangent48",
+        two_sided: false,
         vs_urb_output_length_override: Some(2),
         vs_urb_read_length: 1,
         sbe_read_offset: 1,
@@ -2566,6 +2567,7 @@ fn create_resident_churn_forward_with_admission(
                 Some(_) => "bfly-patchlist4-isolines-v1",
                 None => "helio-churn-forward-v1",
             },
+            two_sided: false,
             vs_urb_output_length_override: Some(program.map_or(bfly::VS_URB_OUTPUT_LENGTH, |_| 1)),
             vs_urb_read_length: program.map_or(bfly::VS_URB_READ_LENGTH, |_| 1),
             sbe_read_offset: program.map_or(u8::from(bfly_varyings != 0), |program| program.fixed_function().sbe_read_offset),
@@ -2725,6 +2727,7 @@ pub(crate) fn create_resident_picasso_retained_mesh(
         resident.vertex_format = TriangleVertexFormat::Float3;
         resident.front_end_contract = TriangleFrontEndContract {
             label: "cube-patchlist1-hs3-tri-ds-room-palette-v7",
+            two_sided: false,
             vs_urb_output_length_override: Some(1),
             vs_urb_read_length: 1,
             sbe_read_offset: 1,
@@ -2743,6 +2746,7 @@ pub(crate) fn create_resident_picasso_retained_mesh(
         resident.native_vf.vf_component_packing = [0x0000_0A37, 0, 0, 0];
         resident.front_end_contract = TriangleFrontEndContract {
             label: "picasso-retained-authored-uv-texture-v1",
+            two_sided: false,
             vs_urb_output_length_override: Some(2),
             vs_urb_read_length: 1,
             sbe_read_offset: 1,
@@ -2763,6 +2767,7 @@ pub(crate) fn create_resident_picasso_retained_mesh(
         resident.native_vf.vf_component_packing = [captured::VF_COMPONENT_PACKING, 0, 0, 0];
         resident.front_end_contract = TriangleFrontEndContract {
             label: "picasso-retained-gltf-pbr-v1",
+            two_sided: false,
             vs_urb_output_length_override: Some(2),
             vs_urb_read_length: captured::VS_URB_READ_LENGTH,
             sbe_read_offset: captured::SBE_READ_OFFSET,
@@ -2796,6 +2801,7 @@ pub(crate) fn create_resident_picasso_retained_mesh(
         resident.native_vf.vf_component_packing = [captured::VF_COMPONENT_PACKING, 0, 0, 0];
         resident.front_end_contract = TriangleFrontEndContract {
             label: "maxpix-tornado-pointlist-v1",
+            two_sided: false,
             vs_urb_output_length_override: Some(1),
             vs_urb_read_length: captured::VS_URB_READ_LENGTH,
             sbe_read_offset: captured::SBE_READ_OFFSET,
