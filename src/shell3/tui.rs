@@ -250,6 +250,9 @@ pub(crate) fn window_for_vm(vm: u8) -> Option<crate::ui4::WindowId> {
         .map(|entry| entry.1)
 }
 pub(crate) fn vm_for_window(window: crate::ui4::WindowId) -> Option<u8> {
+    vm_run_for_window(window).map(|(vm, _)| vm)
+}
+pub(crate) fn vm_run_for_window(window: crate::ui4::WindowId) -> Option<(u8, u64)> {
     let routes = ROUTES.lock();
     let frontend = routes.ui4_windows.iter().find(|entry| entry.1 == window)?.0;
     let owner = routes
@@ -257,7 +260,7 @@ pub(crate) fn vm_for_window(window: crate::ui4::WindowId) -> Option<u8> {
         .iter()
         .find(|route| route.frontend == Some(frontend) && route.selected)?
         .owner?;
-    (crate::hv::vm_run_generation(owner.vm) == Some(owner.run)).then_some(owner.vm)
+    (crate::hv::vm_run_generation(owner.vm) == Some(owner.run)).then_some((owner.vm, owner.run))
 }
 pub(super) fn new_frontend() -> u64 {
     NEXT_FRONTEND.fetch_add(1, Ordering::Relaxed)

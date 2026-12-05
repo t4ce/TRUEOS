@@ -1,6 +1,7 @@
 //! Listen-only HTTP playback of completed or progressive PCM.
 pub(crate) mod handoff;
 pub(crate) mod rtp_mic;
+pub(crate) mod voice;
 
 extern crate alloc;
 
@@ -565,6 +566,7 @@ pub async fn audio_http_task() {
         endpoint_discovery_ticks = (endpoint_discovery_ticks + 1) % 100;
 
         let now = Instant::now();
+        voice::expire(now.as_millis());
         let http_enabled = audio_playback::http_enabled();
         let rendering = http_enabled && !endpoints.is_empty();
         audio_playback::set_http_rendering(rendering);

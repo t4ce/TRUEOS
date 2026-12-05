@@ -189,6 +189,17 @@ mod tests {
     }
 
     #[test]
+    fn codex_voice_can_initiate_udp_without_admitting_listeners() {
+        for name in ["codex", "codex-cli"] {
+            let codex = Principal::Blueprint(name);
+            assert!(permits_socket(codex, Udp));
+            assert!(permits_outbound(codex, Udp, Network, 3478));
+            assert!(!permits_outbound(codex, Udp, Network, 3479));
+            assert!(!permits_inbound(codex, Udp, Network, 3478));
+        }
+    }
+
+    #[test]
     fn lico_accepts_piano_datagrams_and_keeps_mcp_local() {
         let lico = Principal::Blueprint("lico");
         assert!(permits_inbound(lico, Udp, Network, 9_696));

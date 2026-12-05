@@ -10,6 +10,7 @@ const SPIRIT_SPEECH_EVENT_BYTES: usize = 9;
 const SPEECH_ANNOUNCE: u64 = 7;
 const SPEECH_SEAL: u64 = 8;
 pub(crate) const SPEECH_QUERY: u64 = 9;
+const PRIVATE_VOICE_BEGIN: u64 = 10;
 const SPEECH_FRAME_BYTES: usize = size_of::<u64>();
 const SPEECH_QUERY_MAX_BYTES: usize = SPEECH_STATE_HEADER_BYTES + MAX_SPEECH_TEXT_BYTES;
 
@@ -99,7 +100,7 @@ pub unsafe extern "C" fn trueos_cabi_http_audio_clip_submit_v1(
 
 fn validate_stream_request(action: u64, stream: u64, bytes: usize) -> Result<(), i32> {
     match action {
-        0 | 5 if stream == 0 && bytes == 0 => Ok(()),
+        0 | 5 | PRIVATE_VOICE_BEGIN if stream == 0 && bytes == 0 => Ok(()),
         1 if (1..=i64::MAX as u64).contains(&stream) => validate_append_size(bytes),
         2 | 3 | 4 if (1..=i64::MAX as u64).contains(&stream) && bytes == 0 => Ok(()),
         SPIRIT_SPEECH_EVENT if stream <= i64::MAX as u64 && bytes == SPIRIT_SPEECH_EVENT_BYTES => Ok(()),
@@ -164,6 +165,18 @@ fn stream_for(owner: ProducerOwner, action: u64, stream: u64, pcm: &[u8]) -> i64
     if matches!(action, SPEECH_ANNOUNCE | SPEECH_SEAL) && !is_blueprint(owner, "ptts", "ptts.bp") {
         return -13;
     }
+    if action == PRIVATE_VOICE_BEGIN {
+        let ProducerOwner::Vm { id, generation } = owner else {
+            return -13;
+        };
+        if crate::access_key_db::principal_for_vm(id).is_none()
+            || crate::hv::with_blueprint_network_identity(id, generation, |archive, buildin| {
+                !buildin && archive == "codex.bp"
+            }) != Some(true)
+        {
+            return -13;
+        }
+    }
     crate::allocators::with_host_alloc_domain_strong(|| {
         let mut sink = SINK.lock();
         let now_ms = monotonic_millis();
@@ -173,10 +186,11 @@ fn stream_for(owner: ProducerOwner, action: u64, stream: u64, pcm: &[u8]) -> i64
             1 => sink.append(owner, stream, pcm, now_ms).map(|()| 0),
             2 => sink.finish(owner, stream).map(|()| 0),
             3 => sink.abort(owner, stream).map(|()| 0),
-            // Read-only metadata, also exposed by /audio/status. Finished
-            // streams remain active until their queued samples are consumed.
-            4 => Ok(i64::from(sink.active_ids().contains(&Some(stream)))),
+            // Finished streams stay active until their queued samples are
+            // consumed. A private stream reports activity only to its owner.
+            4 => Ok(i64::from(sink.stream_active(owner, stream))),
             5 => sink.begin_analog_monitor(owner, now_ms).map(|id| id as i64),
+            PRIVATE_VOICE_BEGIN => sink.begin_private(owner, now_ms).map(|id| id as i64),
             SPEECH_ANNOUNCE | SPEECH_SEAL => {
                 let (start, remaining) = pcm.split_at(SPEECH_FRAME_BYTES);
                 let start_frame = u64::from_le_bytes(start.try_into().expect("validated speech frame"));
@@ -249,6 +263,9 @@ pub(crate) fn release_vm(id: u8, generation: u64) {
 /// The returned length covers four LE u64 fields (stream ID, chunk start,
 /// absolute playback frame, chunk duration or zero) followed by UTF-8 text.
 /// Zero means no speech is currently playing. Frames refer to 48 kHz PCM.
+/// Codex can begin a local-only voice stream (10) with no payload. Finishing
+/// it drains queued audio without publishing a clip. Its owner can still abort
+/// playback while finished audio is draining.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_http_audio_stream_v1(
     action: u32,

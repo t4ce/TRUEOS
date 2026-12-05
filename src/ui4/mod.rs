@@ -102,7 +102,9 @@ pub(crate) use chroma_color::benchmark_chroma_dsb;
 pub(crate) use color_picker::ui4_color_picker_service_task;
 pub(crate) use chromaservice::{notify_chroma_pipe_route_changed, ui4_chroma_service_task};
 pub(crate) use edit_life::ui4_edit_life_service_task;
-pub(crate) use codex_prompt::{request_voice_notice, ui4_codex_prompt_service_task};
+pub(crate) use codex_prompt::{
+    request_voice_notice, request_voice_start, ui4_codex_prompt_service_task,
+};
 pub(crate) use compositor_service::ui4_compositor_service_task;
 pub(crate) use context_menu::{
     ContextMenuCloseReason, ContextMenuEntry,

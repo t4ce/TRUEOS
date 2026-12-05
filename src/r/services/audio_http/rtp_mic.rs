@@ -32,6 +32,28 @@ pub(crate) fn start_capture() -> Result<Capture, &'static str> {
     Ok(Capture(()))
 }
 
+pub(super) enum LiveCaptureError {
+    Disconnected,
+    Busy,
+    NoSpace,
+}
+
+pub(super) fn start_live_capture() -> Result<Capture, LiveCaptureError> {
+    let mut receiver = RECEIVER.lock();
+    let now = super::monotonic_millis();
+    receiver.expire_stream(now);
+    if receiver.stream.is_none() {
+        return Err(LiveCaptureError::Disconnected);
+    }
+    if receiver.capture.is_some() {
+        return Err(LiveCaptureError::Busy);
+    }
+    receiver
+        .start_capture(now)
+        .map_err(|_| LiveCaptureError::NoSpace)?;
+    Ok(Capture(()))
+}
+
 impl Capture {
     pub(crate) fn drain(&self, out: &mut [[i16; 2]]) -> usize {
         let mut receiver = RECEIVER.lock();
@@ -47,6 +69,18 @@ impl Capture {
         let mut receiver = RECEIVER.lock();
         receiver.expire_stream(super::monotonic_millis());
         receiver.capture.as_ref().and_then(|capture| capture.error)
+    }
+
+    pub(super) fn drain_live(&self, out: &mut [[i16; 2]]) -> Result<usize, &'static str> {
+        let mut receiver = RECEIVER.lock();
+        let now = super::monotonic_millis();
+        receiver.expire_stream(now);
+        let capture = receiver.capture.as_mut().ok_or("Wi-Fi microphone capture closed")?;
+        capture.flush_reorder(now, false);
+        if let Some(error) = capture.error {
+            return Err(error);
+        }
+        Ok(capture.drain(out))
     }
 }
 

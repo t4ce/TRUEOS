@@ -24,11 +24,106 @@ impl<T> Mutex<T> {
     pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() }
 }
 
+mod r {
+    #[path = @CABI@] pub mod cabi_codes;
+}
+
+use std::sync::atomic::{AtomicU64, Ordering};
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+mod hv {
+    pub struct State {
+        pub running: bool,
+        pub starting: bool,
+        pub stop_requested: bool,
+        pub pause_requested: bool,
+        pub paused: bool,
+        pub restore_inflight: bool,
+    }
+
+    pub fn vm_state(vm: u8) -> State {
+        State { running: vm < 3, starting: false, stop_requested: false,
+            pause_requested: false, paused: false, restore_inflight: false }
+    }
+
+    pub fn vm_run_generation(vm: u8) -> Option<u64> {
+        (vm < 3).then(|| super::GENERATION.load(super::Ordering::SeqCst))
+    }
+
+    pub fn with_blueprint_network_identity<T>(
+        vm: u8, generation: u64, check: impl FnOnce(&str, bool) -> T,
+    ) -> Option<T> {
+        (vm_run_generation(vm) == Some(generation))
+            .then(|| check(if vm < 2 { "codex.bp" } else { "other.bp" }, false))
+    }
+}
+
+mod access_key_db {
+    pub fn principal_for_vm(vm: u8) -> Option<u8> { (vm < 3).then_some(vm) }
+}
+
+mod net {
+    pub fn primary_device_index() -> usize { 3 }
+    pub mod adapter {
+        pub fn ipv4_at(index: usize) -> Option<[u8; 4]> {
+            (index == 3).then_some([192, 0, 2, 1])
+        }
+    }
+}
+
 mod audio_http {
+    use super::{AtomicU64, GENERATION, Ordering};
+    use crate::r::cabi_codes::{FS_ERR_IO, FS_ERR_NOT_FOUND, FS_ERR_PERMISSION_DENIED};
+
     const SAMPLE_RATE: usize = 48_000;
     const FRAME_BYTES: usize = 4;
-    fn monotonic_millis() -> u64 { 0 }
+    static TIME: AtomicU64 = AtomicU64::new(0);
+    fn monotonic_millis() -> u64 { TIME.load(Ordering::SeqCst) }
     #[path = @MIC@] mod rtp_mic;
+    #[path = @VOICE@] mod voice;
+
+    fn send(sequence: u16, stamp: u32, frames: usize) {
+        let mut bytes = vec![0x80, 96];
+        bytes.extend_from_slice(&sequence.to_be_bytes());
+        bytes.extend_from_slice(&stamp.to_be_bytes());
+        bytes.extend_from_slice(&1u32.to_be_bytes());
+        bytes.extend([0x12, 0x34, 0xff, 0xfe].repeat(frames));
+        rtp_mic::receive(crate::vnet::EndpointV4::new([192, 0, 2, 5], 5004), &bytes);
+    }
+
+    #[test]
+    fn native_codex_capture_is_bounded_and_expires_without_a_reader() {
+        assert_eq!(voice::read(2, 1, "address"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(0, 1, "address"), Ok(vec![192, 0, 2, 1]));
+        assert_eq!(voice::read(0, 1, "open"), Err(FS_ERR_NOT_FOUND));
+
+        let tap = rtp_mic::start_tap().unwrap();
+        send(0, 0, 8);
+        assert_eq!(voice::read(0, 1, "open"), Ok(vec![]));
+        assert_eq!(voice::read(1, 1, "read"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(0, 1, "read"), Ok(vec![]));
+        for packet in 0..4 {
+            send(packet + 1, 8 + u32::from(packet) * 250, 250);
+        }
+        assert_eq!(voice::read(0, 1, "read"), Ok([0x34, 0x12, 0xfe, 0xff].repeat(960)));
+        assert_eq!(voice::read(0, 1, "read"), Ok([0x34, 0x12, 0xfe, 0xff].repeat(40)));
+        assert_eq!(tap.drain(&mut [[0; 2]; 16]).unwrap().frames, 16);
+
+        send(5, 200_000, 8);
+        assert_eq!(voice::read(0, 1, "read"), Err(FS_ERR_IO));
+        assert_eq!(voice::read(0, 1, "open"), Ok(vec![]));
+        TIME.store(1_001, Ordering::SeqCst);
+        voice::expire(1_001);
+        assert_eq!(voice::read(0, 1, "read"), Err(FS_ERR_NOT_FOUND));
+
+        assert_eq!(voice::read(0, 1, "open"), Ok(vec![]));
+        GENERATION.store(2, Ordering::SeqCst);
+        assert_eq!(voice::read(0, 1, "read"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(0, 2, "read"), Err(FS_ERR_NOT_FOUND));
+        assert_eq!(voice::read(0, 2, "open"), Ok(vec![]));
+        assert_eq!(voice::read(0, 2, "close"), Ok(vec![]));
+        assert!(rtp_mic::start_capture().is_ok());
+    }
 }
 '''
 
@@ -36,6 +131,8 @@ mod audio_http {
 def main():
     harness = HARNESS.replace('@VNET@', json.dumps(str(ROOT / 'crates/trueos-v/src/vnet.rs')))
     harness = harness.replace('@MIC@', json.dumps(str(ROOT / 'src/r/services/audio_http/rtp_mic.rs')))
+    harness = harness.replace('@VOICE@', json.dumps(str(ROOT / 'src/r/services/audio_http/voice.rs')))
+    harness = harness.replace('@CABI@', json.dumps(str(ROOT / 'src/r/cabi_codes.rs')))
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / 'rtp_mic.rs'
         binary = Path(directory) / 'test_rtp_mic'

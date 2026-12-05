@@ -91,6 +91,7 @@ struct RetainedClip {
 struct Source {
     id: u64,
     owner: ProducerOwner,
+    private: bool,
     routes: [bool; 2],
     pcm: Pcm,
     cursors: [Cursor; 2],
@@ -111,6 +112,13 @@ enum Pcm {
     },
     Video(VideoQueue),
     Complete(Clip),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveOutput {
+    Standard,
+    AnalogMonitor,
+    Private,
 }
 
 struct VideoQueue {
@@ -369,6 +377,13 @@ impl Sink {
             .flatten()
             .find(|source| source.id == id)
         {
+            if source.private {
+                if bucket == OutputBucket::Http {
+                    return false;
+                }
+                toggle_bucket(&mut source.routes, bucket);
+                return true;
+            }
             toggle_bucket(&mut source.routes, bucket);
             if let Pcm::Complete(clip) = &source.pcm {
                 clip.http_allowed.store(
@@ -428,6 +443,7 @@ impl Sink {
         self.slots[slot] = Some(Source {
             id,
             owner,
+            private: false,
             routes,
             pcm: Pcm::Complete(clip),
             cursors: [Cursor::new(None); 2],
@@ -437,7 +453,7 @@ impl Sink {
     }
 
     pub(crate) fn begin(&mut self, owner: ProducerOwner, now_ms: u64) -> Result<u64, i32> {
-        self.begin_live(owner, now_ms, false)
+        self.begin_live(owner, now_ms, LiveOutput::Standard)
     }
 
     pub(crate) fn begin_analog_monitor(
@@ -445,20 +461,36 @@ impl Sink {
         owner: ProducerOwner,
         now_ms: u64,
     ) -> Result<u64, i32> {
-        self.begin_live(owner, now_ms, true)
+        self.begin_live(owner, now_ms, LiveOutput::AnalogMonitor)
     }
 
-    fn begin_live(&mut self, owner: ProducerOwner, now_ms: u64, analog_monitor: bool) -> Result<u64, i32> {
+    pub(crate) fn begin_private(&mut self, owner: ProducerOwner, now_ms: u64) -> Result<u64, i32> {
+        self.begin_live(owner, now_ms, LiveOutput::Private)
+    }
+
+    fn begin_live(
+        &mut self,
+        owner: ProducerOwner,
+        now_ms: u64,
+        output: LiveOutput,
+    ) -> Result<u64, i32> {
         let slot = self.free_slot().ok_or(-16)?;
         let id = self.allocate_id()?;
+        let private = output == LiveOutput::Private;
+        let routes = if private {
+            [false, true]
+        } else {
+            self.routes_for(owner)
+        };
         self.slots[slot] = Some(Source {
             id,
             owner,
-            routes: self.routes_for(owner),
+            private,
+            routes,
             pcm: Pcm::Live {
                 samples: Vec::new(),
                 last_append_ms: now_ms,
-                analog_monitor,
+                analog_monitor: output != LiveOutput::Standard,
             },
             cursors: [Cursor::new(Some(now_ms)); 2],
             speech: Vec::new(),
@@ -485,6 +517,7 @@ impl Sink {
         self.slots[slot] = Some(Source {
             id,
             owner,
+            private: false,
             routes: self.routes_for(owner),
             pcm: Pcm::Video(queue),
             cursors: [Cursor::new(None); 2],
@@ -574,11 +607,17 @@ impl Sink {
         queue.end().saturating_sub(source.min_offset()) / PCM_FRAME_BYTES
     }
 
-    fn owned_slot(&self, owner: ProducerOwner, id: u64) -> Result<usize, i32> {
+    fn owned_slot(
+        &self,
+        owner: ProducerOwner,
+        id: u64,
+        include_finished_private: bool,
+    ) -> Result<usize, i32> {
         for (index, source) in self.slots.iter().enumerate() {
             if let Some(source) = source
                 && source.id == id
-                && matches!(source.pcm, Pcm::Live { .. })
+                && (matches!(source.pcm, Pcm::Live { .. })
+                    || include_finished_private && source.private)
             {
                 return if source.owner == owner {
                     Ok(index)
@@ -604,7 +643,7 @@ impl Sink {
         {
             return Err(-22);
         }
-        let slot = self.owned_slot(owner, id)?;
+        let slot = self.owned_slot(owner, id, /*include_finished_private*/ false)?;
         let source = self.slots[slot].as_mut().expect("owned live stream");
         let speech = &mut source.speech;
         if speech.last().is_some_and(|last| {
@@ -638,7 +677,7 @@ impl Sink {
         {
             return Err(-22);
         }
-        let slot = self.owned_slot(owner, id)?;
+        let slot = self.owned_slot(owner, id, /*include_finished_private*/ false)?;
         let source = self.slots[slot].as_mut().expect("owned live stream");
         let chunk = source.speech.last_mut().filter(|chunk| {
             chunk.start_frame == start_frame && chunk.duration_frames == 0
@@ -680,7 +719,7 @@ impl Sink {
         now_ms: u64,
     ) -> Result<(), i32> {
         validate_append_size(bytes.len())?;
-        let slot = self.owned_slot(owner, id)?;
+        let slot = self.owned_slot(owner, id, /*include_finished_private*/ false)?;
         let Some(Source {
             pcm: Pcm::Live {
                 samples,
@@ -710,7 +749,7 @@ impl Sink {
     }
 
     pub(crate) fn finish(&mut self, owner: ProducerOwner, id: u64) -> Result<(), i32> {
-        let slot = self.owned_slot(owner, id)?;
+        let slot = self.owned_slot(owner, id, /*include_finished_private*/ false)?;
         let Some(mut source) = self.slots[slot].take() else {
             unreachable!("owned live stream");
         };
@@ -719,11 +758,13 @@ impl Sink {
         };
         if !samples.is_empty() {
             let clip = Clip::new(id, samples, source.routes[OutputBucket::Http as usize]);
-            self.latest_clip = Some(RetainedClip {
-                clip: clip.clone(),
-                owner,
-                routes: source.routes,
-            });
+            if !source.private {
+                self.latest_clip = Some(RetainedClip {
+                    clip: clip.clone(),
+                    owner,
+                    routes: source.routes,
+                });
+            }
             source.pcm = Pcm::Complete(clip);
             if !source.drained() {
                 self.slots[slot] = Some(source);
@@ -733,14 +774,15 @@ impl Sink {
     }
 
     pub(crate) fn abort(&mut self, owner: ProducerOwner, id: u64) -> Result<(), i32> {
-        let slot = self.owned_slot(owner, id)?;
+        let slot = self.owned_slot(owner, id, /*include_finished_private*/ true)?;
         self.slots[slot] = None;
         Ok(())
     }
 
     pub(crate) fn release(&mut self, owner: ProducerOwner) {
         for slot in &mut self.slots {
-            if matches!(slot, Some(source) if source.owner == owner && matches!(source.pcm, Pcm::Live { .. }))
+            if matches!(slot, Some(source) if source.owner == owner
+                && (source.private || matches!(source.pcm, Pcm::Live { .. })))
             {
                 *slot = None;
             }
@@ -775,6 +817,12 @@ impl Sink {
         self.slots
             .each_ref()
             .map(|slot| slot.as_ref().map(|source| source.id))
+    }
+
+    pub(crate) fn stream_active(&self, owner: ProducerOwner, id: u64) -> bool {
+        self.slots.iter().flatten().any(|source| {
+            source.id == id && (!source.private || source.owner == owner)
+        })
     }
 
     pub(crate) fn owns_live_pcm(&self, owner: ProducerOwner, id: u64) -> bool {

@@ -129,6 +129,7 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
         "codex-cli",
         &[
             WEB,
+            udp(Network, &[], &[3478]), // OpenAI voice media via ICE.
             tcp(Local, &[1455, 1457], &[1455, 1457, 9773, 42_116, 42_127]),
         ],
     ),

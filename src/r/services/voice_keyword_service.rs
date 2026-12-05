@@ -292,9 +292,10 @@ async fn run(start: Start) -> Result<(), &'static str> {
                 return Ok(());
             }
             if let Some(hit) = hit {
+                let codex_queued = crate::ui4::request_voice_start();
                 let queued = crate::ui4::request_voice_notice();
                 crate::log_os::service_important_line(format_args!(
-                    "voice-keyword: event=detected keyword=TrueOS backend=gna3 ssrc={:08x} start_sample={} end_sample={} distance={} threshold={} paper_queued={queued}\n",
+                    "voice-keyword: event=detected keyword=TrueOS backend=gna3 ssrc={:08x} start_sample={} end_sample={} distance={} threshold={} paper_queued={queued} codex_queued={codex_queued}\n",
                     sample.ssrc, hit.start_sample, hit.end_sample, hit.distance, hit.threshold,
                 ));
             }

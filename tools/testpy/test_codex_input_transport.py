@@ -36,7 +36,17 @@ mod r {
         pub static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         pub fn now_ms() -> u64 { NOW.load(std::sync::atomic::Ordering::SeqCst) }
     }
-    pub mod services { pub(crate) use crate::codex_input_service; }
+    pub mod services {
+        pub(crate) use crate::codex_input_service;
+        pub mod audio_http { pub mod voice {
+            pub fn read(vm: u8, generation: u64, command: &str) -> Result<Vec<u8>, i32> {
+                assert_eq!(vm, 0);
+                assert_eq!(generation, 28);
+                assert_eq!(command, "address");
+                Ok(vec![192, 0, 2, 1])
+            }
+        } }
+    }
 }
 mod hv {
     use std::sync::Mutex;
@@ -253,13 +263,43 @@ fn qualified_public_boundary_binds_frames_and_queued_text_to_backend_and_thread(
     for path in [
         format!("vFile:codex-input/v2/{BACKEND_A}/new/extra"),
         format!("vFile:codex-input/v2/not-a-uuid/new"),
-        format!("vFile:codex-input/v3/{BACKEND_A}/new"),
+        format!("vFile:codex-input/v3/{BACKEND_A}/new/extra"),
     ] {
         assert_eq!(read_for_owner(OWNER, &path), Err(FS_ERR_BAD_PARAM));
     }
     read_for_owner(OWNER, "vFile:codex-input/offline").unwrap();
     assert!(current_target().is_none());
     r::input_timing::NOW.store(0, Ordering::SeqCst);
+}
+
+#[test]
+fn voice_paths_check_codex_identity_and_only_v3_accepts_wake() {
+    use codex_input_service::{read_for_owner, request_voice_start};
+    use r::cabi_codes::{FS_ERR_BAD_PARAM, FS_ERR_NOT_FOUND};
+    const OWNER: u32 = 0x8000_0000;
+    const V2: &str = "vFile:codex-input/v2/01234567-89ab-cdef-0123-456789abcdef/new";
+    const V3: &str = "vFile:codex-input/v3/01234567-89ab-cdef-0123-456789abcdef/new";
+    const AUDIO: &str = "vFile:codex-input/voice-audio/address";
+    {
+        let mut vms = hv::VMS.lock().unwrap();
+        vms[0].state = hv::State::live();
+        vms[0].run = 28;
+        vms[0].instance = Some([28; 16]);
+        vms[0].archive = "other.bp";
+    }
+    assert_eq!(read_for_owner(OWNER, AUDIO), Err(FS_ERR_NOT_FOUND));
+    hv::VMS.lock().unwrap()[0].archive = "codex.bp";
+    assert_eq!(read_for_owner(0, AUDIO), Err(FS_ERR_NOT_FOUND));
+    assert_eq!(read_for_owner(OWNER, AUDIO).unwrap(), [192, 0, 2, 1]);
+    assert_eq!(read_for_owner(OWNER, "vFile:codex-input/voice-audio/address/extra"), Err(FS_ERR_BAD_PARAM));
+    assert!(read_for_owner(OWNER, V2).unwrap().is_empty());
+    assert!(!request_voice_start(0, 28));
+    assert!(read_for_owner(OWNER, V3).unwrap().is_empty());
+    assert!(!request_voice_start(0, 27));
+    assert!(request_voice_start(0, 28));
+    assert_eq!(read_for_owner(OWNER, V3).unwrap(), b"\0voice-start");
+    assert!(read_for_owner(OWNER, V3).unwrap().is_empty());
+    read_for_owner(OWNER, "vFile:codex-input/offline").unwrap();
 }
 '''
 

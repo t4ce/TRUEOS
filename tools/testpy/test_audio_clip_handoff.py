@@ -46,10 +46,16 @@ mod hv {
             let archive=match super::PTTS.load(super::Ordering::SeqCst) {
                 1 => "/blobs/ptts.bp",
                 2 => "/blobs/emomodel.bp",
+                3 | 4 => "codex.bp",
                 _ => "other.bp",
             };
             f(archive, false)
         })
+    }
+}
+mod access_key_db {
+    pub fn principal_for_vm(vm: u8) -> Option<u8> {
+        (vm == 7 && super::PTTS.load(super::Ordering::SeqCst) == 3).then_some(vm)
     }
 }
 mod spirit { pub mod lilly_protocol {
@@ -91,6 +97,60 @@ mod trueos_vm { pub mod vmcall {
         (STATUS_OK,crate::handoff::stream_guest(7,action,token,bytes) as u64)
     }
 } }
+#[test]
+fn codex_voice_output_cannot_be_routed_to_http_or_retained_as_a_clip() {
+    use sink::{OutputBucket, ProducerOwner};
+    *SINK.lock() = sink::Sink::new();
+    PTTS.store(4, Ordering::SeqCst);
+    assert_eq!(handoff::stream_guest(7, 10, 0, &[]), -13);
+    PTTS.store(3, Ordering::SeqCst);
+
+    let existing_clip = {
+        let mut sink = SINK.lock();
+        sink.submit(ProducerOwner::Host, &[1, 0, 1, 0]).unwrap();
+        sink.render(&mut [0; 4]);
+        let existing_clip = sink.snapshot().unwrap().id;
+        sink.set_local_playback(true);
+        sink.set_http_rendering(true);
+        existing_clip
+    };
+    let token = handoff::stream_guest(7, 10, 0, &[]);
+    assert!(token > 0);
+    let token = token as u64;
+    let pcm = [5, 0, 9, 0].repeat(6_000);
+    assert_eq!(handoff::stream_guest(7, 1, token, &pcm), 0);
+    assert_eq!(handoff::stream_guest(7, 4, token, &[]), 1);
+    {
+        let mut sink = SINK.lock();
+        assert_eq!(sink.http_active_ids(), [None, None]);
+        assert!(!sink.toggle_route(token, OutputBucket::Http, hv::vm_run_generation));
+        assert!(!sink.stream_active(ProducerOwner::Host, token));
+        let mut public = [1; 8];
+        sink.render(&mut public);
+        assert_eq!(public, [0; 8]);
+        let mut analog = [[0; 2]; 2];
+        sink.render_local(&mut analog, 0);
+        assert_eq!(analog, [[5, 9]; 2]);
+    }
+    assert_eq!(handoff::stream_guest(7, 2, token, &[]), 0);
+    {
+        let mut sink = SINK.lock();
+        assert_eq!(sink.snapshot().unwrap().id, existing_clip);
+        assert_eq!(sink.http_active_ids(), [None, None]);
+        assert!(!sink.toggle_route(token, OutputBucket::Http, hv::vm_run_generation));
+    }
+    assert_eq!(handoff::stream_guest(7, 3, token, &[]), 0);
+    assert_eq!(handoff::stream_guest(7, 4, token, &[]), 0);
+
+    let token = handoff::stream_guest(7, 10, 0, &[]) as u64;
+    assert_eq!(handoff::stream_guest(7, 1, token, &pcm), 0);
+    assert_eq!(handoff::stream_guest(7, 2, token, &[]), 0);
+    handoff::release_vm(7, hv::vm_run_generation(7).unwrap());
+    assert!(!SINK.lock().active_ids().contains(&Some(token)));
+    *SINK.lock() = sink::Sink::new();
+    PTTS.store(0, Ordering::SeqCst);
+}
+
 #[test]
 fn pointer_boundaries_copy_lifetime_and_native_vm_paths() {
     let bytes=vec![1u8,2,3,4,5,6,7,8];

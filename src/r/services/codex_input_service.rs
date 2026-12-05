@@ -1,4 +1,4 @@
-//! One-way whole-message input for an already running Codex TUI.
+//! One-way prompt and wake input for an already running Codex TUI.
 //!
 //! The native TUI advertises its writable root conversation through a VM-local
 //! virtual read. A context-menu frame captures that exact receiver; it can
@@ -13,6 +13,8 @@ use spin::Mutex;
 pub(crate) const VFILE_PREFIX: &str = "vFile:codex-input/";
 pub(crate) const MAX_INPUT_BYTES: usize = 16 * 1024;
 const READY_LEASE_MS: u64 = 2_000;
+// V3 adds a typed control while preserving the previous text and scope format.
+const VOICE_START: &[u8] = b"\0voice-start";
 const VM_LIMIT: usize = crate::allcaps::hv::VM_ID_LIMIT;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +59,7 @@ pub(crate) enum SubmitError {
     Unavailable,
     Busy,
     Empty,
+    InvalidText,
     TooLarge,
 }
 
@@ -64,6 +67,8 @@ struct Receiver {
     target: Target,
     ready_until_ms: u64,
     pending: Option<Pending>,
+    voice_capable: bool,
+    voice_start_pending: bool,
 }
 
 struct Pending {
@@ -85,6 +90,16 @@ impl Registry {
     }
 
     fn poll(&mut self, identity: Identity, scope: Scope, now: u64) -> Result<Vec<u8>, i32> {
+        self.poll_with_voice(identity, scope, now, false)
+    }
+
+    fn poll_with_voice(
+        &mut self,
+        identity: Identity,
+        scope: Scope,
+        now: u64,
+        voice_capable: bool,
+    ) -> Result<Vec<u8>, i32> {
         let index = identity.vm as usize;
         let Some(slot) = self.receivers.get(index) else {
             return Err(crate::r::cabi_codes::FS_ERR_NOT_FOUND);
@@ -122,10 +137,16 @@ impl Registry {
                 },
                 ready_until_ms: now.saturating_add(READY_LEASE_MS),
                 pending,
+                voice_capable,
+                voice_start_pending: false,
             });
         }
         let receiver = self.receivers[index].as_mut().expect("registered receiver");
         receiver.ready_until_ms = now.saturating_add(READY_LEASE_MS);
+        receiver.voice_capable = voice_capable;
+        if core::mem::take(&mut receiver.voice_start_pending) && voice_capable {
+            return Ok(VOICE_START.to_vec());
+        }
         if receiver
             .pending
             .as_ref()
@@ -149,6 +170,7 @@ impl Registry {
                 .filter(|receiver| receiver.target.identity == identity)
             {
                 receiver.ready_until_ms = 0;
+                receiver.voice_start_pending = false;
             } else {
                 *slot = None;
             }
@@ -177,12 +199,34 @@ impl Registry {
                 .is_some_and(|receiver| receiver.pending.is_none())
     }
 
+    fn request_voice_start(&mut self, identity: Identity, now: u64) -> bool {
+        let Some(receiver) = self
+            .receivers
+            .get_mut(identity.vm as usize)
+            .and_then(Option::as_mut)
+        else {
+            return false;
+        };
+        if receiver.target.identity != identity
+            || now >= receiver.ready_until_ms
+            || !receiver.voice_capable
+            || receiver.voice_start_pending
+        {
+            return false;
+        }
+        receiver.voice_start_pending = true;
+        true
+    }
+
     fn submit(&mut self, target: &Target, text: &str, now: u64) -> Result<(), SubmitError> {
         if !self.is_live(target, now) {
             return Err(SubmitError::Unavailable);
         }
         if text.trim().is_empty() {
             return Err(SubmitError::Empty);
+        }
+        if text.contains('\0') {
+            return Err(SubmitError::InvalidText);
         }
         if text.len() > MAX_INPUT_BYTES {
             return Err(SubmitError::TooLarge);
@@ -267,6 +311,15 @@ pub(crate) fn submit(target: &Target, text: &str) -> Result<(), SubmitError> {
     })
 }
 
+pub(crate) fn request_voice_start(vm: u8, run: u64) -> bool {
+    let Some(identity) = live_identity(vm).filter(|identity| identity.run == run) else {
+        return false;
+    };
+    REGISTRY
+        .lock()
+        .request_voice_start(identity, crate::r::input_timing::now_ms())
+}
+
 fn parse_uuid(value: &str) -> Option<[u8; 16]> {
     let bytes = value.as_bytes();
     if bytes.len() != 36 {
@@ -303,11 +356,7 @@ fn parse_conversation(value: &str) -> Option<Conversation> {
 
 fn parse_scope(value: &str) -> Option<Scope> {
     if let Some(value) = value.strip_prefix("v2/") {
-        let (backend, conversation) = value.split_once('/')?;
-        return Some(Scope::Qualified {
-            backend: parse_uuid(backend)?,
-            conversation: parse_conversation(conversation)?,
-        });
+        return parse_qualified_scope(value);
     }
     // Legacy clients retain their own namespace. They must never revive a
     // qualified frame or consume text belonging to a qualified backend.
@@ -315,6 +364,14 @@ fn parse_scope(value: &str) -> Option<Scope> {
         Conversation::New => Some(Scope::New),
         Conversation::Thread(thread) => Some(Scope::Thread(thread)),
     }
+}
+
+fn parse_qualified_scope(value: &str) -> Option<Scope> {
+    let (backend, conversation) = value.split_once('/')?;
+    Some(Scope::Qualified {
+        backend: parse_uuid(backend)?,
+        conversation: parse_conversation(conversation)?,
+    })
 }
 
 /// Called only after async-FS has reserved a completed result operation. This
@@ -334,10 +391,19 @@ pub(crate) fn read_for_owner(owner: u32, path: &str) -> Result<Vec<u8>, i32> {
             REGISTRY.lock().offline(identity);
             return Ok(Vec::new());
         }
+        if let Some(command) = scope.strip_prefix("voice-audio/") {
+            if !matches!(command, "address" | "open" | "read" | "close") {
+                return Err(FS_ERR_BAD_PARAM);
+            }
+            return crate::r::services::audio_http::voice::read(identity.vm, identity.run, command);
+        }
+        let now = crate::r::input_timing::now_ms();
+        if let Some(path) = scope.strip_prefix("v3/") {
+            let scope = parse_qualified_scope(path).ok_or(FS_ERR_BAD_PARAM)?;
+            return REGISTRY.lock().poll_with_voice(identity, scope, now, true);
+        }
         let scope = parse_scope(scope).ok_or(FS_ERR_BAD_PARAM)?;
-        REGISTRY
-            .lock()
-            .poll(identity, scope, crate::r::input_timing::now_ms())
+        REGISTRY.lock().poll(identity, scope, now)
     })
 }
 
@@ -355,6 +421,94 @@ mod tests {
 
     fn target(registry: &Registry, now: u64) -> Target {
         registry.candidates(now)[0].expect("ready receiver")
+    }
+
+    #[test]
+    fn voice_start_is_one_shot_and_cannot_replace_or_be_forged_by_prompt_text() {
+        let mut registry = Registry::new();
+        let identity = identity(1);
+        let scope = Scope::Qualified {
+            backend: [1; 16],
+            conversation: Conversation::New,
+        };
+        registry.poll(identity, scope, 1).unwrap();
+        assert!(!registry.request_voice_start(identity, 2));
+        registry.poll_with_voice(identity, scope, 3, true).unwrap();
+        let target = target(&registry, 3);
+        assert_eq!(
+            registry.submit(&target, "\0voice-start", 4),
+            Err(SubmitError::InvalidText)
+        );
+        assert_eq!(registry.submit(&target, "user text", 4), Ok(()));
+        assert!(registry.request_voice_start(identity, 5));
+        assert!(!registry.request_voice_start(identity, 6));
+        assert_eq!(
+            registry.poll_with_voice(identity, scope, 7, true).unwrap(),
+            VOICE_START
+        );
+        assert_eq!(
+            registry.poll_with_voice(identity, scope, 8, true).unwrap(),
+            b"user text"
+        );
+        assert!(
+            registry
+                .poll_with_voice(identity, scope, 9, true)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn pending_voice_start_dies_on_scope_change_offline_expiry_or_downgrade() {
+        let scope = Scope::Qualified {
+            backend: [1; 16],
+            conversation: Conversation::New,
+        };
+        let other = Scope::Qualified {
+            backend: [2; 16],
+            conversation: Conversation::New,
+        };
+        let identity = identity(1);
+        let mut registry = Registry::new();
+        registry.poll_with_voice(identity, scope, 1, true).unwrap();
+        assert!(registry.request_voice_start(identity, 2));
+        assert!(
+            registry
+                .poll_with_voice(identity, other, 3, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            registry
+                .poll_with_voice(identity, scope, 4, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(registry.request_voice_start(identity, 5));
+        registry.offline(identity);
+        assert!(
+            registry
+                .poll_with_voice(identity, scope, 6, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(registry.request_voice_start(identity, 7));
+        let now = READY_LEASE_MS + 6;
+        assert!(
+            registry
+                .poll_with_voice(identity, scope, now, true)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(registry.request_voice_start(identity, now + 1));
+        assert!(registry.poll(identity, scope, now + 2).unwrap().is_empty());
+        assert!(!registry.request_voice_start(identity, now + 3));
+        assert!(
+            registry
+                .poll_with_voice(identity, scope, now + 4, true)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

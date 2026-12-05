@@ -256,6 +256,19 @@ pub(crate) fn request_voice_notice() -> bool {
     accepted
 }
 
+/// Route a wake word to the same visible Codex terminal that can receive F8.
+pub(crate) fn request_voice_start() -> bool {
+    let Some(frame) = super::selected_frame()
+        .filter(|frame| frame.owner == WindowOwner::SHELL3_SERVICE)
+    else {
+        return false;
+    };
+    let Some((vm, run)) = crate::shell3::tui::vm_run_for_window(frame.window) else {
+        return false;
+    };
+    super::selected_frame() == Some(frame) && codex::request_voice_start(vm, run)
+}
+
 /// Queue only copied references. Called under the input broker's gesture lock;
 /// frame creation, focus, animation and file I/O happen on the service task.
 pub(super) fn request_attachments(

@@ -1481,6 +1481,7 @@ unsafe extern "C" {
     /// and 4 (query playing) take that token.
     /// Only append takes PCM. Action 6 is reserved for PTTS Spirit events and
     /// takes a kind byte followed by an eight-byte little-endian turn ID.
+    /// Action 10 begins private analog playback for a running Codex Blueprint.
     /// Negative results are errors.
     pub fn trueos_cabi_http_audio_stream_v1(
         action: u32,
