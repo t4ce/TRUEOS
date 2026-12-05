@@ -125,12 +125,13 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
     service("PlotTwist", &[tcp(Network, &[8338], &[])]),
     service("Frog", &[WEB]),
     service("bios", &[tcp(Network, &[8338], &[])]),
+    service("callex", &[tcp(Local, &[9774], &[]), udp(Network, &[], &[3478])]),
     service(
         "codex-cli",
         &[
             WEB,
             udp(Network, &[], &[3478]), // OpenAI voice media via ICE.
-            tcp(Local, &[1455, 1457], &[1455, 1457, 9773, 42_116, 42_127]),
+            tcp(Local, &[1455, 1457], &[1455, 1457, 9773, 9774, 42_116, 42_127]),
         ],
     ),
     service(

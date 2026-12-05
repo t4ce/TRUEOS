@@ -22,7 +22,11 @@ macro_rules! log_warn { (target:$t:expr;$($a:tt)*) => {{ let _=format_args!($($a
 pub(crate) use log_warn;
 mod allcaps { pub mod hv { pub const VM_ID_LIMIT:usize=4; } }
 mod allocators { pub fn with_host_alloc_domain_strong<T>(f:impl FnOnce()->T)->T { f() } }
-mod hv { pub mod blueprint { pub fn app_fs_root_for_archive(a:&str,_:&[u8])->String { format!("apps/{}",a.strip_suffix(".bp").unwrap_or(a)) } pub fn uses_private_persistent_files(a:&str)->bool{matches!(a,"xerj.bp"|"xerj-service.bp")} } }
+mod hv {
+ pub mod blueprint { pub fn app_fs_root_for_archive(a:&str,_:&[u8])->String { format!("apps/{}",a.strip_suffix(".bp").unwrap_or(a)) } pub fn uses_private_persistent_files(a:&str)->bool{matches!(a,"xerj.bp"|"xerj-service.bp")} }
+ pub fn vm_run_generation(_:u8)->Option<u64> { None }
+ pub fn with_blueprint_network_identity<T>(_:u8,_:u64,_:impl FnOnce(&str,bool)->T)->Option<T> { None }
+}
 mod wait {
  pub struct EmbassySpinRawMutex(spin::Mutex<()>);
  unsafe impl embassy_sync::blocking_mutex::raw::RawMutex for EmbassySpinRawMutex {

@@ -14,7 +14,7 @@ use trueos_fs::{
     RecordKey,
     access::{AccessDenied, AccessKeyDb, AppId, ContainerId, ContainerPolicy, GrantScope},
 };
-use crate::allports::services::LICO_MCP_TCP_PORT;
+use crate::allports::services::{CALLEX_CONTROL_TCP_PORT, LICO_MCP_TCP_PORT};
 
 // Explicit host-managed grants are separate from provisioned ownership, so
 // revocation never removes a native owner/dependency grant.
@@ -444,9 +444,26 @@ fn lico_mcp_account(
     }).flatten()
 }
 
+fn callex_control_account(
+    actor: crate::r::fs::trueosfs::authorized::Actor,
+    archive: &str,
+) -> Option<AccountId> {
+    let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
+    let generation = crate::hv::vm_run_generation(vm)?;
+    if crate::hv::with_blueprint_network_identity(vm, generation, |name, buildin| {
+        !buildin && name == archive
+    }) != Some(true) {
+        return None;
+    }
+    with_principal_at(vm, epoch, |subject| subject.account).flatten()
+}
+
 pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Actor, local: core::net::SocketAddr) -> Result<(), ()> {
-    if !matches!(local.port(), CODEX_SQLITE_PORT | LICO_MCP_TCP_PORT) { return Ok(()); }
+    if !matches!(local.port(), CODEX_SQLITE_PORT | LICO_MCP_TCP_PORT | CALLEX_CONTROL_TCP_PORT) { return Ok(()); }
     if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }
+    if local.port() == CALLEX_CONTROL_TCP_PORT {
+        return callex_control_account(actor, "callex.bp").map(|_| ()).ok_or(());
+    }
     if local.port() == LICO_MCP_TCP_PORT {
         return lico_mcp_account(actor, LicoMcpParty::Lico).map(|_| ()).ok_or(());
     }
@@ -456,6 +473,10 @@ pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Ac
 
 /// Called before connection establishment and before each oriented transfer.
 pub(crate) fn authorize_tcp_connect(client: crate::r::fs::trueosfs::authorized::Actor, server: crate::r::fs::trueosfs::authorized::Actor, port: u16) -> Result<(), ()> {
+    if port == CALLEX_CONTROL_TCP_PORT {
+        let account = callex_control_account(client, "codex.bp").ok_or(())?;
+        return (callex_control_account(server, "callex.bp") == Some(account)).then_some(()).ok_or(());
+    }
     if port == LICO_MCP_TCP_PORT {
         let account = lico_mcp_account(client, LicoMcpParty::Codex).ok_or(())?;
         return (lico_mcp_account(server, LicoMcpParty::Lico) == Some(account)).then_some(()).ok_or(());

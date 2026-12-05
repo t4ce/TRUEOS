@@ -42,24 +42,28 @@ mod hv {
     }
 
     pub fn vm_state(vm: u8) -> State {
-        State { running: vm < 3, starting: false, stop_requested: false,
+        State { running: vm < 5, starting: false, stop_requested: false,
             pause_requested: false, paused: false, restore_inflight: false }
     }
 
     pub fn vm_run_generation(vm: u8) -> Option<u64> {
-        (vm < 3).then(|| super::GENERATION.load(super::Ordering::SeqCst))
+        (vm < 5).then(|| super::GENERATION.load(super::Ordering::SeqCst))
     }
 
     pub fn with_blueprint_network_identity<T>(
         vm: u8, generation: u64, check: impl FnOnce(&str, bool) -> T,
     ) -> Option<T> {
-        (vm_run_generation(vm) == Some(generation))
-            .then(|| check(if vm < 2 { "codex.bp" } else { "other.bp" }, false))
+        let archive = match vm {
+            0 => "codex.bp",
+            1 | 3 | 4 => "callex.bp",
+            _ => "other.bp",
+        };
+        (vm_run_generation(vm) == Some(generation)).then(|| check(archive, vm == 4))
     }
 }
 
 mod access_key_db {
-    pub fn principal_for_vm(vm: u8) -> Option<u8> { (vm < 3).then_some(vm) }
+    pub fn principal_for_vm(vm: u8) -> Option<u8> { (vm < 5 && vm != 3).then_some(vm) }
 }
 
 mod net {
@@ -94,7 +98,10 @@ mod audio_http {
     #[test]
     fn native_codex_capture_is_bounded_and_expires_without_a_reader() {
         assert_eq!(voice::read(2, 1, "address"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(3, 1, "address"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(4, 1, "address"), Err(FS_ERR_PERMISSION_DENIED));
         assert_eq!(voice::read(0, 1, "address"), Ok(vec![192, 0, 2, 1]));
+        assert_eq!(voice::read(1, 1, "address"), Ok(vec![192, 0, 2, 1]));
         assert_eq!(voice::read(0, 1, "open"), Err(FS_ERR_NOT_FOUND));
 
         let tap = rtp_mic::start_tap().unwrap();
@@ -122,6 +129,11 @@ mod audio_http {
         assert_eq!(voice::read(0, 2, "read"), Err(FS_ERR_NOT_FOUND));
         assert_eq!(voice::read(0, 2, "open"), Ok(vec![]));
         assert_eq!(voice::read(0, 2, "close"), Ok(vec![]));
+        assert_eq!(voice::read(1, 2, "open"), Ok(vec![]));
+        send(6, 200_008, 1);
+        assert_eq!(voice::read(1, 2, "read"), Ok(vec![0x34, 0x12, 0xfe, 0xff]));
+        assert_eq!(voice::read(0, 2, "close"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(1, 2, "close"), Ok(vec![]));
         assert!(rtp_mic::start_capture().is_ok());
     }
 }

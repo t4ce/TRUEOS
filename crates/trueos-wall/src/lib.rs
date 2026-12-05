@@ -200,6 +200,23 @@ mod tests {
     }
 
     #[test]
+    fn callex_accepts_local_control_and_can_initiate_voice_media() {
+        let codex = Principal::Blueprint("codex");
+        let callex = Principal::Blueprint("callex");
+        assert!(permits_outbound(codex, Tcp, Local, 9774));
+        assert!(!permits_outbound(codex, Tcp, Network, 9774));
+        assert!(!permits_inbound(codex, Tcp, Local, 9774));
+        assert!(permits_inbound(callex, Tcp, Local, 9774));
+        assert!(!permits_inbound(callex, Tcp, Network, 9774));
+        assert!(!permits_outbound(callex, Tcp, Local, 9774));
+        assert!(permits_outbound(callex, Udp, Network, 3478));
+        assert!(!permits_outbound(callex, Udp, Network, 3479));
+        assert!(!permits_outbound(callex, Udp, Local, 3478));
+        assert!(!permits_inbound(callex, Udp, Network, 3478));
+        assert!(!permits_outbound(callex, Tcp, Network, 443));
+    }
+
+    #[test]
     fn lico_accepts_piano_datagrams_and_keeps_mcp_local() {
         let lico = Principal::Blueprint("lico");
         assert!(permits_inbound(lico, Udp, Network, 9_696));

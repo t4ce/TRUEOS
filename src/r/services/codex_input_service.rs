@@ -385,17 +385,19 @@ pub(crate) fn read_for_owner(owner: u32, path: &str) -> Result<Vec<u8>, i32> {
     if owner & 0x8000_0000 == 0 || vm > u8::MAX as u32 {
         return Err(FS_ERR_NOT_FOUND);
     }
+    let vm = vm as u8;
     crate::allocators::with_host_alloc_domain_strong(|| {
-        let identity = live_identity(vm as u8).ok_or(FS_ERR_NOT_FOUND)?;
-        if scope == "offline" {
-            REGISTRY.lock().offline(identity);
-            return Ok(Vec::new());
-        }
         if let Some(command) = scope.strip_prefix("voice-audio/") {
             if !matches!(command, "address" | "open" | "read" | "close") {
                 return Err(FS_ERR_BAD_PARAM);
             }
-            return crate::r::services::audio_http::voice::read(identity.vm, identity.run, command);
+            let run = crate::hv::vm_run_generation(vm).ok_or(FS_ERR_NOT_FOUND)?;
+            return crate::r::services::audio_http::voice::read(vm, run, command);
+        }
+        let identity = live_identity(vm).ok_or(FS_ERR_NOT_FOUND)?;
+        if scope == "offline" {
+            REGISTRY.lock().offline(identity);
+            return Ok(Vec::new());
         }
         let now = crate::r::input_timing::now_ms();
         if let Some(path) = scope.strip_prefix("v3/") {

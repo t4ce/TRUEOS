@@ -170,34 +170,34 @@ fn incomplete_bundle_rolls_back_all_bytes_hashes_and_dates() {
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
 }
 #[test]
-fn missing_xerj_rolls_back_updates_even_when_sqlite_is_installed() {
+fn missing_callex_rolls_back_updates_when_other_requirements_are_installed() {
     reset();
-    app_db::insert_downloads(&[download("sqlite.bp")]).unwrap();
+    app_db::insert_downloads(&[download("sqlite.bp"), download("lily2vec.bp"), download("ptts.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
     let before = app_db::list().unwrap();
     let old = app_db::get("apps.bp").unwrap();
     let error = app_db::insert_downloads(&[download("apps.bp"), download("codex.bp")]).unwrap_err();
-    assert!(error.contains("required Blueprint xerj.bp is unavailable"));
+    assert!(error.contains("required Blueprint callex.bp is unavailable"));
     assert_eq!(app_db::list().unwrap(), before);
     assert_eq!(app_db::get("apps.bp").unwrap(), old);
     assert!(app_db::get("codex.bp").unwrap().is_none());
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
 }
 #[test]
-fn batch_publishes_all_and_refreshes_once_regardless_of_input_order() {
+fn batch_publishes_codex_bundle_without_xerj_and_refreshes_once() {
     reset();
-    app_db::insert_downloads(&[download("codex.bp"), download("xerj-service.bp"), download("xerj.bp"), download("sqlite.bp"), download("lily2vec.bp")]).unwrap();
-    assert_eq!(app_db::get("codex.bp").unwrap().unwrap(), download("codex.bp").1);
-    assert_eq!(app_db::get("sqlite.bp").unwrap().unwrap(), download("sqlite.bp").1);
-    assert_eq!(app_db::get("xerj.bp").unwrap().unwrap(), download("xerj.bp").1);
-    assert_eq!(app_db::get("xerj-service.bp").unwrap().unwrap(), download("xerj-service.bp").1);
+    let archives = ["codex.bp", "callex.bp", "ptts.bp", "sqlite.bp", "lily2vec.bp"];
+    app_db::insert_downloads(&archives.map(download)).unwrap();
+    for archive in archives {
+        assert_eq!(app_db::get(archive).unwrap().unwrap(), download(archive).1);
+    }
     assert_eq!(app_db::list().unwrap().len(), 6);
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 1);
 }
 #[test]
 fn missing_lily_rolls_back_codex_when_other_requirements_are_installed() {
     reset();
-    app_db::insert_downloads(&[download("sqlite.bp"), download("xerj.bp"), download("xerj-service.bp")]).unwrap();
+    app_db::insert_downloads(&[download("sqlite.bp"), download("ptts.bp"), download("callex.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
     let before = app_db::list().unwrap();
     let error = app_db::insert_downloads(&[download("codex.bp")]).unwrap_err();
@@ -232,13 +232,13 @@ fn xerj_alone_succeeds_without_codex_or_sqlite() {
     assert!(app_db::get("sqlite.bp").unwrap().is_none());
 }
 #[test]
-fn missing_service_rolls_back_codex_even_when_its_engine_is_installed() {
+fn missing_ptts_rolls_back_codex_when_other_requirements_are_installed() {
     reset();
-    app_db::insert_downloads(&[download("sqlite.bp"), download("xerj.bp")]).unwrap();
+    app_db::insert_downloads(&[download("sqlite.bp"), download("lily2vec.bp"), download("callex.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
     let before = app_db::list().unwrap();
     let error = app_db::insert_downloads(&[download("codex.bp")]).unwrap_err();
-    assert!(error.contains("required Blueprint xerj-service.bp is unavailable"));
+    assert!(error.contains("required Blueprint ptts.bp is unavailable"));
     assert_eq!(app_db::list().unwrap(), before);
     assert!(app_db::get("codex.bp").unwrap().is_none());
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
@@ -258,17 +258,20 @@ fn service_requires_its_engine_without_requiring_codex() {
 }
 #[test]
 fn missing_or_invalid_member_never_imports_any_of_the_batch() {
-    for broken in ["sqlite.bp", "xerj.bp", "xerj-service.bp", "lily2vec.bp", "codex.bp"] {
+    let archives = ["sqlite.bp", "lily2vec.bp", "ptts.bp", "callex.bp", "codex.bp"];
+    let paths = archives.map(|archive| format!("common/dl/apps/{archive}")).join("\n");
+    for broken in archives {
         for invalid in [false, true] {
-            reset(); stage("sqlite.bp"); stage("xerj.bp"); stage("xerj-service.bp"); stage("lily2vec.bp"); stage("codex.bp");
+            reset();
+            archives.into_iter().for_each(stage);
             let path = format!("common/dl/apps/{broken}");
             if invalid {
                 FILES.lock().unwrap().insert(path, b"corrupt".to_vec());
             } else {
                 FILES.lock().unwrap().remove(&path);
             }
-            assert!(io::install::run(b"common/dl/apps/sqlite.bp\ncommon/dl/apps/xerj.bp\ncommon/dl/apps/xerj-service.bp\ncommon/dl/apps/lily2vec.bp\ncommon/dl/apps/codex.bp").is_err());
-            for name in ["sqlite.bp", "xerj.bp", "xerj-service.bp", "lily2vec.bp", "codex.bp"] {
+            assert!(io::install::run(paths.as_bytes()).is_err());
+            for name in archives {
                 assert!(app_db::get(name).unwrap().is_none());
             }
             assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
@@ -277,15 +280,19 @@ fn missing_or_invalid_member_never_imports_any_of_the_batch() {
 }
 #[test]
 fn batch_request_imports_all_and_keeps_single_path_compatibility() {
-    reset(); stage("sqlite.bp"); stage("xerj.bp"); stage("xerj-service.bp"); stage("lily2vec.bp"); stage("codex.bp");
-    io::install::run(b"common/dl/apps/sqlite.bp\ncommon/dl/apps/xerj.bp\ncommon/dl/apps/xerj-service.bp\ncommon/dl/apps/lily2vec.bp\ncommon/dl/apps/codex.bp").unwrap();
-    assert!(app_db::get("sqlite.bp").unwrap().is_some());
-    assert!(app_db::get("xerj.bp").unwrap().is_some());
-    assert!(app_db::get("xerj-service.bp").unwrap().is_some());
-    assert!(app_db::get("codex.bp").unwrap().is_some());
+    reset();
+    let archives = ["sqlite.bp", "lily2vec.bp", "ptts.bp", "callex.bp", "codex.bp"];
+    archives.into_iter().for_each(stage);
+    let paths = archives.map(|archive| format!("common/dl/apps/{archive}")).join("\n");
+    io::install::run(paths.as_bytes()).unwrap();
+    for archive in archives {
+        assert!(app_db::get(archive).unwrap().is_some());
+    }
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 1);
-    reset(); stage("sqlite.bp");
-    io::install::run(b"common/dl/apps/sqlite.bp").unwrap();
+    reset(); stage("callex.bp");
+    io::install::run(b"common/dl/apps/callex.bp").unwrap();
+    assert!(app_db::get("callex.bp").unwrap().is_some());
+    assert!(app_db::get("codex.bp").unwrap().is_none());
 }
 #[test]
 fn empty_duplicate_and_escaping_batches_are_rejected() {
@@ -329,31 +336,16 @@ def main():
         # A malformed or partial seed must not replace the last complete image.
         original = seed.read_bytes()
         (packages / 'codex.bp').write_bytes(b'TRBP' + bytes(20))
-        manifest.write_text('{"buildins":["apps","codex"]}')
-        result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
-                                 str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
-        assert result.returncode != 0 and b'sqlite.bp is missing from the seed' in result.stderr
-        assert seed.read_bytes() == original
-        (packages / 'sqlite.bp').write_bytes(b'TRBP' + bytes(20))
-        manifest.write_text('{"buildins":["apps","codex","sqlite"]}')
-        result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
-                                 str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
-        assert result.returncode != 0 and b'xerj.bp is missing from the seed' in result.stderr
-        assert seed.read_bytes() == original
-        (packages / 'xerj.bp').write_bytes(b'TRBP' + bytes(20))
-        manifest.write_text('{"buildins":["apps","codex","sqlite","xerj"]}')
-        result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
-                                 str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
-        assert result.returncode != 0 and b'xerj-service.bp is missing from the seed' in result.stderr
-        assert seed.read_bytes() == original
-        (packages / 'xerj-service.bp').write_bytes(b'TRBP' + bytes(20))
-        manifest.write_text('{"buildins":["apps","codex","sqlite","xerj","xerj-service"]}')
-        result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
-                                 str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
-        assert result.returncode != 0 and b'lily2vec.bp is missing from the seed' in result.stderr
-        assert seed.read_bytes() == original
-        (packages / 'lily2vec.bp').write_bytes(b'TRBP' + bytes(20))
-        manifest.write_text('{"buildins":["apps","codex","sqlite","xerj","xerj-service","lily2vec"]}')
+        selection = ['apps', 'codex']
+        for missing in ['sqlite', 'lily2vec', 'ptts', 'callex']:
+            manifest.write_text(json.dumps({'buildins': selection}))
+            result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
+                                     str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
+            assert result.returncode != 0 and f'{missing}.bp is missing from the seed'.encode() in result.stderr
+            assert seed.read_bytes() == original
+            (packages / f'{missing}.bp').write_bytes(b'TRBP' + bytes(20))
+            selection.append(missing)
+        manifest.write_text(json.dumps({'buildins': selection}))
         complete_seed = path / 'complete-seed.db'
         subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
                         str(complete_seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, check=True)

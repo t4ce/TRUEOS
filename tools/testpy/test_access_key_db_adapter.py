@@ -53,11 +53,25 @@ mod allcaps { pub mod hv { pub const VM_ID_LIMIT: usize = 4; } }
 mod allocators {
     pub fn with_host_alloc_domain_strong<T>(f: impl FnOnce() -> T) -> T { f() }
 }
-mod hv { pub mod blueprint {
-    pub fn app_fs_root_for_archive(archive: &str, _: &[u8]) -> String {
-        format!("apps/{}", archive.strip_suffix(".bp").unwrap_or(archive))
+mod hv {
+    pub mod blueprint {
+        pub fn app_fs_root_for_archive(archive: &str, _: &[u8]) -> String {
+            format!("apps/{}", archive.strip_suffix(".bp").unwrap_or(archive))
+        }
     }
-} }
+    type Launch = (u64, &'static str, bool);
+    pub static LAUNCHES: std::sync::Mutex<[Option<Launch>; crate::allcaps::hv::VM_ID_LIMIT]> =
+        std::sync::Mutex::new([None; crate::allcaps::hv::VM_ID_LIMIT]);
+    pub fn vm_run_generation(vm: u8) -> Option<u64> {
+        LAUNCHES.lock().unwrap().get(vm as usize)?.map(|launch| launch.0)
+    }
+    pub fn with_blueprint_network_identity<T>(
+        vm: u8, generation: u64, check: impl FnOnce(&str, bool) -> T,
+    ) -> Option<T> {
+        let (run, archive, buildin) = (*LAUNCHES.lock().unwrap().get(vm as usize)?)?;
+        (run == generation).then(|| check(archive, buildin))
+    }
+}
 mod disc { pub mod block {
     #[derive(Clone, Copy)] pub struct DeviceHandle(pub u32);
 } }
@@ -96,6 +110,7 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 fn reset() {
     for vm in 0..allcaps::hv::VM_ID_LIMIT { access_key_db::clear_vm(vm as u8); }
+    *hv::LAUNCHES.lock().unwrap() = [None; allcaps::hv::VM_ID_LIMIT];
     access_key_db::configure_policy(|db| *db = AccessKeyDb::new());
     WARNINGS.lock().unwrap().clear(); NODES.lock().unwrap().clear();
     READS.store(0, Ordering::Relaxed); YIELD_ONCE.store(false, Ordering::Relaxed);
@@ -441,6 +456,54 @@ fn messages() -> Vec<String> { WARNINGS.lock().unwrap().clone() }
     assert!(access_key_db::authorize_tcp_listen(actor(1), local).is_err());
     assert!(access_key_db::authorize_tcp_connect(actor(0), actor(1), port).is_err());
     assert_eq!(access_key_db::authorize_tcp_connect(Actor::Public, Actor::Public, port + 1), Ok(()));
+}
+
+#[test] fn callex_control_requires_exact_live_apps_and_the_same_account() {
+    use r::fs::trueosfs::authorized::Actor;
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    reset();
+    let port = allports::services::CALLEX_CONTROL_TCP_PORT;
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    *hv::LAUNCHES.lock().unwrap() = [
+        Some((1, "codex.bp", false)),
+        Some((1, "callex.bp", false)),
+        Some((1, "codex-check.bp", false)),
+        Some((1, "codex.bp", false)),
+    ];
+    access_key_db::bind_launch(0, "codex.bp", "apps/codex", Some(ALICE));
+    access_key_db::bind_launch(1, "callex.bp", "apps/callex", Some(ALICE));
+    access_key_db::bind_launch(2, "codex-check.bp", "apps/codex-check", Some(ALICE));
+    access_key_db::bind_launch(3, "codex.bp", "apps/codex", Some(BOB));
+    let actor = |vm| Actor::Vm(vm, access_key_db::principal_epoch(vm).unwrap());
+    let codex = actor(0);
+    let callex = actor(1);
+    assert_eq!(access_key_db::authorize_tcp_listen(callex, local), Ok(()));
+    assert_eq!(access_key_db::authorize_tcp_connect(codex, callex, port), Ok(()));
+    assert_eq!(count_allocations(|| {
+        access_key_db::authorize_tcp_listen(callex, local).unwrap();
+        access_key_db::authorize_tcp_connect(codex, callex, port).unwrap();
+    }), 0);
+    for address in [SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))] {
+        assert!(access_key_db::authorize_tcp_listen(callex, address).is_err());
+    }
+    for other in [Actor::Host, Actor::Public, callex, actor(2), actor(3)] {
+        assert!(access_key_db::authorize_tcp_connect(other, callex, port).is_err());
+    }
+    for other in [Actor::Host, Actor::Public, codex, actor(2), actor(3)] {
+        assert!(access_key_db::authorize_tcp_listen(other, local).is_err());
+        assert!(access_key_db::authorize_tcp_connect(codex, other, port).is_err());
+    }
+    hv::LAUNCHES.lock().unwrap()[1] = Some((1, "callex.bp", true));
+    assert!(access_key_db::authorize_tcp_listen(callex, local).is_err());
+    assert!(access_key_db::authorize_tcp_connect(codex, callex, port).is_err());
+    hv::LAUNCHES.lock().unwrap()[1] = None;
+    assert!(access_key_db::authorize_tcp_connect(codex, callex, port).is_err());
+    hv::LAUNCHES.lock().unwrap()[1] = Some((2, "callex.bp", false));
+    access_key_db::bind_launch(1, "callex.bp", "apps/callex", None);
+    assert!(access_key_db::authorize_tcp_listen(actor(1), local).is_err());
+    access_key_db::bind_launch(1, "callex.bp", "apps/callex", Some(ALICE));
+    assert!(access_key_db::authorize_tcp_connect(codex, callex, port).is_err());
+    assert_eq!(access_key_db::authorize_tcp_connect(codex, actor(1), port), Ok(()));
 }
 '''
 

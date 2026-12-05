@@ -43,6 +43,11 @@ mod r {
                 assert_eq!(vm, 0);
                 assert_eq!(generation, 28);
                 assert_eq!(command, "address");
+                if !matches!(crate::hv::blueprint_current_run_archive(vm, generation).as_deref(),
+                    Some("codex.bp" | "callex.bp"))
+                {
+                    return Err(crate::r::cabi_codes::FS_ERR_PERMISSION_DENIED);
+                }
                 Ok(vec![192, 0, 2, 1])
             }
         } }
@@ -273,9 +278,9 @@ fn qualified_public_boundary_binds_frames_and_queued_text_to_backend_and_thread(
 }
 
 #[test]
-fn voice_paths_check_codex_identity_and_only_v3_accepts_wake() {
+fn callex_can_reach_audio_without_access_to_codex_input() {
     use codex_input_service::{read_for_owner, request_voice_start};
-    use r::cabi_codes::{FS_ERR_BAD_PARAM, FS_ERR_NOT_FOUND};
+    use r::cabi_codes::{FS_ERR_BAD_PARAM, FS_ERR_NOT_FOUND, FS_ERR_PERMISSION_DENIED};
     const OWNER: u32 = 0x8000_0000;
     const V2: &str = "vFile:codex-input/v2/01234567-89ab-cdef-0123-456789abcdef/new";
     const V3: &str = "vFile:codex-input/v3/01234567-89ab-cdef-0123-456789abcdef/new";
@@ -287,7 +292,13 @@ fn voice_paths_check_codex_identity_and_only_v3_accepts_wake() {
         vms[0].instance = Some([28; 16]);
         vms[0].archive = "other.bp";
     }
-    assert_eq!(read_for_owner(OWNER, AUDIO), Err(FS_ERR_NOT_FOUND));
+    assert_eq!(read_for_owner(OWNER, AUDIO), Err(FS_ERR_PERMISSION_DENIED));
+    hv::VMS.lock().unwrap()[0].archive = "callex.bp";
+    assert_eq!(read_for_owner(OWNER, AUDIO).unwrap(), [192, 0, 2, 1]);
+    for path in [V2, V3, "vFile:codex-input/new", "vFile:codex-input/offline"] {
+        assert_eq!(read_for_owner(OWNER, path), Err(FS_ERR_NOT_FOUND));
+    }
+    assert!(!request_voice_start(0, 28));
     hv::VMS.lock().unwrap()[0].archive = "codex.bp";
     assert_eq!(read_for_owner(0, AUDIO), Err(FS_ERR_NOT_FOUND));
     assert_eq!(read_for_owner(OWNER, AUDIO).unwrap(), [192, 0, 2, 1]);

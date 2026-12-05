@@ -1,4 +1,4 @@
-//! Device microphone capture for a running Codex voice session.
+//! Device microphone capture for a running voice session.
 use alloc::vec::Vec;
 use spin::Mutex;
 
@@ -33,12 +33,12 @@ impl Owner {
             && crate::access_key_db::principal_for_vm(self.vm).is_some()
     }
 
-    fn is_codex(self) -> bool {
+    fn is_voice_owner(self) -> bool {
         self.is_live()
             && crate::hv::with_blueprint_network_identity(
                 self.vm,
                 self.generation,
-                |archive, buildin| !buildin && archive == "codex.bp",
+                |archive, buildin| !buildin && matches!(archive, "callex.bp" | "codex.bp"),
             ) == Some(true)
     }
 }
@@ -64,13 +64,13 @@ pub(super) fn expire(now: u64) {
     expire_session(&mut SESSION.lock(), now);
 }
 
-/// Called only through the VM-local Codex vFile broker. Open and close return
+/// Called only through the VM-local voice vFile broker. Open and close return
 /// no bytes. Each read returns up to 20 ms of 48 kHz stereo signed 16-bit
 /// little-endian PCM. A failed or disconnected input needs a new session.
 /// Address returns the four octets of the active primary IPv4 interface.
 pub(crate) fn read(vm: u8, generation: u64, command: &str) -> Result<Vec<u8>, i32> {
     let owner = Owner { vm, generation };
-    if !owner.is_codex() {
+    if !owner.is_voice_owner() {
         return Err(FS_ERR_PERMISSION_DENIED);
     }
     if command == "address" {
