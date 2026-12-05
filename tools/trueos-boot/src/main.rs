@@ -79,6 +79,11 @@ impl Write for Console {
 }
 macro_rules! log { ($($arg:tt)*) => {{ let _ = writeln!(Console, $($arg)*); }}; }
 
+#[cfg(feature = "gna-direct-probe")]
+mod gna_boot;
+#[cfg(feature = "gna-direct-probe")]
+mod gna_mmio;
+
 fn stage(message: &str) {
     unsafe {
         if let Some(fb) = DISPLAY {
@@ -394,10 +399,40 @@ pub unsafe extern "efiapi" fn efi_main(image_handle: Handle, st: *mut SystemTabl
             path: "/EFI/BOOT/tgl_guc_70.bin", cmdline: "trueos.fw.guc" }),
         Err(error) => log!("GuC firmware unavailable ({error}): Intel GPU submission may be unavailable"),
     }
+    // Keep the experiment's loader out of the disk installer payload.
+    #[cfg(not(any(feature = "gna-direct-probe", feature = "gna-vnni-replay", feature = "trueos-keyword")))]
     match files.read("EFI/BOOT/BOOTX64.EFI") {
         Ok(bytes) => modules.push(Blob { phys: bytes.as_ptr() as u64, len: bytes.len(),
             path: "/EFI/BOOT/BOOTX64.EFI", cmdline: "trueos.install.bootx64" }),
         Err(error) => log!("Installer EFI module unavailable: {error}"),
+    }
+    #[cfg(feature = "gna-direct-probe")]
+    gna_boot::probe(st, image_handle, &files);
+    #[cfg(feature = "gna-vnni-replay")]
+    {
+        let fixture = include_bytes!(env!("TRUEOS_GNA_REPLAY_BLOB"));
+        match pages(fixture.len().div_ceil(PAGE), u32::MAX as u64) {
+            Ok(base) => {
+                ptr::copy_nonoverlapping(fixture.as_ptr(), base as *mut u8, fixture.len());
+                modules.push(Blob { phys: base, len: fixture.len(),
+                    path: "/gna-vnni-replay.bin", cmdline: "trueos.gna-vnni-replay.v1" });
+                log!("GNA VNNI replay fixture: {} bytes", fixture.len());
+            }
+            Err(error) => log!("GNA VNNI replay fixture unavailable: {error}"),
+        }
+    }
+    #[cfg(feature = "trueos-keyword")]
+    {
+        let template = include_bytes!(env!("TRUEOS_KEYWORD_TEMPLATE"));
+        match pages(template.len().div_ceil(PAGE), u32::MAX as u64) {
+            Ok(base) => {
+                ptr::copy_nonoverlapping(template.as_ptr(), base as *mut u8, template.len());
+                modules.push(Blob { phys: base, len: template.len(),
+                    path: "/trueos-keyword.bin", cmdline: "trueos.keyword.trueos.v1" });
+                log!("TrueOS keyword template: {} bytes", template.len());
+            }
+            Err(error) => log!("TrueOS keyword template unavailable: {error}"),
+        }
     }
     if let Some(reservations) = pci_resources::capture(bs, |event| log!("PCI firmware BAR: {event:?}")) {
         modules.push(reservations);

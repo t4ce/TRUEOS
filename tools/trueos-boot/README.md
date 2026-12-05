@@ -71,6 +71,11 @@ with `bash tools/build-safe.sh`; normal rig builds do not use that wrapper.
 `cargo boot` builds only the EFI loader; the kernel ELF keeps its normal Cargo
 path. When launched from FAT, the loader reads `\TRUEOS.elf` from that volume.
 
+For the optional GNA bring-up experiment, build the loader with
+`TRUEOS_GNA_PROBE_PXE_MAC="$pxe_client_mac" cargo boot --features gna-direct-probe`.
+Only the selected PXE client attempts to expose GNA. The loader hands an exposed
+function to the normal TRUEOS probe once it has verified and reserved BAR0.
+
 ## Build and reboot the rig
 
 Install the repository's Cargo commands once per checkout:

@@ -11,13 +11,17 @@ const STREAM_TIMEOUT_MS: u64 = 2_000;
 const REORDER_WAIT_MS: u64 = 60;
 const REORDER_PACKETS: i16 = 16;
 const BUFFER_FRAMES: usize = 2 * CAPTURE_SAMPLE_RATE;
+const TAP_BUFFER_FRAMES: usize = CAPTURE_SAMPLE_RATE / 4;
+const TAP_BUFFER_SPANS: usize = 32;
 const FRAME_BYTES: usize = super::FRAME_BYTES;
 
 type Frame = [i16; 2];
 
 static RECEIVER: Mutex<Receiver> = Mutex::new(Receiver {
     stream: None,
+    stream_generation: 0,
     capture: None,
+    tap: None,
 });
 
 /// A single recording holds this guard. Idle receivers retain no audio.
@@ -50,6 +54,43 @@ impl Drop for Capture {
     fn drop(&mut self) {
         let capture = RECEIVER.lock().capture.take();
         drop(capture);
+    }
+}
+
+/// A separate, best-effort reader for live analysis alongside a recording.
+pub(crate) struct Tap(());
+
+#[derive(Clone, Copy)]
+pub(crate) struct TapBlock {
+    pub(crate) frames: usize,
+    /// RTP timestamp of the first frame, in wrapping 48 kHz stereo frame ticks.
+    pub(crate) first_timestamp: u32,
+    pub(crate) ssrc: u32,
+    pub(crate) stream_generation: u64,
+    pub(crate) discontinuity: bool,
+}
+
+pub(crate) fn start_tap() -> Result<Tap, &'static str> {
+    let tap = TapBuffer::new()?;
+    let mut receiver = RECEIVER.lock();
+    if receiver.tap.is_some() {
+        return Err("Wi-Fi microphone analysis tap is already active");
+    }
+    receiver.tap = Some(tap);
+    Ok(Tap(()))
+}
+
+impl Tap {
+    /// Read at most one contiguous source span. Gaps are reported on the next span.
+    pub(crate) fn drain(&self, out: &mut [Frame]) -> Option<TapBlock> {
+        RECEIVER.lock().tap.as_mut()?.drain(out)
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        let tap = RECEIVER.lock().tap.take();
+        drop(tap);
     }
 }
 
@@ -134,7 +175,9 @@ struct Stream {
 
 struct Receiver {
     stream: Option<Stream>,
+    stream_generation: u64,
     capture: Option<CaptureBuffer>,
+    tap: Option<TapBuffer>,
 }
 
 impl Receiver {
@@ -188,6 +231,7 @@ impl Receiver {
                 stream.last_advance_ms = now_ms;
             }
         } else {
+            self.stream_generation = self.stream_generation.wrapping_add(1);
             self.stream = Some(Stream {
                 peer,
                 ssrc: packet.ssrc,
@@ -198,12 +242,116 @@ impl Receiver {
         if let Some(capture) = self.capture.as_mut() {
             capture.receive(packet, now_ms);
         }
+        if let Some(tap) = self.tap.as_mut() {
+            tap.receive(packet, self.stream_generation);
+        }
         connected
     }
 }
 
 fn sequence_delta(sequence: u16, reference: u16) -> i16 {
     sequence.wrapping_sub(reference) as i16
+}
+
+struct TapBuffer {
+    pcm: VecDeque<Frame>,
+    spans: VecDeque<TapBlock>,
+    next_packet: Option<(u64, u16, u32)>,
+}
+
+impl TapBuffer {
+    fn new() -> Result<Self, &'static str> {
+        let mut pcm = VecDeque::new();
+        let mut spans = VecDeque::new();
+        pcm.try_reserve_exact(TAP_BUFFER_FRAMES)
+            .and_then(|_| spans.try_reserve_exact(TAP_BUFFER_SPANS))
+            .map_err(|_| "Wi-Fi microphone analysis tap buffer allocation failed")?;
+        Ok(Self {
+            pcm,
+            spans,
+            next_packet: None,
+        })
+    }
+
+    fn receive(&mut self, packet: &Packet<'_>, stream_generation: u64) {
+        let previous = self
+            .next_packet
+            .filter(|&(generation, _, _)| generation == stream_generation);
+        // Analysis advances with the live stream. The recording path has its
+        // own reorder window. Late packets cannot repair audio already read.
+        if previous.is_some_and(|(_, next, _)| sequence_delta(packet.sequence, next) < 0) {
+            return;
+        }
+
+        let frames = packet.frames();
+        let len = frames.len();
+        let skip = len.saturating_sub(TAP_BUFFER_FRAMES);
+        let frames_to_keep = len - skip;
+        let discard = (self.pcm.len() + frames_to_keep).saturating_sub(TAP_BUFFER_FRAMES);
+        if discard != 0 {
+            self.discard_oldest(discard);
+        }
+        let discontinuity = previous
+            != Some((stream_generation, packet.sequence, packet.timestamp))
+            || skip != 0
+            || (discard != 0 && self.spans.is_empty());
+
+        if discontinuity || self.spans.is_empty() {
+            if self.spans.len() == TAP_BUFFER_SPANS {
+                self.discard_oldest(self.spans[0].frames);
+            }
+            self.spans.push_back(TapBlock {
+                frames: frames_to_keep,
+                first_timestamp: packet.timestamp.wrapping_add(skip as u32),
+                ssrc: packet.ssrc,
+                stream_generation,
+                discontinuity,
+            });
+        } else if let Some(span) = self.spans.back_mut() {
+            span.frames += frames_to_keep;
+        }
+        self.pcm.extend(frames.skip(skip));
+        self.next_packet = Some((
+            stream_generation,
+            packet.sequence.wrapping_add(1),
+            packet.timestamp.wrapping_add(len as u32),
+        ));
+    }
+
+    fn discard_oldest(&mut self, count: usize) {
+        self.pcm.drain(..count);
+        let mut remaining = count;
+        while let Some(span) = self.spans.front_mut() {
+            if remaining < span.frames {
+                span.frames -= remaining;
+                span.first_timestamp = span.first_timestamp.wrapping_add(remaining as u32);
+                span.discontinuity = true;
+                break;
+            }
+            remaining -= span.frames;
+            self.spans.pop_front();
+        }
+    }
+
+    fn drain(&mut self, out: &mut [Frame]) -> Option<TapBlock> {
+        let span = *self.spans.front()?;
+        let count = span.frames.min(out.len());
+        if count == 0 {
+            return None;
+        }
+        drain_pcm(&mut self.pcm, &mut out[..count]);
+        if count == span.frames {
+            self.spans.pop_front();
+        } else if let Some(front) = self.spans.front_mut() {
+            front.frames -= count;
+            front.first_timestamp = front.first_timestamp.wrapping_add(count as u32);
+            front.discontinuity = false;
+        }
+        Some(TapBlock {
+            frames: count,
+            ..span
+        })
+    }
 }
 
 struct Pending {
@@ -317,14 +465,18 @@ impl CaptureBuffer {
     }
 
     fn drain(&mut self, out: &mut [Frame]) -> usize {
-        let count = out.len().min(self.pcm.len());
-        let (first, second) = self.pcm.as_slices();
-        let left = count.min(first.len());
-        out[..left].copy_from_slice(&first[..left]);
-        out[left..count].copy_from_slice(&second[..count - left]);
-        self.pcm.drain(..count);
-        count
+        drain_pcm(&mut self.pcm, out)
     }
+}
+
+fn drain_pcm(pcm: &mut VecDeque<Frame>, out: &mut [Frame]) -> usize {
+    let count = out.len().min(pcm.len());
+    let (first, second) = pcm.as_slices();
+    let left = count.min(first.len());
+    out[..left].copy_from_slice(&first[..left]);
+    out[left..count].copy_from_slice(&second[..count - left]);
+    pcm.drain(..count);
+    count
 }
 
 #[cfg(test)]
@@ -353,7 +505,9 @@ mod tests {
     fn receiver() -> Receiver {
         Receiver {
             stream: None,
+            stream_generation: 0,
             capture: None,
+            tap: None,
         }
     }
 
@@ -422,6 +576,79 @@ mod tests {
         assert_eq!(output[..2], [[0, 0], [2, -3]]);
         assert!(!feed(&mut receiver, 1, 1, 4 + REORDER_WAIT_MS + 1));
         assert!(receiver.capture.as_ref().unwrap().pcm.is_empty());
+    }
+
+    #[test]
+    fn tap_preserves_source_spans_alongside_recording() {
+        let mut receiver = receiver();
+        receiver.start_capture(0).unwrap();
+        receiver.tap = Some(TapBuffer::new().unwrap());
+        assert!(feed(&mut receiver, u16::MAX, u32::MAX, 0));
+        assert!(!feed(&mut receiver, 0, 0, 1));
+        assert!(!feed(&mut receiver, 2, 2, 2));
+        assert!(!feed(&mut receiver, 1, 1, 3));
+        assert!(!feed(&mut receiver, 3, 3, 4));
+
+        let tap = receiver.tap.as_mut().unwrap();
+        let mut output = [[0; 2]; 8];
+        let block = tap.drain(&mut output[..1]).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, u32::MAX));
+        assert_eq!((block.ssrc, block.stream_generation), (45, 1));
+        assert!(block.discontinuity);
+        assert_eq!(output[0], [-1, 0]);
+
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, 0));
+        assert!(!block.discontinuity);
+        assert_eq!(output[0], [0, -1]);
+
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (2, 2));
+        assert!(block.discontinuity);
+        assert_eq!(output[..2], [[2, -3], [3, -4]]);
+        assert!(tap.drain(&mut output).is_none());
+
+        let capture = receiver.capture.as_mut().unwrap();
+        assert_eq!(capture.drain(&mut output), 5);
+        assert_eq!(output[..5], [[-1, 0], [0, -1], [1, -2], [2, -3], [3, -4]]);
+
+        assert!(feed(&mut receiver, 4, 4, 4 + STREAM_TIMEOUT_MS));
+        let block = receiver.tap.as_mut().unwrap().drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, 4));
+        assert_eq!((block.ssrc, block.stream_generation), (45, 2));
+        assert!(block.discontinuity);
+    }
+
+    #[test]
+    fn tap_overrun_keeps_recent_audio_and_marks_new_head() {
+        let mut tap = TapBuffer::new().unwrap();
+        let pcm = vec![0; TAP_BUFFER_FRAMES * FRAME_BYTES];
+        tap.receive(
+            &Packet {
+                sequence: 10,
+                timestamp: 100,
+                ssrc: 2,
+                pcm: &pcm,
+            },
+            1,
+        );
+        let mut output = [[0; 2]; 8];
+        assert!(tap.drain(&mut output).unwrap().discontinuity);
+
+        let pcm = [1; 16 * FRAME_BYTES];
+        tap.receive(
+            &Packet {
+                sequence: 11,
+                timestamp: 100 + TAP_BUFFER_FRAMES as u32,
+                ssrc: 2,
+                pcm: &pcm,
+            },
+            1,
+        );
+        assert_eq!(tap.pcm.len(), TAP_BUFFER_FRAMES);
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (8, 116));
+        assert!(block.discontinuity);
     }
 
     #[test]

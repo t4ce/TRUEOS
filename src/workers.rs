@@ -506,7 +506,11 @@ pub fn pick_background_spawners_with_slots(limit: usize) -> Vec<(u32, u8, Worker
 /// with `pick_background_spawner_with_slot` when running on machines without
 /// profile-identified E-cores.
 pub fn pick_eff_background_spawner_with_slot() -> Option<(u32, u8, WorkerSpawner)> {
-    pick_background_spawner_with_filter(|slot| core_kind_for_slot(slot) == CORE_KIND_EFF)
+    pick_background_spawner_with_kind(CORE_KIND_EFF)
+}
+
+pub(crate) fn pick_background_spawner_with_kind(kind: u8) -> Option<(u32, u8, WorkerSpawner)> {
+    pick_background_spawner_with_filter(|slot| core_kind_for_slot(slot) == kind)
 }
 
 fn pick_background_spawner_with_filter<F>(accept_slot: F) -> Option<(u32, u8, WorkerSpawner)>

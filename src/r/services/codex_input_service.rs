@@ -203,7 +203,7 @@ impl Registry {
 
 static REGISTRY: Mutex<Registry> = Mutex::new(Registry::new());
 
-fn live_identity(vm: u8) -> Option<Identity> {
+fn running_generation(vm: u8) -> Option<u64> {
     let run = crate::hv::vm_run_generation(vm).filter(|run| *run != 0)?;
     let state = crate::hv::vm_state(vm);
     if !state.supported
@@ -221,6 +221,16 @@ fn live_identity(vm: u8) -> Option<Identity> {
     if crate::hv::blueprint_current_run_archive(vm, run)?.as_str() != "codex.bp" {
         return None;
     }
+    (crate::hv::vm_run_generation(vm) == Some(run)).then_some(run)
+}
+
+/// A live Codex Blueprint can run without advertising a writable TUI receiver.
+pub(crate) fn is_running() -> bool {
+    (0..VM_LIMIT).any(|vm| running_generation(vm as u8).is_some())
+}
+
+fn live_identity(vm: u8) -> Option<Identity> {
+    let run = running_generation(vm)?;
     let instance = crate::hv::blueprint_instance_identity(vm)?.instance;
     (crate::hv::vm_run_generation(vm) == Some(run)).then_some(Identity { vm, run, instance })
 }

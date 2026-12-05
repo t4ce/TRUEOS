@@ -5,6 +5,7 @@ pub(crate) mod ide_workspace_service;
 pub(crate) mod ide_source_service;
 
 pub mod gamepad_control_service;
+pub(crate) mod gna_service;
 
 pub mod hid_udp_service;
 pub(crate) mod hda_service;

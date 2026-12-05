@@ -210,6 +210,43 @@ fn public_boundary_requires_unique_live_exact_app_and_current_receiver() {
 }
 
 #[test]
+fn running_codex_is_independent_of_tui_and_excludes_inactive_or_other_apps() {
+    use codex_input_service::{current_target, is_running};
+    let original = *hv::VMS.lock().unwrap();
+    {
+        let mut vms = hv::VMS.lock().unwrap();
+        for vm in vms.iter_mut() {
+            vm.archive = "codex-check.bp";
+        }
+    }
+    assert!(!is_running());
+
+    {
+        let mut vms = hv::VMS.lock().unwrap();
+        vms[2].archive = "codex.bp";
+        vms[2].run = 0;
+        vms[2].instance = None;
+    }
+    assert!(!is_running());
+    hv::VMS.lock().unwrap()[2].run = 10;
+    assert!(is_running());
+    assert!(current_target().is_none());
+
+    for bit in 0..7 {
+        let mut state = hv::State::live();
+        match bit {
+            0 => state.supported = false, 1 => state.running = false,
+            2 => state.starting = true, 3 => state.stop_requested = true,
+            4 => state.pause_requested = true, 5 => state.paused = true,
+            _ => state.restore_inflight = true,
+        }
+        hv::VMS.lock().unwrap()[2].state = state;
+        assert!(!is_running());
+    }
+    *hv::VMS.lock().unwrap() = original;
+}
+
+#[test]
 fn qualified_public_boundary_binds_frames_and_queued_text_to_backend_and_thread() {
     use codex_input_service::{SubmitError, current_target, is_target_live, read_for_owner, submit};
     use r::cabi_codes::{FS_ERR_BAD_PARAM, FS_ERR_NOT_FOUND};
