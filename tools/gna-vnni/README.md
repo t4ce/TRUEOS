@@ -56,8 +56,16 @@ enrollment contains quantized log-Mel features and a distance threshold.
 rustc --edition 2024 -O tools/gna-vnni/keyword_template.rs -o tgt/keyword-template
 tgt/keyword-template enroll tgt/gna-audio-fixtures/trueos-positive.wav tgt/trueos-keyword.bin 12000
 tgt/keyword-template replay tgt/trueos-keyword.bin /path/to/another-capture.wav
-TRUEOS_KEYWORD_TEMPLATE="$PWD/tgt/trueos-keyword.bin" cargo boot --features trueos-keyword
+TRUEOS_KEYWORD_TEMPLATE="$PWD/tgt/trueos-keyword.bin" cargo boot --features trueos-keyword-enroll
 ```
+
+Use the enrollment loader for one rig boot with the matching kernel. It seeds
+the host-only `trueos/voice-keyword.v1` file on the primary TRUEOSFS volume and
+preserves an existing enrollment. After `wake-keyword: enrollment=stored` or
+`enrollment=already-stored`, restore the ordinary loader. The kernel reads
+the installed template on subsequent boots, and the installer and standard
+update archive carry no speaker template. Use `trueos-keyword` instead of
+`trueos-keyword-enroll` for an entirely transient test boot.
 
 The E-core service consumes the live UDP microphone tap and matches one
 enrolled word using AVX-VNNI. Look for `wake-keyword: state=listening` when audio

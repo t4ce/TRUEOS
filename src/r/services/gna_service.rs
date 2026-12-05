@@ -5,11 +5,13 @@ use core::arch::x86_64::{__cpuid, __cpuid_count};
 use trueos_time::Timer;
 
 use super::audio_http::rtp_mic;
+use crate::intel::gna_vnni::enrollment::{self, Persisted};
 use crate::intel::gna_vnni::keyword::Detector;
 use crate::intel::gna_vnni::{FEATURES, Model, PADDED_FEATURES, SCORES};
 
 const REPLAY_MODULE: &[u8] = b"trueos.gna-vnni-replay.v1";
 const KEYWORD_MODULE: &[u8] = b"trueos.keyword.trueos.v1";
+const ENROLLMENT_MODULE: &[u8] = b"trueos.keyword.enroll.v1";
 
 #[trueos_executor::task]
 pub(crate) async fn gna_service_task(preferred_kind: u8) {
@@ -23,29 +25,69 @@ pub(crate) async fn gna_service_task(preferred_kind: u8) {
         u8::from(kind != preferred_kind),
     ));
     crate::intel::gna::probe_enumerated();
-    if let Some(template) = crate::limine::module_bytes_by_string(KEYWORD_MODULE) {
-        if let Err(reason) = listen_for_keyword(template, slot, kind).await {
-            crate::log_os::service_important_line(format_args!(
-                "wake-keyword: state=failed keyword=TrueOS reason={reason}\n",
-            ));
-        }
-        return;
-    }
-    if let Some(replay) = crate::limine::module_bytes_by_string(REPLAY_MODULE) {
+    let seed = crate::limine::module_bytes_by_string(ENROLLMENT_MODULE);
+    let local_template;
+    let (template, source) = if let Some(template) = seed {
+        (template, "boot-enrollment")
+    } else if let Some(template) = crate::limine::module_bytes_by_string(KEYWORD_MODULE) {
+        (template, "boot-template")
+    } else if let Some(replay) = crate::limine::module_bytes_by_string(REPLAY_MODULE) {
         if let Err(reason) = cpu_replay(replay, slot, kind).await {
             crate::log_os::service_important_line(format_args!(
                 "gna-cpu-replay: outcome=failed reason={reason}\n",
             ));
         }
+        return;
+    } else {
+        match enrollment::load().await {
+            Ok(Some(template)) => {
+                local_template = template;
+                (local_template.as_slice(), "local-enrollment")
+            }
+            Ok(None) => {
+                crate::log_os::service_important_line(format_args!(
+                    "wake-keyword: state=disabled keyword=TrueOS reason=no-enrollment\n",
+                ));
+                return;
+            }
+            Err(reason) => {
+                crate::log_os::service_important_line(format_args!(
+                    "wake-keyword: state=failed keyword=TrueOS reason={reason}\n",
+                ));
+                return;
+            }
+        }
+    };
+    if let Err(reason) = listen_for_keyword(template, source, seed.is_some(), slot, kind).await {
+        crate::log_os::service_important_line(format_args!(
+            "wake-keyword: state=failed keyword=TrueOS reason={reason}\n",
+        ));
     }
 }
 
-async fn listen_for_keyword(template: &[u8], slot: usize, kind: u8) -> Result<(), &'static str> {
+async fn listen_for_keyword(
+    template: &[u8],
+    enrollment_source: &str,
+    persist: bool,
+    slot: usize,
+    kind: u8,
+) -> Result<(), &'static str> {
     const MAX_BRIDGED_GAP: u64 = (rtp_mic::CAPTURE_SAMPLE_RATE / 50) as u64;
     if !cpu_vnni_ready() {
         return Err("AVX-VNNI or YMM state unavailable on selected AP");
     }
     let mut detector = Detector::load(template)?;
+    if persist {
+        let outcome = match enrollment::persist(template).await {
+            Ok(Persisted::Stored) => "stored",
+            Ok(Persisted::AlreadyStored) => "already-stored",
+            Ok(Persisted::DifferentEnrollment) => "existing-enrollment-preserved",
+            Err(reason) => reason,
+        };
+        crate::log_os::service_important_line(format_args!(
+            "wake-keyword: enrollment={outcome} keyword=TrueOS\n",
+        ));
+    }
     let threshold = detector.threshold();
     let tap = rtp_mic::start_tap()?;
     let mut pcm = [[0i16; 2]; rtp_mic::CAPTURE_SAMPLE_RATE / 100];
@@ -54,7 +96,7 @@ async fn listen_for_keyword(template: &[u8], slot: usize, kind: u8) -> Result<()
     let mut gaps = VecDeque::with_capacity(128);
     let mut work_blocks = 0;
     crate::log_os::service_important_line(format_args!(
-        "wake-keyword: state=armed keyword=TrueOS source=rtp-mic backend=avx-vnni model=personal-template-v1 slot={slot} core_kind={kind} sample_rate={} threshold={threshold}\n",
+        "wake-keyword: state=armed keyword=TrueOS source=rtp-mic backend=avx-vnni model=personal-template-v1 slot={slot} core_kind={kind} sample_rate={} threshold={threshold} enrollment_source={enrollment_source}\n",
         rtp_mic::CAPTURE_SAMPLE_RATE,
     ));
 
@@ -95,8 +137,8 @@ async fn listen_for_keyword(template: &[u8], slot: usize, kind: u8) -> Result<()
         };
         next_sample = first + block.frames as u64;
 
-        let frames = core::iter::repeat_n([0i16; 2], gap)
-            .chain(pcm[..block.frames].iter().copied());
+        let frames =
+            core::iter::repeat_n([0i16; 2], gap).chain(pcm[..block.frames].iter().copied());
         for (offset, frame) in frames.enumerate() {
             // SAFETY: admission checked this executor's VNNI and YMM state.
             let sample = first - gap as u64 + offset as u64;
@@ -108,9 +150,13 @@ async fn listen_for_keyword(template: &[u8], slot: usize, kind: u8) -> Result<()
                 });
                 crate::log_os::service_important_line(format_args!(
                     "wake-keyword: event=detected keyword=TrueOS generation={} ssrc={:08x} start_sample={} end_sample={} score_distance={} threshold={threshold} bridged_gap={bridged_gap} emitted_monotonic_ns={emitted_ns}\n",
-                    block.stream_generation, block.ssrc, detection.start_sample,
-                    detection.end_sample, detection.distance,
+                    block.stream_generation,
+                    block.ssrc,
+                    detection.start_sample,
+                    detection.end_sample,
+                    detection.distance,
                 ));
+                crate::ui4::request_voice_notice();
             }
         }
         work_blocks += 1;

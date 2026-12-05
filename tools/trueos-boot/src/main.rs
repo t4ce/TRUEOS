@@ -424,12 +424,17 @@ pub unsafe extern "efiapi" fn efi_main(image_handle: Handle, st: *mut SystemTabl
     #[cfg(feature = "trueos-keyword")]
     {
         let template = include_bytes!(env!("TRUEOS_KEYWORD_TEMPLATE"));
+        let cmdline = if cfg!(feature = "trueos-keyword-enroll") {
+            "trueos.keyword.enroll.v1"
+        } else {
+            "trueos.keyword.trueos.v1"
+        };
         match pages(template.len().div_ceil(PAGE), u32::MAX as u64) {
             Ok(base) => {
                 ptr::copy_nonoverlapping(template.as_ptr(), base as *mut u8, template.len());
                 modules.push(Blob { phys: base, len: template.len(),
-                    path: "/trueos-keyword.bin", cmdline: "trueos.keyword.trueos.v1" });
-                log!("TrueOS keyword template: {} bytes", template.len());
+                    path: "/trueos-keyword.bin", cmdline });
+                log!("TrueOS keyword template: {} bytes, module {cmdline}", template.len());
             }
             Err(error) => log!("TrueOS keyword template unavailable: {error}"),
         }

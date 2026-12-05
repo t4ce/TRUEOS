@@ -20,6 +20,7 @@ microfont = { path = "../../vendor/microfont", default-features = false, feature
 gna-direct-probe = []
 gna-vnni-replay = []
 trueos-keyword = []
+trueos-keyword-enroll = ["trueos-keyword"]
 
 [profile.dev]
 panic = "abort"

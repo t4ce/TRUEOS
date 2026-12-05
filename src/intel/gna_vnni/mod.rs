@@ -8,6 +8,8 @@ use crate::turbo::vnni;
 use crate::vnni;
 
 #[cfg(target_os = "trueos")]
+pub(crate) mod enrollment;
+#[cfg(target_os = "trueos")]
 pub(crate) mod keyword;
 mod model;
 pub(crate) use model::{FEATURES, Model, PADDED_FEATURES, SCORES};

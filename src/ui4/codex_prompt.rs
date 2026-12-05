@@ -36,8 +36,10 @@ use crate::spirit::{
 const POLL_MS: u64 = 16;
 const LAUNCH_NOTICE_MS: u64 = 2_500;
 const CARET_BLINK_MS: u64 = 500;
+const VOICE_NOTICE_MS: u64 = 3_000;
+const VOICE_NOTICE: &str = "Voice activation detected";
 
-struct OpenRequest {
+struct AttachmentRequest {
     source: Ui4CursorSource,
     anchor: (u32, u32),
     target: Option<codex::Target>,
@@ -45,7 +47,32 @@ struct OpenRequest {
     previews: Vec<(Arc<super::drag_drop::DragPreview>, (u32, u32))>,
 }
 
-static OPEN_REQUEST: Mutex<Option<OpenRequest>> = Mutex::new(None);
+enum OpenRequest {
+    Attachments(AttachmentRequest),
+    Voice,
+}
+
+#[derive(Default)]
+struct PromptAdmission {
+    pending: Option<OpenRequest>,
+    occupied: bool,
+}
+
+impl PromptAdmission {
+    fn request_voice(&mut self) -> bool {
+        if self.occupied || self.pending.is_some() {
+            return false;
+        }
+        self.pending = Some(OpenRequest::Voice);
+        true
+    }
+}
+
+// Reserve the singleton before awaiting UI work, and through its exit visual.
+static ADMISSION: Mutex<PromptAdmission> = Mutex::new(PromptAdmission {
+    pending: None,
+    occupied: false,
+});
 static SUBMITTING: AtomicBool = AtomicBool::new(false);
 static ACTIVE_TARGET: Mutex<Option<codex::Target>> = Mutex::new(None);
 // Reserved paths include pending drops, so admission is atomic across polls.
@@ -83,6 +110,24 @@ struct ActivePrompt {
     seed: Option<&'static str>,
     seed_tick: Instant,
     launch: Option<ColdLaunch>,
+    voice: Option<VoiceNotice>,
+}
+
+enum VoiceNotice {
+    AwaitingPresentation(Instant),
+    VisibleUntil(Instant),
+}
+
+impl VoiceNotice {
+    fn should_close(&mut self, now: Instant, presented: bool) -> bool {
+        match *self {
+            Self::AwaitingPresentation(_) if presented => {
+                *self = Self::VisibleUntil(now + Duration::from_millis(VOICE_NOTICE_MS));
+                false
+            }
+            Self::AwaitingPresentation(deadline) | Self::VisibleUntil(deadline) => now >= deadline,
+        }
+    }
 }
 
 // The installer and Codex each keep their Matrix slot through the exit
@@ -196,6 +241,22 @@ impl ColdLaunch {
     }
 }
 
+/// A wake event only requests a UI notice. It cannot start Codex or send input.
+pub(crate) fn request_voice_notice() {
+    if !crate::r::readiness::is_set(crate::r::readiness::UI4_COMPOSITOR_READY) {
+        return;
+    }
+    if !codex::is_running() {
+        crate::log_os::service_important_line(format_args!(
+            "wake-keyword: notice=skipped keyword=TrueOS reason=codex-not-running\n",
+        ));
+        return;
+    }
+    if ADMISSION.lock().request_voice() {
+        OPEN_SIGNAL.signal(());
+    }
+}
+
 /// Queue only copied references. Called under the input broker's gesture lock;
 /// frame creation, focus, animation and file I/O happen on the service task.
 pub(super) fn request_attachments(
@@ -215,7 +276,7 @@ pub(super) fn request_attachments(
     if target != expected || !codex::is_target_live(&target) {
         return false;
     }
-    let mut pending = OPEN_REQUEST.lock();
+    let mut admission = ADMISSION.lock();
     if SUBMITTING.load(Ordering::Acquire) {
         return false;
     }
@@ -224,7 +285,7 @@ pub(super) fn request_attachments(
     if !attachments::accumulate(&mut combined, &paths) {
         return false;
     }
-    if let Some(request) = pending.as_mut() {
+    if let Some(OpenRequest::Attachments(request)) = admission.pending.as_mut() {
         if request.target != Some(target)
             || request.previews.len() >= attachments::LIMIT
             || !attachments::accumulate(&mut request.paths, &paths)
@@ -233,13 +294,13 @@ pub(super) fn request_attachments(
         }
         request.previews.push((preview, anchor));
     } else {
-        *pending = Some(OpenRequest {
+        admission.pending = Some(OpenRequest::Attachments(AttachmentRequest {
             source,
             anchor,
             target: Some(target),
             paths,
             previews: alloc::vec![(preview, anchor)],
-        });
+        }));
     }
     *reserved = combined;
     OPEN_SIGNAL.signal(());
@@ -250,29 +311,55 @@ pub(super) fn request_attachments(
 pub(crate) async fn ui4_codex_prompt_service_task() {
     let mut active: Option<ActivePrompt> = None;
     let mut detached: Option<ColdLaunch> = None;
+    let mut closing = None;
     loop {
         // Sleep while closed until a request arrives.
-        if active.is_none() && detached.is_none() {
+        if active.is_none() && detached.is_none() && closing.is_none() {
             OPEN_SIGNAL.wait().await;
         }
-        let request = OPEN_REQUEST.lock().take();
+        if closing.is_some_and(|window| super::window_is_closed(OWNER, window)) {
+            ADMISSION.lock().occupied = false;
+            closing = None;
+        }
+        let request = {
+            let mut admission = ADMISSION.lock();
+            if active.as_ref().is_some_and(|prompt| prompt.voice.is_some()) {
+                // Leave a real drop queued until the display-only notice closes.
+                None
+            } else {
+                let request = admission.pending.take();
+                admission.occupied |= request.is_some();
+                request
+            }
+        };
         if let Some(request) = request {
-            if active.is_none() && request.target.as_ref().is_none_or(codex::is_target_live) {
+            if let Some(prompt) = active.as_mut() {
+                if let OpenRequest::Attachments(request) = request
+                    && prompt.target == request.target
+                    && !prompt.submitted
+                {
+                    append_attachments(prompt, request.paths, request.previews).await;
+                }
+            } else {
                 let opened = match font::prepare().await {
                     Ok(()) => open_prompt(request, &mut detached).await,
                     Err(reason) => Err(reason),
                 };
                 match opened {
-                    Ok(prompt) => active = Some(prompt),
+                    Ok(prompt) => {
+                        active = Some(prompt);
+                        closing = None;
+                    }
                     Err(reason) => {
-                        RESERVED_PATHS.lock().clear();
+                        let mut admission = ADMISSION.lock();
+                        admission.occupied = closing.is_some();
+                        *RESERVED_PATHS.lock() = match admission.pending.as_ref() {
+                            Some(OpenRequest::Attachments(request)) => request.paths.clone(),
+                            _ => Vec::new(),
+                        };
                         crate::log_warn!(target: "ui4/codex";
                             "ui4/codex: open rejected reason={}\n", reason);
                     }
-                }
-            } else if let Some(prompt) = active.as_mut() {
-                if prompt.target == request.target && !prompt.submitted {
-                    append_attachments(prompt, request.paths, request.previews).await;
                 }
             }
         }
@@ -284,7 +371,19 @@ pub(crate) async fn ui4_codex_prompt_service_task() {
                     .target
                     .as_ref()
                     .is_some_and(|target| !codex::is_target_live(target));
-            if !close {
+            if let Some(voice) = prompt.voice.as_mut() {
+                let presented = matches!(voice, VoiceNotice::AwaitingPresentation(_))
+                    && super::take_window_first_presentation(OWNER, prompt.window).unwrap_or(false);
+                let now = Instant::now();
+                if presented {
+                    crate::log_os::service_important_line(format_args!(
+                        "wake-keyword: notice=shown window={} at_ms={}\n",
+                        prompt.window.raw(),
+                        now.as_millis(),
+                    ));
+                }
+                close |= voice.should_close(now, presented);
+            } else if !close {
                 if let Some(launch) = prompt.launch.as_mut() {
                     let previous_notice = launch.notice;
                     let had_error = launch.error.is_some();
@@ -339,11 +438,20 @@ pub(crate) async fn ui4_codex_prompt_service_task() {
             }
             if close {
                 if close_prompt(prompt) {
+                    if prompt.voice.is_some() {
+                        crate::log_os::service_important_line(format_args!(
+                            "wake-keyword: notice=closed window={} at_ms={}\n",
+                            prompt.window.raw(),
+                            Instant::now().as_millis(),
+                        ));
+                    }
                     // Serialize reset with drop admission.
-                    let mut pending = OPEN_REQUEST.lock();
-                    *pending = None;
+                    let mut admission = ADMISSION.lock();
+                    if prompt.voice.is_none() {
+                        admission.pending = None;
+                        RESERVED_PATHS.lock().clear();
+                    }
                     *ACTIVE_TARGET.lock() = None;
-                    RESERVED_PATHS.lock().clear();
                     SUBMITTING.store(false, Ordering::Release);
                     ATTACHMENT_VISUALS.lock().clear();
                     super::input_broker::notify_slot4_visual_change();
@@ -351,9 +459,10 @@ pub(crate) async fn ui4_codex_prompt_service_task() {
                     if let Some(launch) = prompt.launch.take().filter(ColdLaunch::is_pending) {
                         detached = Some(launch);
                     }
+                    closing = Some(prompt.window);
                     active = None;
                 }
-            } else {
+            } else if prompt.voice.is_none() {
                 if prompt.blink.elapsed().as_millis() >= CARET_BLINK_MS {
                     prompt.caret_visible = !prompt.caret_visible;
                     prompt.blink = Instant::now();
@@ -370,7 +479,7 @@ pub(crate) async fn ui4_codex_prompt_service_task() {
                 detached = None;
             }
         }
-        if active.is_some() || detached.is_some() {
+        if active.is_some() || detached.is_some() || closing.is_some() {
             Timer::after(Duration::from_millis(POLL_MS)).await;
         }
     }
@@ -380,8 +489,14 @@ async fn open_prompt(
     request: OpenRequest,
     detached: &mut Option<ColdLaunch>,
 ) -> Result<ActivePrompt, &'static str> {
-    if request
-        .target
+    let mut attachment = match request {
+        OpenRequest::Voice if codex::is_running() => None,
+        OpenRequest::Voice => return Err("codex-stopped"),
+        OpenRequest::Attachments(request) => Some(request),
+    };
+    let voice = attachment.is_none();
+    let target = attachment.as_ref().and_then(|request| request.target);
+    if target
         .as_ref()
         .is_some_and(|target| !codex::is_target_live(target))
     {
@@ -394,6 +509,25 @@ async fn open_prompt(
     if width > screen_width || height > screen_height {
         return Err("sheet-exceeds-scanout");
     }
+    let (x, y) = if let Some(request) = &attachment {
+        let top_space = request
+            .previews
+            .first()
+            .map_or(0, |(preview, _)| preview.height + 40);
+        (
+            request.anchor.0.min(screen_width - width),
+            request.anchor.1.max(top_space).min(screen_height - height),
+        )
+    } else if let Some((_, _, left, top, spirit_width, _)) = crate::spirit::marker_anchor() {
+        let x = i64::from(left) + (i64::from(spirit_width) - i64::from(width)) / 2;
+        let y = i64::from(top) - i64::from(height);
+        (
+            x.clamp(0, i64::from(screen_width - width)) as u32,
+            y.clamp(0, i64::from(screen_height - height)) as u32,
+        )
+    } else {
+        ((screen_width - width) / 2, (screen_height - height) / 2)
+    };
     let session = super::begin_window_session(OWNER).map_err(|_| "session-create")?;
     let frame = match super::create_frame(FrameSpec {
         output,
@@ -411,12 +545,6 @@ async fn open_prompt(
             return Err("frame-create");
         }
     };
-    let x = request.anchor.0.min(screen_width - width);
-    let top_space = request
-        .previews
-        .first()
-        .map_or(0, |(preview, _)| preview.height + 40);
-    let y = request.anchor.1.max(top_space).min(screen_height - height);
     let window = match super::create_window(WindowCreate {
         owner: OWNER,
         session,
@@ -432,7 +560,17 @@ async fn open_prompt(
             opacity: u8::MAX,
             visible: true,
         },
-        interaction: WindowInteraction::APPLICATION_FIXED_FRAME,
+        interaction: if voice {
+            WindowInteraction {
+                movable: false,
+                maximizable: false,
+                receives_input: false,
+                hit_testable: false,
+                ..WindowInteraction::APPLICATION_FIXED_FRAME
+            }
+        } else {
+            WindowInteraction::APPLICATION_FIXED_FRAME
+        },
     }) {
         Ok(window) => window,
         Err(_) => {
@@ -444,39 +582,61 @@ async fn open_prompt(
     let _ = super::set_window_title(
         OWNER,
         window,
-        "Codex · Enter sends · Shift+Enter new line · Esc closes",
+        if voice {
+            "Codex"
+        } else {
+            "Codex · Enter sends · Shift+Enter new line · Esc closes"
+        },
     );
     let mut prompt = ActivePrompt {
         session,
         frame,
         window,
-        target: request.target,
+        target,
         width,
         height,
         editor: editor::Editor::default(),
         glyphs: BTreeMap::new(),
         dirty: true,
-        caret_visible: true,
+        caret_visible: !voice,
         blink: Instant::now(),
         submitted: false,
         paths: Vec::new(),
         previews: Vec::new(),
         seed: None,
         seed_tick: Instant::now(),
-        launch: request.target.is_none().then(|| ColdLaunch {
+        launch: (!voice && target.is_none()).then(|| ColdLaunch {
             opened: Instant::now(),
             installing: false,
             state: Arc::new(Mutex::new(LaunchState::default())),
             notice: "Launching Codex",
             error: None,
         }),
+        voice: None,
     };
-    append_attachments(&mut prompt, request.paths, request.previews).await;
+    if let Some(request) = &mut attachment {
+        append_attachments(
+            &mut prompt,
+            core::mem::take(&mut request.paths),
+            core::mem::take(&mut request.previews),
+        )
+        .await;
+    } else {
+        for character in VOICE_NOTICE.chars() {
+            let _ = prompt.editor.insert(character);
+        }
+    }
     if render_prompt(&mut prompt).await.is_err() {
         let _ = close_prompt(&prompt);
         return Err("initial-render");
     }
     prompt.dirty = false;
+    let Some(request) = attachment else {
+        prompt.voice = Some(VoiceNotice::AwaitingPresentation(
+            Instant::now() + Duration::from_millis(VOICE_NOTICE_MS),
+        ));
+        return Ok(prompt);
+    };
     // Select only through the same cursor/combo which requested the panel.
     // UI4 retains other cursors' independent selections and keyboard routes.
     if super::input_broker::select_window_for_cursor_at(
@@ -665,8 +825,8 @@ async fn process_input(prompt: &mut ActivePrompt) -> bool {
                                 // Freeze admission before awaiting disk I/O, then include
                                 // any drop accepted since this poll began.
                                 SUBMITTING.store(true, Ordering::Release);
-                                let pending = OPEN_REQUEST.lock().take();
-                                if let Some(request) = pending {
+                                let pending = ADMISSION.lock().pending.take();
+                                if let Some(OpenRequest::Attachments(request)) = pending {
                                     if request.target == prompt.target {
                                         append_attachments(prompt, request.paths, request.previews)
                                             .await;

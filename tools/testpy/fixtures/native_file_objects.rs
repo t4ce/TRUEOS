@@ -311,6 +311,27 @@ mod r{
       assert!(matches!(auth::list(Actor::Public,D,"users",4).await,Err(block::Error::PermissionDenied)));
      });assert_eq!(READ_CALLS.load(Ordering::SeqCst),reads);
     }
+    #[test]
+    fn keyword_enrollment_is_hidden_from_public_and_guest_and_created_only_once() {
+        reset();
+        use authorized::{self as auth, Actor, VOICE_KEYWORD_PATH};
+        crate::run(async {
+            assert!(auth::create_dir(Actor::Host, D, "trueos", false).await.unwrap());
+            assert!(auth::write_checked(Actor::Host, D, VOICE_KEYWORD_PATH, b"seed",
+                ContentTypeId::BLOB, true, None, false, false).await.unwrap());
+            assert_eq!(auth::write_checked(Actor::Host, D, VOICE_KEYWORD_PATH, b"different",
+                ContentTypeId::BLOB, true, None, false, false).await,
+                Err(CheckedWriteError::AlreadyExists));
+            assert_eq!(auth::read(Actor::Host, D, VOICE_KEYWORD_PATH, 32).await.unwrap().unwrap(), b"seed");
+            for actor in [Actor::Public, Actor::Vm(1, 1)] {
+                assert_eq!(auth::read(actor, D, VOICE_KEYWORD_PATH, 32).await,
+                    Err(block::Error::PermissionDenied));
+                assert_eq!(auth::write(actor, D, VOICE_KEYWORD_PATH, b"foreign", ContentTypeId::BLOB, true).await,
+                    Err(block::Error::PermissionDenied));
+                assert!(auth::list(actor, D, "trueos", 4).await.unwrap().unwrap().entries.is_empty());
+            }
+        });
+    }
     fn keyed_file(path:&str,record_key:RecordKey){assert!(crate::run(file_in_with_metadata_async_for_actor(D,path,b"policy",ContentTypeId::BLOB,record_key,true,authorized::Actor::Host)).unwrap());}
     #[test]fn trusted_nested_legacy_sqlite_adoption_preserves_ids_and_private_ancestor(){
      reset();use authorized::{self as auth,Actor};let old="apps/common/sqlite-service/codex";let parent="apps/demo/.codex/sqlite-service";let next="apps/demo/.codex/sqlite-service/codex";crate::run(auth::create_dir_all(Actor::Host,D,old)).unwrap();crate::run(auth::write(Actor::Host,D,&format!("{old}/state.sqlite"),b"database-image",ContentTypeId::BLOB,true)).unwrap();let old_dir=INDEX.lock()[old];let old_file=INDEX.lock()[&format!("{old}/state.sqlite")];assert_eq!(old_file.record_key,RecordKey::Ffa);crate::run(auth::create_dir_all(Actor::Host,D,parent)).unwrap();crate::run(stamp_directory_key_async(D,"apps/demo",key(57))).unwrap();crate::run(stamp_directory_record_key_async(D,old,key(57))).unwrap();assert_eq!(INDEX.lock()[old].file_id,old_dir.file_id);assert_eq!(INDEX.lock()[&format!("{old}/state.sqlite")],old_file);assert_eq!(crate::run(auth::read(Actor::Public,D,&format!("{old}/state.sqlite"),100)),Err(block::Error::PermissionDenied));assert_eq!(crate::run(stamp_directory_record_key_async(D,old,key(58))),Err(block::Error::NotSupported));crate::run(auth::create_dir(Actor::Host,D,next,true)).unwrap();assert_eq!(crate::run(auth::rename(Actor::Host,D,old,next,false,true)),Ok(false));assert_eq!(disk(&format!("{old}/state.sqlite")).unwrap(),b"database-image");crate::run(auth::remove(Actor::Host,D,next,Some(NodeKind::Directory))).unwrap();assert_eq!(crate::run(auth::rename(Actor::Host,D,old,next,false,true)),Ok(true));assert_eq!(INDEX.lock()[next].file_id,old_dir.file_id);assert_eq!(INDEX.lock()[&format!("{next}/state.sqlite")].file_id,old_file.file_id);assert_eq!(disk(&format!("{next}/state.sqlite")).unwrap(),b"database-image");assert_eq!(crate::run(auth::read(Actor::Public,D,&format!("{next}/state.sqlite"),100)),Err(block::Error::PermissionDenied));crate::access_key_db::grant(1,key(57));assert_eq!(crate::run(auth::read(Actor::Vm(1,1),D,&format!("{next}/state.sqlite"),100)).unwrap().unwrap(),b"database-image");
