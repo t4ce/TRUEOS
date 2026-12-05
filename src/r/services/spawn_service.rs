@@ -100,7 +100,8 @@ define_started_flags!(
     AUDIO_HTTP_STARTED,
     AUDIO_PLAYBACK_CLOCK_STARTED,
     HDA_SERVICE_STARTED,
-    GNA_SERVICE_STARTED
+    GNA_SERVICE_STARTED,
+    VOICE_KEYWORD_PERSISTENCE_STARTED
 );
 
 #[cfg(feature = "legacy_vm_checkpoint")]
@@ -858,6 +859,10 @@ fn spawn_gna_service(_spawner: Spawner) -> SpawnAttempt {
     })
 }
 
+fn spawn_voice_keyword_persistence(spawner: Spawner) -> SpawnAttempt {
+    spawn_local(spawner, |_| super::voice_keyword_service::persistence_task())
+}
+
 #[inline]
 fn intel_device_gate() -> bool {
     crate::intel::has_claimed_device()
@@ -964,7 +969,7 @@ const BP_AUTOSTART_READY: u32 =
     crate::r::readiness::BACKGROUND_AP_WORKER_READY | crate::r::readiness::VTHREAD_HW_TAG_READY;
 // Own the AtomicBool fields in a static array; an interior-mutable temporary
 // cannot be promoted behind a shared slice reference.
-const TASK_COUNT: usize = 65
+const TASK_COUNT: usize = 66
     + cfg!(feature = "trueos_h264_encode_stream") as usize
     + 2 * cfg!(feature = "legacy_vm_checkpoint") as usize;
 static TASKS: [TaskSpec; TASK_COUNT] = [
@@ -1330,6 +1335,13 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
         crate::r::readiness::BACKGROUND_AP_WORKER_READY,
         &GNA_SERVICE_STARTED,
         spawn_gna_service,
+    ),
+    TaskSpec::enabled(
+        "voice-keyword-persistence",
+        crate::r::readiness::TRUEOSFS_ROOT_MOUNTED
+            | crate::r::readiness::BACKGROUND_AP_WORKER_READY,
+        &VOICE_KEYWORD_PERSISTENCE_STARTED,
+        spawn_voice_keyword_persistence,
     ),
     TaskSpec::enabled(
         "audio-playback-clock",

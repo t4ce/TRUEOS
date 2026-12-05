@@ -1,12 +1,13 @@
-//! Personalized single-keyword spotting over RTP PCM on a VNNI-enabled core.
+//! Personalized single-keyword spotting over RTP PCM.
 
 use alloc::vec::Vec;
+#[cfg(not(target_os = "trueos"))]
 use core::arch::x86_64::{
     _mm256_loadu_si256, _mm256_setzero_si256, _mm256_storeu_si256, _mm256_sub_epi16,
 };
 
 #[cfg(target_os = "trueos")]
-use crate::turbo::vnni;
+use super::gna::{Device, keyword_affine::Model};
 #[cfg(not(target_os = "trueos"))]
 use crate::vnni;
 
@@ -110,6 +111,7 @@ impl Template {
         &mut self,
         feature: &Feature,
         start: u64,
+        can_start: bool,
         measure: &mut impl FnMut(&Spectrum, &[Spectrum], &mut [u32]),
     ) -> Option<(u64, u32)> {
         measure(&feature.spectrum, &self.spectra, &mut self.distances);
@@ -125,7 +127,7 @@ impl Template {
             let from_diagonal = diagonal.advance(cost, 0, start, index);
             let from_above = above.advance(cost, 1, start, index);
             let from_left = left.advance(cost, -1, start, index);
-            let initial = if index == 0 && feature.power >= VOICE_POWER_FLOOR {
+            let initial = if index == 0 && can_start {
                 Alignment {
                     cost,
                     start,
@@ -148,9 +150,8 @@ impl Template {
             left = *current;
         }
         core::mem::swap(&mut self.previous, &mut self.current);
-        let expected = (self.spectra.len() as u64 - 1) * HOP_RTP + WINDOW_RTP;
         let observed = feature.end_sample.saturating_sub(left.start);
-        if left.steps == 0 || !(expected * 7 / 10..=expected * 14 / 10).contains(&observed) {
+        if left.steps == 0 || !self.accepts_duration(observed) {
             return None;
         }
         let distance = left.cost / u32::from(left.steps);
@@ -159,6 +160,11 @@ impl Template {
                 .map_or(distance, |best| best.min(distance)),
         );
         Some((left.start, distance))
+    }
+
+    fn accepts_duration(&self, observed: u64) -> bool {
+        let expected = (self.spectra.len() as u64 - 1) * HOP_RTP + WINDOW_RTP;
+        (expected * 7 / 10..=expected * 14 / 10).contains(&observed)
     }
 }
 
@@ -204,21 +210,48 @@ impl Detector {
         Ok(Self::new(templates))
     }
 
-    /// Build a detector from individually recorded examples in RAM.
-    pub(crate) fn from_samples(
-        samples: &[Vec<[i16; 2]>],
-        threshold: u32,
-    ) -> Result<Self, &'static str> {
-        let mut templates = Vec::new();
-        reserve_templates(&mut templates, samples.len())?;
-        validate_threshold(threshold)?;
-        for pcm in samples {
-            push_template(
-                &mut templates,
-                Template::new(extract_spectra(pcm)?, threshold)?,
-            )?;
+    /// Encode the validated templates and thresholds without persisting matcher state.
+    #[cfg(any(test, target_os = "trueos"))]
+    pub(crate) fn encode_bank(&self) -> Result<Vec<u8>, &'static str> {
+        let count = self.templates.len();
+        if !(1..=MAX_TEMPLATES).contains(&count) {
+            return Err("keyword enrollment requires one to eight distinct examples");
         }
+        let size = BANK_HEADER_BYTES
+            + self
+                .templates
+                .iter()
+                .map(|template| 4 + encoded_template_len(&template.spectra))
+                .sum::<usize>();
+        let mut bank = Vec::new();
+        bank.try_reserve_exact(size)
+            .map_err(|_| "keyword bank allocation failed")?;
+        bank.extend(BANK_MAGIC);
+        bank.extend((count as u32).to_le_bytes());
+        for template in &self.templates {
+            bank.extend((encoded_template_len(&template.spectra) as u32).to_le_bytes());
+            append_encoded_template(&mut bank, &template.spectra, template.threshold);
+        }
+        Ok(bank)
+    }
+
+    #[cfg(target_os = "trueos")]
+    pub(crate) fn for_enrollment(capacity: usize) -> Result<Self, &'static str> {
+        let mut templates = Vec::new();
+        reserve_templates(&mut templates, capacity)?;
         Ok(Self::new(templates))
+    }
+
+    #[cfg(target_os = "trueos")]
+    pub(crate) fn add_sample(
+        &mut self,
+        pcm: &[[i16; 2]],
+        threshold: u32,
+    ) -> Result<(), &'static str> {
+        push_template(
+            &mut self.templates,
+            Template::new(extract_spectra(pcm)?, threshold)?,
+        )
     }
 
     fn new(templates: Vec<Template>) -> Self {
@@ -233,6 +266,34 @@ impl Detector {
 
     pub(crate) fn template_count(&self) -> usize {
         self.templates.len()
+    }
+
+    #[cfg(target_os = "trueos")]
+    pub(crate) async fn into_gna(self, device: &mut Device) -> Result<GnaDetector, &'static str> {
+        let rows = self
+            .templates
+            .iter()
+            .map(|template| template.spectra.len())
+            .sum();
+        let references = || self.templates.iter().flat_map(|template| &template.spectra);
+        let mut model = Model::new(rows, references())?;
+        let first = &self
+            .templates
+            .first()
+            .ok_or("Wake word has no templates")?
+            .spectra[0];
+        let actual = model.measure(device, first).await?;
+        if actual
+            .iter()
+            .zip(references())
+            .any(|(&distance, reference)| distance != distance_scalar(first, reference))
+        {
+            return Err("GNA wake-word model disagrees with the reference distances");
+        }
+        Ok(GnaDetector {
+            detector: self,
+            model,
+        })
     }
 
     pub(crate) fn best_distances(&self) -> impl Iterator<Item = Option<u32>> + '_ {
@@ -259,6 +320,7 @@ impl Detector {
     /// Feed one contiguous stereo RTP L16 frame at 48 kHz. A gap resets alignment.
     ///
     /// The caller must admit AVX2, AVX-VNNI and XMM/YMM state on the executor AP.
+    #[cfg(not(target_os = "trueos"))]
     pub(crate) unsafe fn push_pcm48(
         &mut self,
         frame: [i16; 2],
@@ -273,6 +335,7 @@ impl Detector {
     /// Accumulate the best score against each template without emitting or deduplicating hits.
     ///
     /// The caller must admit AVX2, AVX-VNNI and XMM/YMM state on the executor AP.
+    #[cfg(not(target_os = "trueos"))]
     pub(crate) unsafe fn score_pcm48(&mut self, frame: [i16; 2], source_sample: u64) {
         self.process_pcm48(frame, source_sample, false, |input, template, output| {
             // SAFETY: the caller checked the executor's vector capabilities.
@@ -294,13 +357,19 @@ impl Detector {
         })
     }
 
+    #[cfg(not(target_os = "trueos"))]
     fn process_pcm48(
         &mut self,
         frame: [i16; 2],
         source_sample: u64,
         report: bool,
-        mut measure: impl FnMut(&Spectrum, &[Spectrum], &mut [u32]),
+        measure: impl FnMut(&Spectrum, &[Spectrum], &mut [u32]),
     ) -> Option<Detection> {
+        let feature = self.push_frame(frame, source_sample)?;
+        self.process_feature(feature, report, measure)
+    }
+
+    fn push_frame(&mut self, frame: [i16; 2], source_sample: u64) -> Option<Feature> {
         if self
             .last_sample
             .is_some_and(|last| last.checked_add(1) != Some(source_sample))
@@ -308,14 +377,25 @@ impl Detector {
             self.reset();
         }
         self.last_sample = Some(source_sample);
-        let feature = self.frontend.push(frame, source_sample)?;
+        self.frontend
+            .push(frame, source_sample)
+            .filter(|feature| feature.end_sample.saturating_sub(WINDOW_RTP) >= self.resume_sample)
+    }
+
+    fn process_feature(
+        &mut self,
+        feature: Feature,
+        report: bool,
+        mut measure: impl FnMut(&Spectrum, &[Spectrum], &mut [u32]),
+    ) -> Option<Detection> {
         let start = feature.end_sample.saturating_sub(WINDOW_RTP);
-        if start < self.resume_sample {
-            return None;
-        }
         for (index, template) in self.templates.iter_mut().enumerate() {
-            let Some((start_sample, distance)) = template.align(&feature, start, &mut measure)
-            else {
+            let Some((start_sample, distance)) = template.align(
+                &feature,
+                start,
+                feature.power >= VOICE_POWER_FLOOR,
+                &mut measure,
+            ) else {
                 continue;
             };
             if !report || distance > template.threshold {
@@ -356,6 +436,69 @@ impl Detector {
         } else {
             None
         }
+    }
+}
+
+#[cfg(target_os = "trueos")]
+pub(crate) struct GnaDetector {
+    detector: Detector,
+    model: Model,
+}
+
+#[cfg(target_os = "trueos")]
+impl GnaDetector {
+    /// Score one quiet-delimited utterance, using its voiced edges as DTW endpoints.
+    pub(crate) async fn match_utterance(
+        &mut self,
+        device: &mut Device,
+        pcm: &[[i16; 2]],
+        start_sample: u64,
+    ) -> Result<Option<Detection>, &'static str> {
+        let analysis = extract_features(pcm, start_sample)?;
+        let Ok(features) = voiced_features(&analysis) else {
+            return Ok(None);
+        };
+        let start = features[0].end_sample.saturating_sub(WINDOW_RTP);
+        let end = features.last().unwrap().end_sample;
+        if !self
+            .detector
+            .templates
+            .iter()
+            .any(|template| template.accepts_duration(end - start))
+        {
+            return Ok(None);
+        }
+        self.detector.clear_alignment();
+        let mut best: Option<Detection> = None;
+        for (frame, feature) in features.iter().enumerate() {
+            let frame_start = feature.end_sample.saturating_sub(WINDOW_RTP);
+            let mut distances = self.model.measure(device, &feature.spectrum).await?;
+            let mut measure = |_: &Spectrum, _: &[Spectrum], output: &mut [u32]| {
+                let (rows, rest) = distances.split_at(output.len());
+                output.copy_from_slice(rows);
+                distances = rest;
+            };
+            for (template_index, template) in self.detector.templates.iter_mut().enumerate() {
+                let Some((start_sample, distance)) =
+                    template.align(feature, frame_start, frame == 0, &mut measure)
+                else {
+                    continue;
+                };
+                if feature.end_sample == end
+                    && distance <= template.threshold
+                    && best.is_none_or(|hit| distance < hit.distance)
+                {
+                    best = Some(Detection {
+                        start_sample,
+                        end_sample: end,
+                        distance,
+                        threshold: template.threshold,
+                        template_index,
+                    });
+                }
+            }
+        }
+        Ok(best)
     }
 }
 
@@ -490,22 +633,10 @@ impl Alignment {
     }
 }
 
-unsafe fn distances(input: &Spectrum, template: &[Spectrum], output: &mut [u32]) {
-    #[cfg(target_os = "trueos")]
-    for (reference, destination) in template.chunks(16).zip(output.chunks_mut(16)) {
-        x86_64::instructions::interrupts::without_interrupts(|| unsafe {
-            vnni_distances(input, reference, destination)
-        });
-    }
-    #[cfg(not(target_os = "trueos"))]
-    unsafe {
-        vnni_distances(input, template, output);
-    }
-}
-
+#[cfg(not(target_os = "trueos"))]
 #[inline(never)]
 #[target_feature(enable = "avx2,avxvnni")]
-unsafe fn vnni_distances(input: &Spectrum, template: &[Spectrum], output: &mut [u32]) {
+unsafe fn distances(input: &Spectrum, template: &[Spectrum], output: &mut [u32]) {
     let (a, b) = unsafe {
         (
             _mm256_loadu_si256(input.as_ptr().cast()),
@@ -692,7 +823,7 @@ fn log2_q6(value: u64) -> i32 {
     (exponent as i32) * 64 + (fraction as i32 - 64)
 }
 
-fn extract_spectra(pcm: &[[i16; 2]]) -> Result<Vec<Spectrum>, &'static str> {
+fn extract_features(pcm: &[[i16; 2]], start: u64) -> Result<Vec<Feature>, &'static str> {
     if pcm.len() > MAX_SAMPLE_FRAMES {
         return Err("enrollment requires an isolated word in no more than three seconds");
     }
@@ -704,8 +835,12 @@ fn extract_spectra(pcm: &[[i16; 2]]) -> Result<Vec<Spectrum>, &'static str> {
     features.extend(
         pcm.iter()
             .enumerate()
-            .filter_map(|(index, &frame)| frontend.push(frame, index as u64)),
+            .filter_map(|(index, &frame)| frontend.push(frame, start + index as u64)),
     );
+    Ok(features)
+}
+
+fn voiced_features(features: &[Feature]) -> Result<&[Feature], &'static str> {
     let peak = features
         .iter()
         .map(|feature| feature.power)
@@ -726,6 +861,12 @@ fn extract_spectra(pcm: &[[i16; 2]]) -> Result<Vec<Spectrum>, &'static str> {
     {
         return Err("enrollment contains separate speech segments");
     }
+    Ok(features)
+}
+
+fn extract_spectra(pcm: &[[i16; 2]]) -> Result<Vec<Spectrum>, &'static str> {
+    let features = extract_features(pcm, 0)?;
+    let features = voiced_features(&features)?;
     let mut spectra = Vec::new();
     spectra
         .try_reserve_exact(features.len())
@@ -735,22 +876,30 @@ fn extract_spectra(pcm: &[[i16; 2]]) -> Result<Vec<Spectrum>, &'static str> {
     Ok(spectra)
 }
 
+fn encoded_template_len(spectra: &[Spectrum]) -> usize {
+    HEADER_BYTES + spectra.len() * size_of::<Spectrum>()
+}
+
+fn append_encoded_template(bytes: &mut Vec<u8>, spectra: &[Spectrum], threshold: u32) {
+    bytes.extend(MAGIC);
+    bytes.extend((spectra.len() as u32).to_le_bytes());
+    bytes.extend(threshold.to_le_bytes());
+    for frame in spectra {
+        for coefficient in frame {
+            bytes.extend(coefficient.to_le_bytes());
+        }
+    }
+}
+
 /// Encode an isolated speech sample using the same front end as the live detector.
 pub(crate) fn enroll(pcm: &[[i16; 2]], threshold: u32) -> Result<Vec<u8>, &'static str> {
     validate_threshold(threshold)?;
     let spectra = extract_spectra(pcm)?;
     let mut template = Vec::new();
     template
-        .try_reserve_exact(HEADER_BYTES + spectra.len() * WORDS * 2)
+        .try_reserve_exact(encoded_template_len(&spectra))
         .map_err(|_| "keyword template allocation failed")?;
-    template.extend(MAGIC);
-    template.extend((spectra.len() as u32).to_le_bytes());
-    template.extend(threshold.to_le_bytes());
-    for frame in spectra {
-        for coefficient in frame {
-            template.extend(coefficient.to_le_bytes());
-        }
-    }
+    append_encoded_template(&mut template, &spectra, threshold);
     Ok(template)
 }
 
@@ -772,4 +921,51 @@ pub(crate) fn pack_bank(templates: &[Vec<u8>]) -> Result<Vec<u8>, &'static str> 
     }
     Detector::load(&bank)?;
     Ok(bank)
+}
+
+#[cfg(all(test, not(target_os = "trueos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enrolled_bank_restores_templates_and_thresholds() {
+        let spectra = |offset: i16| {
+            (0..MIN_FRAMES)
+                .map(|frame| {
+                    core::array::from_fn(|band| {
+                        if band >= BANDS {
+                            0
+                        } else if frame % 16 < 8 {
+                            180 + offset
+                        } else {
+                            -180 + offset
+                        }
+                    })
+                })
+                .collect()
+        };
+        let detector = Detector::new(alloc::vec![
+            Template::new(spectra(0), 12_000).unwrap(),
+            Template::new(spectra(25), 9_000).unwrap(),
+        ]);
+        let encoded = detector.encode_bank().unwrap();
+        let host_templates: Vec<_> = detector
+            .templates
+            .iter()
+            .map(|template| {
+                let mut bytes = Vec::new();
+                append_encoded_template(&mut bytes, &template.spectra, template.threshold);
+                bytes
+            })
+            .collect();
+        assert_eq!(encoded, pack_bank(&host_templates).unwrap());
+
+        let restored = Detector::load(&encoded).unwrap();
+        assert_eq!(restored.template_count(), detector.template_count());
+        for (stored, original) in restored.templates.iter().zip(&detector.templates) {
+            assert_eq!(stored.spectra, original.spectra);
+            assert_eq!(stored.threshold, original.threshold);
+        }
+        assert!(Detector::load(&encoded[..encoded.len() - 1]).is_err());
+    }
 }

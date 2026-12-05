@@ -5,6 +5,7 @@
 
 use core::{
     mem,
+    ops::Range,
     ptr::{self, NonNull},
     sync::atomic::{AtomicBool, Ordering, fence},
 };
@@ -14,6 +15,7 @@ use trueos_time::Timer;
 use crate::pci::{self, PciDevice};
 
 mod dma_guard;
+pub(crate) mod keyword_affine;
 
 const OWNER: &str = "intel-gna";
 const GNA_CLASS: u8 = 0x08;
@@ -229,12 +231,15 @@ impl Arena {
         }
     }
 
-    fn copy_result(&self, model: &mut [u8]) {
-        // SAFETY: lengths match, the bounce buffer does not alias `model` and the accelerator
-        // has completed and had PCI bus mastering disabled before copying.
+    fn copy_result(&self, offset: usize, output: &mut [u8]) {
+        // SAFETY: score validated the output span within the loaded model. The bounce
+        // buffer does not alias `output`, and PCI bus mastering has been disabled.
         unsafe {
-            let model_base = self.pointer.as_ptr().add(self.model_page() * PAGE_BYTES);
-            ptr::copy_nonoverlapping(model_base, model.as_mut_ptr(), model.len());
+            let source = self
+                .pointer
+                .as_ptr()
+                .add(self.model_page() * PAGE_BYTES + offset);
+            ptr::copy_nonoverlapping(source, output.as_mut_ptr(), output.len());
         }
     }
 }
@@ -386,16 +391,18 @@ impl Device {
         Err("GNA rejected clearing the previous score state")
     }
 
-    /// Run one XNN request and copy its DMA arena back after verified completion.
+    /// Run one XNN request and copy its output tensor back after verified completion.
     ///
     /// # Safety
     /// The caller must provide kernel-validated GNA3 descriptors with tensor, scratch and
-    /// weight references entirely within `arena`. User-originated request bytes are not valid.
+    /// weight references entirely within `arena`, and `output` must identify the final
+    /// output tensor. User-originated request bytes are not valid.
     pub(crate) async unsafe fn score(
         &mut self,
         arena: &mut [u8],
         layer_base: u32,
         layers: u16,
+        output: Range<usize>,
     ) -> Result<(), &'static str> {
         if self.running {
             self.quarantine();
@@ -412,6 +419,9 @@ impl Device {
             || descriptor_end > arena.len()
         {
             return Err("invalid GNA arena or XNN layer range");
+        }
+        if output.start < descriptor_end || output.is_empty() || output.end > arena.len() {
+            return Err("invalid GNA result span");
         }
         if !self.aperture_matches() || self.claim.read(PCI_COMMAND) as u16 != self.idle_command {
             return Err("GNA PCI function changed before scoring");
@@ -455,7 +465,7 @@ impl Device {
                 self.arena
                     .as_ref()
                     .expect("GNA DMA arena active")
-                    .copy_result(arena);
+                    .copy_result(output.start, &mut arena[output]);
                 self.running = false;
                 return Ok(());
             }

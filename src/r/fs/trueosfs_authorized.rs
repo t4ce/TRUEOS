@@ -3,6 +3,8 @@
 //! Every check observes records under the same root lease as its operation.
 use super::*;
 
+pub(crate) const GNA_ENROLLMENT_PATH: &str = "trueos/gna";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Actor {
     Host,
@@ -39,7 +41,12 @@ fn canonical_path(path: &str) -> Result<&str, block::Error> {
 fn reserved_path(path: &str) -> bool {
     path == "users"
         || path.starts_with("users/")
-        || ["trueos/uncrypted.blob", "trueos/cry-key.tpm", "trueos/users-ever-persisted"]
+        || [
+            "trueos/uncrypted.blob",
+            "trueos/cry-key.tpm",
+            "trueos/users-ever-persisted",
+            GNA_ENROLLMENT_PATH,
+        ]
             .iter()
             .any(|reserved| {
                 path == *reserved

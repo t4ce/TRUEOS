@@ -1,10 +1,12 @@
 //! Boot-time hardware replay of the public Intel LibriSpeech GNA 3.0 fixture.
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use crate::intel::gna;
 
 static STOCK_REPLAY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gna-stock-replay.bin"));
+static BOOT_PROBE_COMPLETE: AtomicBool = AtomicBool::new(false);
 const HEADER_BYTES: usize = 32;
 const LAYER_BYTES: usize = 128;
 const LAYERS: u16 = 5;
@@ -72,7 +74,11 @@ impl<'a> Replay<'a> {
         let start = crate::chronos::monotonic_nanos();
         // SAFETY: the kernel build admits only the pinned public stock fixture;
         // parse also checked the descriptor and output spans within this arena.
-        unsafe { device.score(&mut arena, self.layer_base, LAYERS).await? };
+        unsafe {
+            device
+                .score(&mut arena, self.layer_base, LAYERS, output.clone())
+                .await?
+        };
         let elapsed_us = crate::chronos::monotonic_nanos().saturating_sub(start) / 1000;
         let mismatches = arena[output]
             .chunks_exact(4)
@@ -97,6 +103,16 @@ impl<'a> Replay<'a> {
 
 #[trueos_executor::task]
 pub(crate) async fn gna_service_task(preferred_kind: u8) {
+    probe_and_replay(preferred_kind).await;
+    // The device claim has been released, including when a probe or replay fails.
+    BOOT_PROBE_COMPLETE.store(true, Ordering::Release);
+}
+
+pub(super) fn boot_probe_complete() -> bool {
+    BOOT_PROBE_COMPLETE.load(Ordering::Acquire)
+}
+
+async fn probe_and_replay(preferred_kind: u8) {
     let slot = crate::percpu::current_slot();
     let kind = crate::workers::core_kind_for_slot(slot as u32);
     crate::log_os::service_important_line(format_args!(

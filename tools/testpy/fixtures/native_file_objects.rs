@@ -203,6 +203,40 @@ mod r{
     #[test]fn conditional_and_streamed_writes_authorize_at_publication(){
      reset();use authorized::{self as auth,Actor};use sha2::{Digest,Sha256};crate::run(auth::create_dir_all(Actor::Host,D,"apps/demo")).unwrap();crate::run(stamp_directory_key_async(D,"apps/demo",key(8))).unwrap();crate::access_key_db::grant(1,key(8));assert_eq!(crate::run(auth::write_checked(Actor::Vm(1,1),D,"apps/demo/state",b"old",ContentTypeId::BLOB,true,None,false,false)),Ok(true));let file_id=INDEX.lock()["apps/demo/state"].file_id;let expected: [u8;32]=Sha256::digest(b"old").into();assert_eq!(crate::run(auth::write_checked(Actor::Vm(2,1),D,"apps/demo/state",b"bad",ContentTypeId::BLOB,false,Some(expected),false,false)),Err(CheckedWriteError::Device(block::Error::PermissionDenied)));assert_eq!(crate::run(auth::write_checked(Actor::Vm(1,1),D,"apps/demo/state",b"new",ContentTypeId::BLOB,false,Some(expected),false,false)),Ok(true));assert_eq!(INDEX.lock()["apps/demo/state"].file_id,file_id);assert_eq!(crate::run(auth::write_checked(Actor::Vm(1,1),D,"apps/demo/state",b"bad",ContentTypeId::BLOB,false,Some(expected),false,false)),Err(CheckedWriteError::Conflict));let handle=crate::run(auth::write_begin(Actor::Vm(1,1),D,"apps/demo/state",6,ContentTypeId::BLOB,true)).unwrap().unwrap();crate::run(file_write_chunk_async(handle,b"first")).unwrap();crate::access_key_db::clear();assert_eq!(crate::run(file_write_finish_async(handle)),Err(block::Error::PermissionDenied));assert!(!WRITER.load(Ordering::SeqCst));assert_eq!(disk("apps/demo/state").unwrap(),b"new");crate::access_key_db::grant(1,key(8));let handle=crate::run(auth::write_begin(Actor::Vm(1,1),D,"apps/demo/state",3,ContentTypeId::BLOB,true)).unwrap().unwrap();crate::run(file_write_chunk_async(handle,b"yes")).unwrap();crate::run(file_write_finish_async(handle)).unwrap();assert_eq!(disk("apps/demo/state").unwrap(),b"yes");assert_eq!(INDEX.lock()["apps/demo/state"].file_id,file_id);
     }
+
+    #[test]
+    fn gna_enrollment_is_host_only_and_replaced_atomically() {
+        reset();
+        use authorized::{self as auth, Actor};
+        let path = auth::GNA_ENROLLMENT_PATH;
+        assert!(crate::run(auth::open_read(Actor::Host, D, path)).unwrap().is_none());
+        assert_eq!(crate::run(auth::create_dir_all(Actor::Host, D, "trueos")), Ok(true));
+        let publish = |bytes| {
+            crate::run(file_in_checked_with_type_policy_async(
+                D, path, bytes, ContentTypeId::BLOB, false, None,
+                CheckedWriteTypePolicy::Retain, Actor::Host,
+            ))
+        };
+        assert_eq!(publish(b"first template"), Ok(true));
+        let previous = crate::run(auth::open_read(Actor::Host, D, path)).unwrap().unwrap();
+        FAIL_WRITE.store(true, Ordering::SeqCst);
+        assert_eq!(publish(b"failed replacement"), Err(CheckedWriteError::Device(block::Error::Io)));
+        assert_eq!(disk(path).as_deref(), Some(&b"first template"[..]));
+        assert_eq!(publish(b"new template"), Ok(true));
+        assert_eq!(disk(path).as_deref(), Some(&b"new template"[..]));
+        let mut original = [0; 14];
+        assert_eq!(crate::run(file_read_handle_range_async(previous, 0, &mut original)), Ok(Some(14)));
+        assert_eq!(&original, b"first template");
+        for actor in [Actor::Public, Actor::Vm(1, 1)] {
+            assert!(matches!(crate::run(auth::open_read(actor, D, path)), Err(block::Error::PermissionDenied)));
+            assert_eq!(crate::run(auth::write(actor, D, path, b"guest", ContentTypeId::BLOB, true)),
+                       Err(block::Error::PermissionDenied));
+            assert_eq!(crate::run(auth::rename(actor, D, "trueos", "moved", false, true)),
+                       Err(block::Error::PermissionDenied));
+            assert!(crate::run(auth::list(actor, D, "trueos", 10)).unwrap().unwrap().entries.is_empty());
+        }
+    }
+
     #[test]fn pinned_reads_selection_and_json_keep_authorized_view(){
      reset();use authorized::{self as auth,Actor};crate::run(auth::create_dir_all(Actor::Host,D,"apps/demo")).unwrap();crate::run(stamp_directory_key_async(D,"apps/demo",key(9))).unwrap();crate::access_key_db::grant(1,key(9));crate::run(auth::write(Actor::Vm(1,1),D,"apps/demo/text",b"private",ContentTypeId::UTF8_TEXT,false)).unwrap();crate::run(auth::write(Actor::Public,D,"public",b"open",ContentTypeId::UTF8_TEXT,false)).unwrap();assert!(matches!(crate::run(auth::open_read(Actor::Public,D,"apps/demo/text")),Err(block::Error::PermissionDenied)));let handle=crate::run(auth::open_read(Actor::Vm(1,1),D,"apps/demo/text")).unwrap().unwrap();crate::run(auth::write(Actor::Vm(1,1),D,"apps/demo/text",b"changed",ContentTypeId::UTF8_TEXT,false)).unwrap();let mut bytes=[0;8];assert_eq!(crate::run(file_read_handle_range_async(handle,0,&mut bytes)),Ok(Some(7)));assert_eq!(&bytes[..7],b"private");crate::access_key_db::reuse_slot();assert_eq!(crate::run(file_read_handle_range_async(handle,0,&mut bytes)),Err(block::Error::PermissionDenied));crate::access_key_db::reset_epoch();assert_eq!(crate::run(auth::select(Actor::Public,D,"",ContentTypeId::UTF8_TEXT,8)).unwrap().files,vec![String::from("public")]);assert_eq!(crate::run(auth::select(Actor::Vm(1,1),D,"apps/demo",ContentTypeId::UTF8_TEXT,8)).unwrap().files,vec![String::from("text")]);let public=crate::run(auth::json_all(Actor::Public,D,100)).unwrap().unwrap();assert!(public.contains("public"));assert!(!public.contains("demo"));let owner=crate::run(auth::json_all(Actor::Vm(1,1),D,100)).unwrap().unwrap();assert!(owner.contains("apps/demo/text"));assert!(owner.contains("\"kind\":\"key\""));
     }

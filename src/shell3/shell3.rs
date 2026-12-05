@@ -21,6 +21,8 @@ mod picker;
 pub(crate) mod tlb;
 #[path = "system/vcpy.rs"]
 mod vcpy;
+#[path = "system/wake.rs"]
+mod wake;
 pub(crate) use os::matrix_target_interrupted;
 pub(crate) mod capture;
 #[path = "capture/camera.rs"]
@@ -1818,6 +1820,15 @@ impl Shell3 {
                     self.active_matrix_lifetime,
                     error.into(),
                 );
+            }
+        } else if self.mode == Mode::ADM && text == wake::SLOT {
+            match wake::start(self.tui_frontend()) {
+                Ok(()) => self.enter_native_terminal(&text),
+                Err(error) => MatrixSlots::echo(
+                    self.active_matrix_slot.as_deref(),
+                    self.active_matrix_lifetime,
+                    error,
+                ),
             }
         } else if self.mode == Mode::ADM && capture::recognizes(&text) {
             match capture::start(&text, self.tui_frontend()) {

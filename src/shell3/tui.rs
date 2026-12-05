@@ -769,6 +769,7 @@ pub(super) fn native_requires_human_input(frontend: u64, name: Option<&str>) -> 
         route.frontend == Some(frontend) && Some(route.lease.name()) == name
             && route.native.as_ref().is_some_and(|native| native.active)
             && (route.lease.name() == super::audio_link::SLOT
+                || route.lease.name() == super::wake::SLOT
                 || super::capture::recognizes(route.lease.name()))
     })
 }
