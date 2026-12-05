@@ -1,14 +1,8 @@
 #![allow(dead_code)]
 extern crate alloc;
-extern crate self as trueos_time;
 extern crate self as v;
 use std::cell::RefCell;
 
-pub struct Instant;
-impl Instant {
-    pub fn now() -> Self { Self }
-    pub fn as_millis(&self) -> u64 { 0 }
-}
 pub mod vdrag { pub const PATH_LIST_V1: u32 = 1; }
 #[derive(Default)]
 struct World {
@@ -70,7 +64,6 @@ mod ui4 {
         pub fn registered_request(_: super::WindowOwner, _: super::WindowId) -> Option<()> { None }
         pub fn open(_: super::Ui4CursorSource, _: super::WindowOwner, _: super::WindowId, _: (u32,u32), _: u32, _: ()) -> Result<(), ()> { Ok(()) }
     }
-    mod codex_handoff { pub fn has_parked() -> bool { false } }
     pub mod codex_prompt {
         use alloc::{string::String, sync::Arc, vec::Vec};
         use core::sync::atomic::{AtomicBool, Ordering};
@@ -78,16 +71,11 @@ mod ui4 {
         use super::Ui4CursorSource;
         use crate::r::services::codex_input_service as codex;
         #[path="@ATTACHMENTS@"] mod attachments;
-        struct AttachmentRequest {
-            source: Ui4CursorSource, anchor: (u32, u32), target: Option<codex::Target>,
+        struct OpenRequest {
+            source: Ui4CursorSource, anchor: (u32, u32), target: codex::Target,
             paths: Vec<String>, previews: Vec<(Arc<super::drag_drop::DragPreview>, (u32,u32))>,
         }
-        enum OpenRequest { Attachments(AttachmentRequest), Voice }
-        #[derive(Default)]
-        struct PromptAdmission { pending: Option<OpenRequest>, occupied: bool }
-        static ADMISSION: Mutex<PromptAdmission> = Mutex::new(PromptAdmission {
-            pending: None, occupied: false,
-        });
+        static OPEN_REQUEST: Mutex<Option<OpenRequest>> = Mutex::new(None);
         static SUBMITTING: AtomicBool = AtomicBool::new(false);
         static ACTIVE_TARGET: Mutex<Option<codex::Target>> = Mutex::new(None);
         static RESERVED_PATHS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -95,19 +83,8 @@ mod ui4 {
         impl Signal { fn signal(&self, _: ()) {} }
         static OPEN_SIGNAL: Signal = Signal;
         @REQUEST_ATTACHMENTS@
-        pub fn reset() {
-            *ADMISSION.lock() = PromptAdmission::default();
-            *ACTIVE_TARGET.lock() = None;
-            RESERVED_PATHS.lock().clear();
-            SUBMITTING.store(false, Ordering::Release);
-        }
-        pub fn pending() -> Option<(codex::Target, Vec<String>)> {
-            let admission = ADMISSION.lock();
-            let Some(OpenRequest::Attachments(request)) = admission.pending.as_ref() else { return None };
-            Some((request.target?, request.paths.clone()))
-        }
-        pub fn set_voice_pending() { ADMISSION.lock().pending = Some(OpenRequest::Voice); }
-        pub fn voice_pending() -> bool { matches!(ADMISSION.lock().pending, Some(OpenRequest::Voice)) }
+        pub fn reset() { *OPEN_REQUEST.lock() = None; *ACTIVE_TARGET.lock() = None; RESERVED_PATHS.lock().clear(); SUBMITTING.store(false, Ordering::Release); }
+        pub fn pending() -> Option<(codex::Target, Vec<String>)> { OPEN_REQUEST.lock().as_ref().map(|r| (r.target, r.paths.clone())) }
         pub fn retain(target: codex::Target) { *ACTIVE_TARGET.lock() = Some(target); }
     }
     pub mod input_broker {
@@ -122,10 +99,9 @@ mod ui4 {
         fn dock_target_at_in_zones(_: u32, _: u32, _: &[()]) -> Option<WindowDockTarget> { None }
         pub fn notify_slot4_visual_change() { crate::world(|w| w.notifications += 1); }
         pub fn claim_drag_gesture(_: Ui4CursorSource) { let circle = spirit_dock_circle(); crate::world(|w| w.circle = circle); }
-        struct DesktopContextMenu { anchor: (u32,u32), opened_at_ms: u64 }
         struct Route {
             secondary_anchor: Option<(u32,u32)>, secondary_dragged: bool,
-            suppress_context_menu_open: bool, context_menu: Option<DesktopContextMenu>,
+            suppress_context_menu_open: bool, context_menu: Option<(u32,u32)>,
             spirit_dock_circle: Option<Ui4SpiritDockCircle>,
         }
         impl Route { fn color(&self) -> u32 { 0 } }
@@ -204,19 +180,6 @@ mod ui4 {
         assert_eq!(codex_prompt::pending(),Some((Target(7),vec!["2:/apps/common/report.csv".into(),"2:/apps/common/data folder/".into()])));
         assert!(drag_drop::cancel(WindowOwner::Vm(20),token),"external acceptance suppresses the producer's local action");
         assert!(!drag_drop::release_to_codex(source(20),(581,432)));
-    }
-    #[test]
-    fn accepted_reference_drop_replaces_a_queued_voice_notice() {
-        reset();
-        codex_prompt::set_voice_pending();
-        assert!(codex_prompt::voice_pending());
-
-        let token = begin();
-        input_broker::release_primary(source(20),581,432);
-
-        assert!(!codex_prompt::voice_pending());
-        assert_eq!(codex_prompt::pending(),Some((Target(7),vec!["2:/apps/common/report.csv".into(),"2:/apps/common/data folder/".into()])));
-        assert!(drag_drop::cancel(WindowOwner::Vm(20),token));
     }
     #[test]
     fn stopped_or_replaced_codex_cannot_receive_an_older_drag() {

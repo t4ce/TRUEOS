@@ -139,20 +139,6 @@ impl Network {
 
     pub fn server_ipv4(&self) -> [u8; 4] { self.server }
 
-    #[cfg(feature = "gna-direct-probe")]
-    pub fn client_mac(&self) -> Option<[u8; 6]> {
-        let mode = unsafe { &*(*self.protocol).mode };
-        let request = &mode.dhcp_discover.raw;
-        let ack = &mode.dhcp_ack.raw;
-        if bool::from(mode.dhcp_discover_valid) && request[..3] == [1, 1, 6] {
-            return request[28..34].try_into().ok();
-        }
-        if bool::from(mode.dhcp_ack_received) && ack[..3] == [2, 1, 6] {
-            return ack[28..34].try_into().ok();
-        }
-        None
-    }
-
     /// Stop firmware network activity after every boot file has been loaded.
     /// This can free firmware allocations, so call before the final memory
     /// map and ExitBootServices sequence.

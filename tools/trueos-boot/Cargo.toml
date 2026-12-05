@@ -16,12 +16,6 @@ bench = false
 r-efi = "=5.3.0"
 microfont = { path = "../../vendor/microfont", default-features = false, features = ["hex"] }
 
-[features]
-gna-direct-probe = []
-gna-vnni-replay = []
-trueos-keyword = []
-trueos-keyword-enroll = ["trueos-keyword"]
-
 [profile.dev]
 panic = "abort"
 

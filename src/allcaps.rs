@@ -57,7 +57,6 @@ pub mod cpu_task_pool {
 
 pub mod probes {
     pub const MIO_BOOT_PROBE: bool = false;
-    pub(crate) const GNA_PREFERRED_CORE_KIND: u8 = crate::workers::CORE_KIND_EFF;
     pub const INTEL_GPGPU_ARTIFACT_BOOT_SMOKETESTS: bool = false;
     /// One small, non-display Collapse5/merge arithmetic probe is started by
     /// the boot task registry and verified word-for-word after RCS retirement.

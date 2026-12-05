@@ -3,8 +3,6 @@
 //! Every check observes records under the same root lease as its operation.
 use super::*;
 
-pub(crate) const VOICE_KEYWORD_PATH: &str = "trueos/voice-keyword.v1";
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Actor {
     Host,
@@ -37,16 +35,11 @@ fn canonical_path(path: &str) -> Result<&str, block::Error> {
     Ok(path)
 }
 
-/// Kernel files reserved from public and guest namespace operations.
+/// This catalog defines ownership and grants; no guest scope bypasses it.
 fn reserved_path(path: &str) -> bool {
     path == "users"
         || path.starts_with("users/")
-        || [
-            "trueos/uncrypted.blob",
-            "trueos/cry-key.tpm",
-            "trueos/users-ever-persisted",
-            VOICE_KEYWORD_PATH,
-        ]
+        || ["trueos/uncrypted.blob", "trueos/cry-key.tpm", "trueos/users-ever-persisted"]
             .iter()
             .any(|reserved| {
                 path == *reserved
