@@ -1,4 +1,4 @@
-//! Wi-Fi microphone presence and on-demand capture of stereo RTP L16.
+//! Wi-Fi microphone presence, recording, and a best-effort stereo RTP L16 analysis tap.
 
 use alloc::{collections::VecDeque, vec::Vec};
 use spin::Mutex;
@@ -11,13 +11,17 @@ const STREAM_TIMEOUT_MS: u64 = 2_000;
 const REORDER_WAIT_MS: u64 = 60;
 const REORDER_PACKETS: i16 = 16;
 const BUFFER_FRAMES: usize = 2 * CAPTURE_SAMPLE_RATE;
+const TAP_BUFFER_FRAMES: usize = CAPTURE_SAMPLE_RATE / 4;
+const TAP_BUFFER_SPANS: usize = 32;
 const FRAME_BYTES: usize = super::FRAME_BYTES;
 
 type Frame = [i16; 2];
 
 static RECEIVER: Mutex<Receiver> = Mutex::new(Receiver {
     stream: None,
+    stream_generation: 0,
     capture: None,
+    tap: None,
 });
 
 /// A single recording holds this guard. Idle receivers retain no audio.
@@ -50,6 +54,48 @@ impl Drop for Capture {
     fn drop(&mut self) {
         let capture = RECEIVER.lock().capture.take();
         drop(capture);
+    }
+}
+
+/// A separate reader for live analysis that does not consume recording samples.
+pub(crate) struct Tap(());
+
+#[derive(Clone, Copy)]
+pub(crate) struct TapBlock {
+    pub(crate) frames: usize,
+    /// RTP timestamp of the first frame, in wrapping 48 kHz stereo frame ticks.
+    pub(crate) first_timestamp: u32,
+    pub(crate) ssrc: u32,
+    pub(crate) stream_generation: u64,
+    pub(crate) discontinuity: bool,
+}
+
+pub(crate) fn start_tap() -> Result<Tap, &'static str> {
+    let tap = TapBuffer::new()?;
+    let mut receiver = RECEIVER.lock();
+    if receiver.tap.is_some() {
+        return Err("Wi-Fi microphone analysis tap is already active");
+    }
+    receiver.tap = Some(tap);
+    Ok(Tap(()))
+}
+
+impl Tap {
+    /// Read at most one contiguous source span. Gaps are reported on the next span.
+    pub(crate) fn drain(&self, out: &mut [Frame]) -> Option<TapBlock> {
+        let mut receiver = RECEIVER.lock();
+        let now_ms = super::monotonic_millis();
+        receiver.expire_stream(now_ms);
+        let tap = receiver.tap.as_mut()?;
+        tap.flush_reorder(now_ms, false);
+        tap.drain(out)
+    }
+}
+
+impl Drop for Tap {
+    fn drop(&mut self) {
+        let tap = RECEIVER.lock().tap.take();
+        drop(tap);
     }
 }
 
@@ -134,7 +180,9 @@ struct Stream {
 
 struct Receiver {
     stream: Option<Stream>,
+    stream_generation: u64,
     capture: Option<CaptureBuffer>,
+    tap: Option<TapBuffer>,
 }
 
 impl Receiver {
@@ -167,6 +215,9 @@ impl Receiver {
             if let Some(capture) = self.capture.as_mut() {
                 capture.error.get_or_insert("Wi-Fi microphone disconnected");
             }
+            if let Some(tap) = self.tap.as_mut() {
+                tap.reset();
+            }
         }
     }
 
@@ -188,6 +239,7 @@ impl Receiver {
                 stream.last_advance_ms = now_ms;
             }
         } else {
+            self.stream_generation = self.stream_generation.wrapping_add(1);
             self.stream = Some(Stream {
                 peer,
                 ssrc: packet.ssrc,
@@ -197,6 +249,9 @@ impl Receiver {
         }
         if let Some(capture) = self.capture.as_mut() {
             capture.receive(packet, now_ms);
+        }
+        if let Some(tap) = self.tap.as_mut() {
+            tap.receive(packet, self.stream_generation, now_ms);
         }
         connected
     }
@@ -211,6 +266,207 @@ struct Pending {
     timestamp: u32,
     arrived_ms: u64,
     frames: Vec<Frame>,
+}
+
+fn queue_reorder(
+    reorder: &mut Vec<Pending>,
+    packet: &Packet<'_>,
+    next: u16,
+    now_ms: u64,
+) -> Result<(), alloc::collections::TryReserveError> {
+    let ahead = sequence_delta(packet.sequence, next);
+    let Err(index) =
+        reorder.binary_search_by_key(&ahead, |pending| sequence_delta(pending.sequence, next))
+    else {
+        return Ok(());
+    };
+    let mut frames = Vec::new();
+    let incoming = packet.frames();
+    frames.try_reserve_exact(incoming.len())?;
+    frames.extend(incoming);
+    reorder.insert(
+        index,
+        Pending {
+            sequence: packet.sequence,
+            timestamp: packet.timestamp,
+            arrived_ms: now_ms,
+            frames,
+        },
+    );
+    Ok(())
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct TapSource {
+    generation: u64,
+    ssrc: u32,
+}
+
+struct TapBuffer {
+    pcm: VecDeque<Frame>,
+    spans: VecDeque<TapBlock>,
+    reorder: Vec<Pending>,
+    source: Option<TapSource>,
+    next_packet: Option<(u16, u32)>,
+}
+
+impl TapBuffer {
+    fn new() -> Result<Self, &'static str> {
+        let mut pcm = VecDeque::new();
+        let mut spans = VecDeque::new();
+        let mut reorder = Vec::new();
+        pcm.try_reserve_exact(TAP_BUFFER_FRAMES)
+            .and_then(|_| spans.try_reserve_exact(TAP_BUFFER_SPANS))
+            .and_then(|_| reorder.try_reserve_exact(REORDER_PACKETS as usize))
+            .map_err(|_| "Wi-Fi microphone analysis tap buffer allocation failed")?;
+        Ok(Self {
+            pcm,
+            spans,
+            reorder,
+            source: None,
+            next_packet: None,
+        })
+    }
+
+    fn reset(&mut self) {
+        self.pcm.clear();
+        self.spans.clear();
+        self.reorder.clear();
+        self.source = None;
+        self.next_packet = None;
+    }
+
+    fn receive(&mut self, packet: &Packet<'_>, generation: u64, now_ms: u64) {
+        let source = TapSource {
+            generation,
+            ssrc: packet.ssrc,
+        };
+        if self.source != Some(source) {
+            self.reset();
+            self.source = Some(source);
+        }
+        self.flush_reorder(now_ms, false);
+        if let Some((next, _)) = self.next_packet {
+            let ahead = sequence_delta(packet.sequence, next);
+            if ahead < 0 {
+                return;
+            }
+            if ahead > 0 {
+                let pending_frames = self
+                    .reorder
+                    .iter()
+                    .map(|pending| pending.frames.len())
+                    .sum::<usize>();
+                if ahead <= REORDER_PACKETS
+                    && pending_frames + packet.frames().len() <= TAP_BUFFER_FRAMES
+                    && queue_reorder(&mut self.reorder, packet, next, now_ms).is_ok()
+                {
+                    return;
+                }
+                // Skip an unresolved gap promptly if the tap reached its reorder budget.
+                self.flush_reorder(now_ms, true);
+                if self
+                    .next_packet
+                    .is_some_and(|(next, _)| sequence_delta(packet.sequence, next) < 0)
+                {
+                    return;
+                }
+            }
+        }
+        self.append(source, packet.sequence, packet.timestamp, packet.frames());
+        self.flush_reorder(now_ms, false);
+    }
+
+    fn flush_reorder(&mut self, now_ms: u64, force: bool) {
+        while let (Some(packet), Some((next, _)), Some(source)) =
+            (self.reorder.first(), self.next_packet, self.source)
+        {
+            if !force
+                && packet.sequence != next
+                && now_ms.saturating_sub(packet.arrived_ms) < REORDER_WAIT_MS
+            {
+                break;
+            }
+            let packet = self.reorder.remove(0);
+            self.append(
+                source,
+                packet.sequence,
+                packet.timestamp,
+                packet.frames.into_iter(),
+            );
+        }
+    }
+
+    fn append(
+        &mut self,
+        source: TapSource,
+        sequence: u16,
+        timestamp: u32,
+        frames: impl ExactSizeIterator<Item = Frame>,
+    ) {
+        let len = frames.len();
+        let skip = len.saturating_sub(TAP_BUFFER_FRAMES);
+        let frames_to_keep = len - skip;
+        let discard = (self.pcm.len() + frames_to_keep).saturating_sub(TAP_BUFFER_FRAMES);
+        if discard != 0 {
+            self.discard_oldest(discard);
+        }
+        let discontinuity = self.next_packet != Some((sequence, timestamp))
+            || skip != 0
+            || (discard != 0 && self.spans.is_empty());
+
+        if discontinuity || self.spans.is_empty() {
+            if self.spans.len() == TAP_BUFFER_SPANS {
+                self.discard_oldest(self.spans[0].frames);
+            }
+            self.spans.push_back(TapBlock {
+                frames: frames_to_keep,
+                first_timestamp: timestamp.wrapping_add(skip as u32),
+                ssrc: source.ssrc,
+                stream_generation: source.generation,
+                discontinuity,
+            });
+        } else if let Some(span) = self.spans.back_mut() {
+            span.frames += frames_to_keep;
+        }
+        self.pcm.extend(frames.skip(skip));
+        self.next_packet = Some((sequence.wrapping_add(1), timestamp.wrapping_add(len as u32)));
+    }
+
+    fn discard_oldest(&mut self, count: usize) {
+        self.pcm.drain(..count);
+        let mut remaining = count;
+        while let Some(span) = self.spans.front_mut() {
+            if remaining < span.frames {
+                span.frames -= remaining;
+                span.first_timestamp = span.first_timestamp.wrapping_add(remaining as u32);
+                span.discontinuity = true;
+                break;
+            }
+            remaining -= span.frames;
+            self.spans.pop_front();
+        }
+    }
+
+    fn drain(&mut self, out: &mut [Frame]) -> Option<TapBlock> {
+        let span = *self.spans.front()?;
+        let count = span.frames.min(out.len());
+        if count == 0 {
+            return None;
+        }
+        drain_pcm(&mut self.pcm, &mut out[..count]);
+        if count == span.frames {
+            self.spans.pop_front();
+        } else if let Some(front) = self.spans.front_mut() {
+            front.frames -= count;
+            front.first_timestamp = front.first_timestamp.wrapping_add(count as u32);
+            front.discontinuity = false;
+        }
+        Some(TapBlock {
+            frames: count,
+            ..span
+        })
+    }
 }
 
 struct CaptureBuffer {
@@ -232,7 +488,9 @@ impl CaptureBuffer {
                 return;
             }
             if (1..=REORDER_PACKETS).contains(&ahead) {
-                self.queue_reorder(packet, next, ahead, now_ms);
+                if queue_reorder(&mut self.reorder, packet, next, now_ms).is_err() {
+                    self.error = Some("Wi-Fi microphone reorder buffer allocation failed");
+                }
                 return;
             }
             if ahead > REORDER_PACKETS {
@@ -241,31 +499,6 @@ impl CaptureBuffer {
         }
         self.append(packet.sequence, packet.timestamp, packet.frames());
         self.flush_reorder(now_ms, false);
-    }
-
-    fn queue_reorder(&mut self, packet: &Packet<'_>, next: u16, ahead: i16, now_ms: u64) {
-        let Err(index) = self
-            .reorder
-            .binary_search_by_key(&ahead, |pending| sequence_delta(pending.sequence, next))
-        else {
-            return;
-        };
-        let mut frames = Vec::new();
-        let incoming = packet.frames();
-        if frames.try_reserve_exact(incoming.len()).is_err() {
-            self.error = Some("Wi-Fi microphone reorder buffer allocation failed");
-            return;
-        }
-        frames.extend(incoming);
-        self.reorder.insert(
-            index,
-            Pending {
-                sequence: packet.sequence,
-                timestamp: packet.timestamp,
-                arrived_ms: now_ms,
-                frames,
-            },
-        );
     }
 
     fn flush_reorder(&mut self, now_ms: u64, force: bool) {
@@ -317,14 +550,18 @@ impl CaptureBuffer {
     }
 
     fn drain(&mut self, out: &mut [Frame]) -> usize {
-        let count = out.len().min(self.pcm.len());
-        let (first, second) = self.pcm.as_slices();
-        let left = count.min(first.len());
-        out[..left].copy_from_slice(&first[..left]);
-        out[left..count].copy_from_slice(&second[..count - left]);
-        self.pcm.drain(..count);
-        count
+        drain_pcm(&mut self.pcm, out)
     }
+}
+
+fn drain_pcm(pcm: &mut VecDeque<Frame>, out: &mut [Frame]) -> usize {
+    let count = out.len().min(pcm.len());
+    let (first, second) = pcm.as_slices();
+    let left = count.min(first.len());
+    out[..left].copy_from_slice(&first[..left]);
+    out[left..count].copy_from_slice(&second[..count - left]);
+    pcm.drain(..count);
+    count
 }
 
 #[cfg(test)]
@@ -353,7 +590,9 @@ mod tests {
     fn receiver() -> Receiver {
         Receiver {
             stream: None,
+            stream_generation: 0,
             capture: None,
+            tap: None,
         }
     }
 
@@ -422,6 +661,119 @@ mod tests {
         assert_eq!(output[..2], [[0, 0], [2, -3]]);
         assert!(!feed(&mut receiver, 1, 1, 4 + REORDER_WAIT_MS + 1));
         assert!(receiver.capture.as_ref().unwrap().pcm.is_empty());
+    }
+
+    #[test]
+    fn tap_reorders_across_wrap_alongside_recording() {
+        let mut receiver = receiver();
+        receiver.start_capture(0).unwrap();
+        receiver.tap = Some(TapBuffer::new().unwrap());
+        assert!(feed(&mut receiver, u16::MAX - 1, u32::MAX - 1, 0));
+        assert!(!feed(&mut receiver, 0, 0, 1));
+        assert!(!feed(&mut receiver, 0, 0, 2));
+        assert!(!feed(&mut receiver, u16::MAX, u32::MAX, 3));
+        assert!(!feed(&mut receiver, 1, 1, 4));
+
+        let tap = receiver.tap.as_mut().unwrap();
+        let mut output = [[0; 2]; 8];
+        let block = tap.drain(&mut output[..1]).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, u32::MAX - 1));
+        assert_eq!((block.ssrc, block.stream_generation), (45, 1));
+        assert!(block.discontinuity);
+        assert_eq!(output[0], [-2, 1]);
+
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (3, u32::MAX));
+        assert!(!block.discontinuity);
+        assert_eq!(output[..3], [[-1, 0], [0, -1], [1, -2]]);
+        assert!(tap.drain(&mut output).is_none());
+
+        let capture = receiver.capture.as_mut().unwrap();
+        assert_eq!(capture.drain(&mut output), 4);
+        assert_eq!(output[..4], [[-2, 1], [-1, 0], [0, -1], [1, -2]]);
+    }
+
+    #[test]
+    fn tap_reports_expired_gaps_and_keeps_timestamp_order() {
+        let mut receiver = receiver();
+        receiver.tap = Some(TapBuffer::new().unwrap());
+        assert!(feed(&mut receiver, 30, 100, 0));
+        assert!(!feed(&mut receiver, 32, 102, 1));
+
+        let mut output = [[0; 2]; 8];
+        let tap = receiver.tap.as_mut().unwrap();
+        assert_eq!(tap.drain(&mut output).unwrap().first_timestamp, 100);
+        tap.flush_reorder(REORDER_WAIT_MS, false);
+        assert!(tap.drain(&mut output).is_none());
+        tap.flush_reorder(1 + REORDER_WAIT_MS, false);
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, 102));
+        assert!(block.discontinuity);
+        assert_eq!(output[0], [32, -33]);
+
+        assert!(!feed(&mut receiver, 31, 101, 2 + REORDER_WAIT_MS));
+        assert!(receiver.tap.as_mut().unwrap().drain(&mut output).is_none());
+        assert!(!feed(&mut receiver, 33, 103, 3 + REORDER_WAIT_MS));
+        let block = receiver.tap.as_mut().unwrap().drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, 103));
+        assert!(!block.discontinuity);
+    }
+
+    #[test]
+    fn tap_expires_stale_audio_and_restarts_from_new_source() {
+        let mut receiver = receiver();
+        receiver.tap = Some(TapBuffer::new().unwrap());
+        assert!(feed(&mut receiver, 31, 100, 0));
+        assert!(!feed(&mut receiver, 33, 102, 1));
+        let other = EndpointV4::new([192, 0, 2, 6], 5004);
+        let bytes = packet_bytes(7, 300, 91, [80, -90]);
+        let packet = Packet::parse(&bytes).unwrap();
+        assert!(!receiver.receive(other, &packet, STREAM_TIMEOUT_MS));
+        assert!(receiver.receive(other, &packet, 1 + STREAM_TIMEOUT_MS));
+
+        let tap = receiver.tap.as_mut().unwrap();
+        let mut output = [[0; 2]; 4];
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (1, 300));
+        assert_eq!((block.ssrc, block.stream_generation), (91, 2));
+        assert!(block.discontinuity);
+        assert_eq!(output[0], [80, -90]);
+        assert!(tap.drain(&mut output).is_none());
+        assert!(tap.reorder.is_empty());
+    }
+
+    #[test]
+    fn tap_overrun_keeps_recent_audio_and_marks_new_head() {
+        let mut tap = TapBuffer::new().unwrap();
+        let pcm = vec![0; TAP_BUFFER_FRAMES * FRAME_BYTES];
+        tap.receive(
+            &Packet {
+                sequence: 10,
+                timestamp: 100,
+                ssrc: 2,
+                pcm: &pcm,
+            },
+            1,
+            0,
+        );
+        let mut output = [[0; 2]; 8];
+        assert!(tap.drain(&mut output).unwrap().discontinuity);
+
+        let pcm = [1; 16 * FRAME_BYTES];
+        tap.receive(
+            &Packet {
+                sequence: 11,
+                timestamp: 100 + TAP_BUFFER_FRAMES as u32,
+                ssrc: 2,
+                pcm: &pcm,
+            },
+            1,
+            1,
+        );
+        assert_eq!(tap.pcm.len(), TAP_BUFFER_FRAMES);
+        let block = tap.drain(&mut output).unwrap();
+        assert_eq!((block.frames, block.first_timestamp), (8, 116));
+        assert!(block.discontinuity);
     }
 
     #[test]

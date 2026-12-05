@@ -766,7 +766,7 @@ pub fn try_function_level_reset(bus: u8, slot: u8, function: u8) -> bool {
     true
 }
 
-fn find_capability_bdf(bus: u8, slot: u8, function: u8, cap_id: u8) -> Option<u16> {
+pub(crate) fn find_capability_bdf(bus: u8, slot: u8, function: u8, cap_id: u8) -> Option<u16> {
     let status = config_read_u16(bus, slot, function, 0x06);
     if (status & PCI_STATUS_CAP_LIST) == 0 {
         return None;

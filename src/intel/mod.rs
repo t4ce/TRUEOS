@@ -13,6 +13,8 @@ pub(crate) use self::display::lut_dsb::{
 };
 pub(crate) use self::display::{DISPLAY_COLOR_ROUTE_LOCK, uses_ab_dbuf_layout};
 pub(crate) mod format;
+pub(crate) mod gna;
+pub(crate) mod voice_keyword;
 #[path = "gpgpu/gpgpu.rs"]
 pub(crate) mod gpgpu;
 mod gpu_device;

@@ -99,7 +99,8 @@ define_started_flags!(
     LOGTOTCP_STARTED,
     AUDIO_HTTP_STARTED,
     AUDIO_PLAYBACK_CLOCK_STARTED,
-    HDA_SERVICE_STARTED
+    HDA_SERVICE_STARTED,
+    GNA_SERVICE_STARTED
 );
 
 #[cfg(feature = "legacy_vm_checkpoint")]
@@ -237,16 +238,21 @@ fn spawn_on_worker<S: Send>(
 
 #[inline]
 fn spawn_on_eff_worker<S: Send>(
-    spawner: Spawner,
+    _spawner: Spawner,
     task: impl FnOnce(crate::workers::WorkerSpawner) -> Result<SpawnToken<S>, SpawnError>,
 ) -> SpawnAttempt {
-    let worker = crate::workers::pick_eff_background_spawner_with_slot()
+    spawn_on_worker_with_core_hint(crate::workers::CORE_KIND_EFF, task)
+}
+
+fn spawn_on_worker_with_core_hint<S: Send>(
+    preferred_kind: u8,
+    task: impl FnOnce(crate::workers::WorkerSpawner) -> Result<SpawnToken<S>, SpawnError>,
+) -> SpawnAttempt {
+    let worker = crate::workers::pick_background_spawner_with_kind(preferred_kind)
         .or_else(crate::workers::pick_background_spawner_with_slot);
     let Some((_slot, _kind, worker_spawner)) = worker else {
-        let _ = spawner;
         return SpawnAttempt::Skipped;
     };
-    let _ = spawner;
     match task(worker_spawner) {
         Ok(token) => {
             worker_spawner.spawn(token);
@@ -842,6 +848,16 @@ fn spawn_hda_service(spawner: Spawner) -> SpawnAttempt {
     }
 }
 
+fn spawn_gna_service(_spawner: Spawner) -> SpawnAttempt {
+    if !crate::workers::all_topology_spawners_registered() {
+        return SpawnAttempt::Skipped;
+    }
+    let preferred_kind = crate::allcaps::probes::GNA_PREFERRED_CORE_KIND;
+    spawn_on_worker_with_core_hint(preferred_kind, |_| {
+        super::gna_service::gna_service_task(preferred_kind)
+    })
+}
+
 #[inline]
 fn intel_device_gate() -> bool {
     crate::intel::has_claimed_device()
@@ -948,7 +964,7 @@ const BP_AUTOSTART_READY: u32 =
     crate::r::readiness::BACKGROUND_AP_WORKER_READY | crate::r::readiness::VTHREAD_HW_TAG_READY;
 // Own the AtomicBool fields in a static array; an interior-mutable temporary
 // cannot be promoted behind a shared slice reference.
-const TASK_COUNT: usize = 64
+const TASK_COUNT: usize = 65
     + cfg!(feature = "trueos_h264_encode_stream") as usize
     + 2 * cfg!(feature = "legacy_vm_checkpoint") as usize;
 static TASKS: [TaskSpec; TASK_COUNT] = [
@@ -1309,6 +1325,12 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
     TaskSpec::enabled("raple-service", 0, &RAPLE_SERVICE_STARTED, spawn_raple_service),
     TaskSpec::enabled("thermal-service", 0, &THERMAL_SERVICE_STARTED, spawn_thermal_service),
     TaskSpec::enabled("hda-service", 0, &HDA_SERVICE_STARTED, spawn_hda_service),
+    TaskSpec::enabled(
+        "gna-service",
+        crate::r::readiness::BACKGROUND_AP_WORKER_READY,
+        &GNA_SERVICE_STARTED,
+        spawn_gna_service,
+    ),
     TaskSpec::enabled(
         "audio-playback-clock",
         0,

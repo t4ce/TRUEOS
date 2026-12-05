@@ -12,7 +12,7 @@ use embassy_sync::{
 use heapless::Deque;
 use spin::Mutex;
 use trueos_crypto::VmxPermission::{self, MoveWindow, ResizeWindow};
-use trueos_time::{Duration, Timer};
+use trueos_time::{Duration, Instant, Timer};
 
 use super::{DamageRect, DamageRegion, FrameBuffering, FrameHandle, OutputId};
 
@@ -513,7 +513,7 @@ struct WindowRecord {
     /// a producer may publish again while an older transaction is pending.
     presented_serials: [u64; 8],
     presented_serial_cursor: u8,
-    first_presentation_emitted: bool,
+    first_presented_at: Option<Instant>,
     first_presentation_taken: bool,
     damage: Option<DamageRegion>,
     restore_placement: Option<WindowPlacement>,
@@ -1560,7 +1560,7 @@ impl WindowRecord {
             publish_serial: 0,
             presented_serials: [0; 8],
             presented_serial_cursor: 0,
-            first_presentation_emitted: false,
+            first_presented_at: None,
             first_presentation_taken: false,
             damage: None,
             restore_placement: None,
@@ -2184,7 +2184,7 @@ pub(crate) fn commit_window_frame_refresh(
     window.buffering = plan.buffering;
     if became_ready
         && window.pending_resize_extent.is_none()
-        && !window.first_presentation_emitted
+        && window.first_presented_at.is_none()
         && window.replacement_presentation.is_none()
     {
         window.open_transition = open_transition(window.placement, window.plane, window.output, started_ms);
@@ -3097,7 +3097,7 @@ pub(crate) fn publish_window_frame(
     if became_ready {
         if window.pending_resize_extent.is_none() {
             if window.background.is_none()
-                && !window.first_presentation_emitted
+                && window.first_presented_at.is_none()
                 && window.replacement_presentation.is_none()
             {
                 window.open_transition =
@@ -3394,10 +3394,10 @@ fn acknowledge_window_frame_inner(
                 // producer has already advanced `publish_serial`: the older
                 // frame was still physically presented and its newer damage
                 // must simply remain pending.
-                if window.first_presentation_emitted {
+                if window.first_presented_at.is_some() {
                     None
                 } else {
-                    window.first_presentation_emitted = true;
+                    window.first_presented_at = Some(Instant::now());
                     window.snapshot(slot)
                 }
             }
@@ -3453,13 +3453,21 @@ pub(crate) fn take_window_first_presentation(
     owner: WindowOwner,
     id: WindowId,
 ) -> Result<bool, WindowBrokerError> {
+    take_window_first_presentation_time(owner, id).map(|time| time.is_some())
+}
+
+pub(super) fn take_window_first_presentation_time(
+    owner: WindowOwner,
+    id: WindowId,
+) -> Result<Option<Instant>, WindowBrokerError> {
     let mut broker = WINDOW_BROKER.lock();
     let window = broker.checked_window_mut(owner, id)?;
-    if !window.first_presentation_emitted || window.first_presentation_taken {
-        return Ok(false);
+    if window.first_presentation_taken {
+        return Ok(None);
     }
-    window.first_presentation_taken = true;
-    Ok(true)
+    let time = window.first_presented_at;
+    window.first_presentation_taken = time.is_some();
+    Ok(time)
 }
 
 fn close_transition_placement(

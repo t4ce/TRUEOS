@@ -1,0 +1,20 @@
+--- stock Setup IFR
++++ GNA menu preview
+@@ -10804,8 +10804,4 @@
+ 				OneOfOption Option: "Disabled" Value: 0 { 09 07 EE 00 00 00 00 }
+ 			End  { 29 02 }
+-			OneOf Prompt: "GNA Device (B0:D8:F0)", Help: "Enable/Disable SA GNA Device.", QuestionFlags: 0x10, QuestionId: 0x580, VarStoreId: 0x4, VarOffset: 0x7F, Flags: 0x10, Size: 8, Min: 0x0, Max: 0x1, Step: 0x0 { 05 91 AB 0B AC 0B 80 05 04 00 7F 00 10 10 00 01 00 }
+-				OneOfOption Option: "Enabled" Value: 1 { 09 07 ED 00 00 00 01 }
+-				OneOfOption Option: "Disabled" Value: 0, Default, MfgDefault { 09 07 EE 00 30 00 00 }
+-			End  { 29 02 }
+ 			OneOf Prompt: "CRID Support", Help: "Enable/Disable SA CRID and TCSS CRID control for Intel SIPP", QuestionFlags: 0x14, QuestionId: 0x2786, VarStoreId: 0x4, VarOffset: 0x266, Flags: 0x10, Size: 8, Min: 0x0, Max: 0x1, Step: 0x0 { 05 91 14 0E 15 0E 86 27 04 00 66 02 14 10 00 01 00 }
+ 				OneOfOption Option: "Enabled" Value: 1 { 09 07 ED 00 00 00 01 }
+@@ -10816,4 +10812,8 @@
+ 				OneOfOption Option: "Disabled" Value: 0, Default, MfgDefault { 09 07 EE 00 30 00 00 }
+ 			End  { 29 02 }
++		End  { 29 02 }
++		OneOf Prompt: "GNA Device (B0:D8:F0)", Help: "Enable/Disable SA GNA Device.", QuestionFlags: 0x10, QuestionId: 0x580, VarStoreId: 0x4, VarOffset: 0x7F, Flags: 0x10, Size: 8, Min: 0x0, Max: 0x1, Step: 0x0 { 05 91 AB 0B AC 0B 80 05 04 00 7F 00 10 10 00 01 00 }
++			OneOfOption Option: "Enabled" Value: 1 { 09 07 ED 00 00 00 01 }
++			OneOfOption Option: "Disabled" Value: 0, Default, MfgDefault { 09 07 EE 00 30 00 00 }
+ 		End  { 29 02 }
+ 		SuppressIf  { 0A 82 }
