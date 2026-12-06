@@ -172,7 +172,7 @@ fn incomplete_bundle_rolls_back_all_bytes_hashes_and_dates() {
 #[test]
 fn missing_callex_rolls_back_updates_when_other_requirements_are_installed() {
     reset();
-    app_db::insert_downloads(&[download("sqlite.bp"), download("lily2vec.bp"), download("ptts.bp")]).unwrap();
+    app_db::insert_downloads(&[download("sqlite.bp"), download("ptts.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
     let before = app_db::list().unwrap();
     let old = app_db::get("apps.bp").unwrap();
@@ -184,30 +184,25 @@ fn missing_callex_rolls_back_updates_when_other_requirements_are_installed() {
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
 }
 #[test]
-fn batch_publishes_codex_bundle_without_xerj_and_refreshes_once() {
+fn batch_publishes_codex_bundle_and_refreshes_once() {
     reset();
-    let archives = ["codex.bp", "callex.bp", "ptts.bp", "sqlite.bp", "lily2vec.bp"];
+    let archives = ["codex.bp", "callex.bp", "ptts.bp", "sqlite.bp"];
     app_db::insert_downloads(&archives.map(download)).unwrap();
     for archive in archives {
         assert_eq!(app_db::get(archive).unwrap().unwrap(), download(archive).1);
     }
-    assert_eq!(app_db::list().unwrap().len(), 6);
+    assert_eq!(app_db::list().unwrap().len(), 5);
     assert_eq!(REFRESHES.load(Ordering::SeqCst), 1);
 }
 #[test]
-fn missing_lily_rolls_back_codex_when_other_requirements_are_installed() {
+fn codex_installs_without_lily_when_its_dependencies_are_already_installed() {
     reset();
     app_db::insert_downloads(&[download("sqlite.bp"), download("ptts.bp"), download("callex.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
-    let before = app_db::list().unwrap();
-    let error = app_db::insert_downloads(&[download("codex.bp")]).unwrap_err();
-    assert!(error.contains("required Blueprint lily2vec.bp is unavailable"));
-    assert_eq!(app_db::list().unwrap(), before);
-    assert!(app_db::get("codex.bp").unwrap().is_none());
-    assert_eq!(REFRESHES.load(Ordering::SeqCst), 0);
-    app_db::insert_downloads(&[download("codex.bp"), download("lily2vec.bp")]).unwrap();
+    app_db::insert_downloads(&[download("codex.bp")]).unwrap();
     assert!(app_db::get("codex.bp").unwrap().is_some());
-    assert!(app_db::get("lily2vec.bp").unwrap().is_some());
+    assert!(app_db::get("lily2vec.bp").unwrap().is_none());
+    assert_eq!(REFRESHES.load(Ordering::SeqCst), 1);
 }
 #[test]
 fn lily_alone_succeeds_without_codex() {
@@ -234,7 +229,7 @@ fn xerj_alone_succeeds_without_codex_or_sqlite() {
 #[test]
 fn missing_ptts_rolls_back_codex_when_other_requirements_are_installed() {
     reset();
-    app_db::insert_downloads(&[download("sqlite.bp"), download("lily2vec.bp"), download("callex.bp")]).unwrap();
+    app_db::insert_downloads(&[download("sqlite.bp"), download("callex.bp")]).unwrap();
     REFRESHES.store(0, Ordering::SeqCst);
     let before = app_db::list().unwrap();
     let error = app_db::insert_downloads(&[download("codex.bp")]).unwrap_err();
@@ -258,7 +253,7 @@ fn service_requires_its_engine_without_requiring_codex() {
 }
 #[test]
 fn missing_or_invalid_member_never_imports_any_of_the_batch() {
-    let archives = ["sqlite.bp", "lily2vec.bp", "ptts.bp", "callex.bp", "codex.bp"];
+    let archives = ["sqlite.bp", "ptts.bp", "callex.bp", "codex.bp"];
     let paths = archives.map(|archive| format!("common/dl/apps/{archive}")).join("\n");
     for broken in archives {
         for invalid in [false, true] {
@@ -281,7 +276,7 @@ fn missing_or_invalid_member_never_imports_any_of_the_batch() {
 #[test]
 fn batch_request_imports_all_and_keeps_single_path_compatibility() {
     reset();
-    let archives = ["sqlite.bp", "lily2vec.bp", "ptts.bp", "callex.bp", "codex.bp"];
+    let archives = ["sqlite.bp", "ptts.bp", "callex.bp", "codex.bp"];
     archives.into_iter().for_each(stage);
     let paths = archives.map(|archive| format!("common/dl/apps/{archive}")).join("\n");
     io::install::run(paths.as_bytes()).unwrap();
@@ -337,7 +332,7 @@ def main():
         original = seed.read_bytes()
         (packages / 'codex.bp').write_bytes(b'TRBP' + bytes(20))
         selection = ['apps', 'codex']
-        for missing in ['sqlite', 'lily2vec', 'ptts', 'callex']:
+        for missing in ['sqlite', 'ptts', 'callex']:
             manifest.write_text(json.dumps({'buildins': selection}))
             result = subprocess.run([env['CARGO_TARGET_DIR'] + '/debug/trueos-appdb-seed', str(manifest), str(packages),
                                      str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, capture_output=True)
