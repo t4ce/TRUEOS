@@ -546,6 +546,8 @@ pub fn poll_at(index: usize) -> bool {
     let driver_poll_ms = driver_finished_ms.saturating_sub(driver_started_ms);
     drop(guard);
 
+    #[cfg(rtl8125_pxe_wedge_probe)]
+    r8125::pxe_wedge_probe::report_to_console();
     if lock_wait_ms >= STALL_WARN_MS {
         crate::log_warn!(
             target: "net";
@@ -692,6 +694,15 @@ pub fn transmit_with_at(
 
 pub fn mac_address_at(index: usize) -> Option<[u8; 6]> {
     with_device_at(index, |dev| Some(dev.mac())).flatten()
+}
+
+#[cfg(rtl8125_pxe_recovery_watch)]
+pub(crate) fn r8125_live_watch() -> Option<alloc::string::String> {
+    let mut devices = DEVICES.lock();
+    devices.iter_mut().find_map(|device| match device {
+        ActiveDevice::R8125(device) => r8125::pxe_recovery_watch::current(device.adapter_mut()),
+        _ => None,
+    })
 }
 
 pub fn device_count() -> usize {

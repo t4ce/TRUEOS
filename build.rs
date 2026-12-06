@@ -14,6 +14,9 @@ const PORTAL_CABI_LOCK_PATH: &str = "abi/portal-cabi-v2.sha256";
 mod wifi_credentials;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(rtl8125_pxe_wedge_probe)");
+    println!("cargo:rustc-check-cfg=cfg(rtl8125_pxe_recovery_watch)");
+    println!("cargo:rerun-if-env-changed=TRUEOS_RTL8125_PXE_RECOVERY_WATCH");
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("CARGO_CFG_TARGET_OS");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -22,6 +25,9 @@ fn main() {
     wifi_credentials::generate(&out_dir).expect("prepare optional local Wi-Fi credentials");
 
     if target_os == "trueos" {
+        if env::var("TRUEOS_RTL8125_PXE_RECOVERY_WATCH").as_deref() == Ok("1") {
+            println!("cargo:rustc-cfg=rtl8125_pxe_recovery_watch");
+        }
         generate_empty_system_libraries().expect("prepare freestanding system libraries");
     }
 

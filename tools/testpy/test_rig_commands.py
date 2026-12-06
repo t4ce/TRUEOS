@@ -25,7 +25,8 @@ class RigCommands(unittest.TestCase):
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
                         TEST_ROOT=str(self.root), TEST_REAL_PYTHON=sys.executable)
         for name in ('TRUEOS_CLOUDBUILD_SPEC', 'TRUEOS_BUILDINS_SOURCE', 'TRUEOS_BUILDINS_DIR',
-                     'TRUEOS_BUILDINS_SELECTION', 'TRUEOS_BUILDINS_NATIVE_ONLY', 'CARGO_TARGET_DIR'):
+                     'TRUEOS_BUILDINS_SELECTION', 'TRUEOS_BUILDINS_NATIVE_ONLY', 'CARGO_TARGET_DIR',
+                     'TRUEOS_RTL8125_PXE_RECOVERY_WATCH'):
             self.env.pop(name, None)
 
     def script(self, path, text):
@@ -66,6 +67,7 @@ exec "$@"
         self.script(self.root / 'tools/trueos-boot/prepare.sh',
                     'echo "build $1" >> "$TEST_ROOT/trace"\n'
                     'printf "%s\\0" "$@" > "$TEST_ROOT/prepare-args"\n'
+                    'printf "%s" "${TRUEOS_RTL8125_PXE_RECOVERY_WATCH-unset}" > "$TEST_ROOT/watch-env"\n'
                     'printf "%s\\0" "${CARGO_BUILD_JOBS-unset}" "${RAYON_NUM_THREADS-unset}" '
                     '"${TRUEOS_BUILD_SCOPE-unset}" > "$TEST_ROOT/build-env"\n'
                     'exit "${BUILD_STATUS:-0}"\n')
@@ -85,6 +87,7 @@ exec "$@"
         result, trace = self.workflow('rig')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(trace, ['build --dev', 'reset'])
+        self.assertEqual((self.root / 'watch-env').read_text(), 'unset')
 
     def test_installer_migrates_the_command_and_cargo_discovers_rig(self):
         self.setup_workflow()
@@ -124,6 +127,7 @@ exec "$@"
         result, trace = self.workflow('rigreal')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(trace, ['build --release', 'reset'])
+        self.assertEqual((self.root / 'watch-env').read_text(), '1')
 
     def test_native_only_selection_is_forwarded_before_the_single_reset(self):
         script = self.setup_workflow()

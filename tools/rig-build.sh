@@ -4,7 +4,7 @@ set -euo pipefail
 
 if [[ ${1:-} == --help || ${2:-} == --help ]]; then
     echo "cargo rig: dev kernel + native loader + tar/LZ4 update + publish PXE files + one physical reset"
-    echo "cargo rigreal: release kernel + native loader + tar/LZ4 update + publish PXE files + one physical reset"
+    echo "cargo rigreal: release kernel with RTL8125 watch + native loader + tar/LZ4 update + publish PXE files + one physical reset"
     echo "Add --native-only for the audited core/alloc builtins in a fresh isolated build."
     exit 0
 fi
@@ -25,6 +25,10 @@ mkdir -p tgt
 exec 9>tgt/rig-build.lock
 flock -n 9 || { echo "Another rig build is already running." >&2; exit 1; }
 
+if [[ $1 == --release ]]; then
+    export TRUEOS_RTL8125_PXE_RECOVERY_WATCH=1
+    echo "Building the RTL8125 read-only recovery watch."
+fi
 bash tools/trueos-boot/prepare.sh "$@"
 
 # PXE runs separately and automatically notices the published files.

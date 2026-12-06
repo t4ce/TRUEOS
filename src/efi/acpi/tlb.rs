@@ -22,7 +22,9 @@ const ACPI_HEXDUMP_MAX_BYTES: usize = 512;
 const ACPI_HEXDUMP_ROW_BYTES: usize = 16;
 const ACPI_AML_DUMP_MAX_BYTES: usize = 1024;
 const TLB_MENU_HEADERS: [&str; 2] = ["Subcommand", "Description"];
-pub(crate) const TLB_MENU_ROWS: [(&str, &str); 22] = [
+pub(crate) const TLB_MENU_ROWS: [(&str, &str); 22 + cfg!(rtl8125_pxe_recovery_watch) as usize] = [
+    #[cfg(rtl8125_pxe_recovery_watch)]
+    ("nic", "Read RTL8125B MAC registers and recovery counters"),
     ("pci", "List PCI devices"),
     ("pcibar", "List PCI BAR windows"),
     ("mem", "List memory map"),
@@ -4782,6 +4784,11 @@ pub(crate) fn execute(spawner: &Spawner, io: &Output, args: &mut SplitWhitespace
         Some("smbios") if ensure_no_args(io, args, "tlb: usage `tlb smbios`") => cmd_tlb_smbios(io),
         Some("x2apic") if ensure_no_args(io, args, "tlb: usage `tlb x2apic`") => cmd_tlb_x2apic(io),
         Some("usb") if ensure_no_args(io, args, "tlb: usage `tlb usb`") => cmd_tlb_usb(io),
+        #[cfg(rtl8125_pxe_recovery_watch)]
+        Some("nic") if ensure_no_args(io, args, "tlb: usage `tlb nic`") => {
+            let snapshot = crate::net::r8125_live_watch();
+            multiline(io, snapshot.as_deref().unwrap_or("RTL8125B 02:00.0 unavailable"));
+        }
         Some("dump") if ensure_no_args(io, args, "tlb: usage `tlb dump`") => {
             cmd_tlb_dump(spawner, io)
         }

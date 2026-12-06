@@ -13,6 +13,11 @@ use crate::pci;
 mod stall_deadline;
 use stall_deadline::{StallAction, StallDeadline};
 
+#[cfg(rtl8125_pxe_wedge_probe)]
+pub(super) mod pxe_wedge_probe;
+#[cfg(rtl8125_pxe_recovery_watch)]
+pub(super) mod pxe_recovery_watch;
+
 const REALTEK_VENDOR_ID: u16 = 0x10EC;
 const RTL8125_DEVICE_ID: u16 = 0x8125;
 
@@ -76,6 +81,7 @@ const REG_RX_MAX_SIZE: u16 = 0xDA;
 const REG_PHYSTAT: u16 = 0x6C;
 const REG_CFG9346: u16 = 0x50;
 const REG_CONFIG3: u16 = 0x54;
+const CONFIG3_RDY_TO_L23: u8 = 1 << 1;
 const REG_CONFIG5: u16 = 0x56;
 
 // RTL8125 init needs access to the "MCU" byte used for OOB (out-of-band) mode.
@@ -94,6 +100,7 @@ const CFG9346_UNLOCK: u8 = 0xC0;
 const CMD_RX_EN: u8 = 1 << 3;
 const CMD_TX_EN: u8 = 1 << 2;
 const CMD_RST: u8 = 1 << 4;
+const CMD_STOP_REQ: u8 = 1 << 7;
 
 // RTL8125 interrupt-status bit 4 is named RxDescUnavail by Realtek's vendor
 // driver (the generic Linux r8169 enum calls the same bit RxOverflow).
@@ -837,6 +844,18 @@ impl R8125Adapter {
             return;
         }
 
+        if self.runtime_chip_cmd("datapath-recovery").is_none() {
+            return;
+        }
+
+        #[cfg(rtl8125_pxe_recovery_watch)]
+        let observed = pxe_recovery_watch::begin_recovery(
+            self,
+            reason,
+            mac_bad,
+            rx_base_bad && rds_lo == 0 && rds_hi == 0,
+        );
+
         self.dbg_datapath_recoveries = self.dbg_datapath_recoveries.saturating_add(1);
         crate::log_warn!(
             target: "net";
@@ -880,6 +899,8 @@ impl R8125Adapter {
                     target: "net";
                     "net/r8125: datapath recovery could not restore station MAC; leaving engines stopped\n"
                 );
+                #[cfg(rtl8125_pxe_recovery_watch)]
+                pxe_recovery_watch::finish_recovery(self, observed, false);
                 return;
             }
 
@@ -913,6 +934,8 @@ impl R8125Adapter {
         self.dbg_tx_quarantined = false;
         self.ring_tx_doorbell("datapath-recovery");
         self.log_hw_state("datapath-recovery-post");
+        #[cfg(rtl8125_pxe_recovery_watch)]
+        pxe_recovery_watch::finish_recovery(self, observed, true);
     }
 
     fn log_hw_state(&mut self, reason: &str) {
@@ -1034,6 +1057,9 @@ impl R8125Adapter {
     }
 
     fn init_from_device(dev: pci::PciDevice) -> Result<Self, ()> {
+        #[cfg(rtl8125_pxe_recovery_watch)]
+        pxe_recovery_watch::record_driver_entry(&dev);
+
         pci::enable_mem_and_bus_master(dev.bus, dev.slot, dev.function);
         let cmd = pci::config_read_u16(dev.bus, dev.slot, dev.function, 0x04);
         if crate::log_os::flags::R8125_VERBOSE_LOGS {
@@ -1356,6 +1382,15 @@ impl R8125Adapter {
             // If we don't unlock, writes like TCR/RCR may be ignored.
             mmio.write_u8(REG_CFG9346, CFG9346_UNLOCK);
 
+            if family == R8125Family::B {
+                // r8169 disables L2/L3 readiness on this MAC because PCI
+                // reset can fail while the controller is in those states.
+                let config3 = mmio.read_u8(REG_CONFIG3);
+                if config3 != u8::MAX && config3 & CONFIG3_RDY_TO_L23 != 0 {
+                    mmio.write_u8(REG_CONFIG3, config3 & !CONFIG3_RDY_TO_L23);
+                }
+            }
+
             // C+ mode on (descriptor mode). Keep it minimal.
             let cplus = mmio.read_u16(REG_CPLUS_CMD);
             let cplus_new = Self::cplus_programmed(cplus);
@@ -1400,6 +1435,10 @@ impl R8125Adapter {
                 mmio.read_u8(REG_CONFIG5),
             )
         };
+        if family == R8125Family::B && config3 & CONFIG3_RDY_TO_L23 != 0 {
+            crate::log_warn!(target: "net";
+                "net/r8125: warm-reset workaround readback failed cfg3=0x{:02x}\n", config3);
+        }
         let mac_after_program = unsafe { Self::read_hw_mac(&mmio) };
         crate::log_trace!(
             target: "net";
@@ -1590,20 +1629,29 @@ impl R8125Adapter {
         })
     }
 
-    fn kick_tx_engine(&mut self) {
-        self.dbg_tx_recovery_kicks = self.dbg_tx_recovery_kicks.saturating_add(1);
-        unsafe {
-            self.mmio.write_u32(REG_TNPDS, self.tx_desc_phys as u32);
-            self.mmio
-                .write_u32(REG_TNPDS_HI, (self.tx_desc_phys >> 32) as u32);
-            self.mmio.write_u32(REG_THPDS, self.tx_desc_phys as u32);
-            self.mmio
-                .write_u32(REG_THPDS_HI, (self.tx_desc_phys >> 32) as u32);
+    fn runtime_chip_cmd(&self, _reason: &str) -> Option<u8> {
+        let cmd = unsafe { self.mmio.read_u8(REG_CMD) };
+        // An unavailable BAR reads as all ones. Leave both stopping and
+        // resetting hardware alone until it can accept runtime commands.
+        if cmd & (CMD_RST | CMD_STOP_REQ) != 0 {
+            #[cfg(rtl8125_pxe_recovery_watch)]
+            pxe_recovery_watch::record_deferred_chip_cmd(self, _reason, cmd);
+            return None;
+        }
+        Some(cmd & (CMD_RX_EN | CMD_TX_EN))
+    }
 
-            let cmd = self.mmio.read_u8(REG_CMD);
-            self.mmio.write_u8(REG_CMD, cmd | CMD_TX_EN | CMD_RX_EN);
+    fn kick_tx_engine(&mut self) {
+        let Some(cmd) = self.runtime_chip_cmd("tx-kick") else {
+            return;
+        };
+        self.dbg_tx_recovery_kicks = self.dbg_tx_recovery_kicks.saturating_add(1);
+        if cmd != (CMD_TX_EN | CMD_RX_EN) {
+            unsafe { self.mmio.write_u8(REG_CMD, CMD_TX_EN | CMD_RX_EN) };
         }
 
+        // Ring-full is normal backpressure. Kick the existing DMA ring
+        // without programming descriptor bases while the engine owns it.
         self.ring_tx_doorbell("kick");
 
         unsafe {
@@ -1632,11 +1680,12 @@ impl R8125Adapter {
             return;
         }
 
-        self.dbg_tx_resets = self.dbg_tx_resets.saturating_add(1);
+        let Some(cmd) = self.runtime_chip_cmd("tx-reset") else {
+            return;
+        };
 
-        let (cmd, tcr, tn_lo, tn_hi, isr, phy) = unsafe {
+        let (tcr, tn_lo, tn_hi, isr, phy) = unsafe {
             (
-                self.mmio.read_u8(REG_CMD),
                 self.mmio.read_u32(REG_TCR),
                 self.mmio.read_u32(REG_TNPDS),
                 self.mmio.read_u32(REG_TNPDS_HI),
@@ -1649,7 +1698,7 @@ impl R8125Adapter {
             target: "net";
             "net/r8125: tx reset reason={} resets={} head={} tail={} checks={} cmd=0x{:02x} tcr=0x{:08x} tnpds=0x{:08x}{:08x} isr=0x{:08x} phystat=0x{:02x}\n",
             reason,
-            self.dbg_tx_resets,
+            self.dbg_tx_resets.saturating_add(1),
             self.tx_head,
             self.tx_tail,
             self.dbg_tx_stall_checks,
@@ -1663,10 +1712,19 @@ impl R8125Adapter {
         self.log_tx_window("tx-reset-pre");
         self.log_hw_state("tx-reset");
 
-        unsafe {
-            let cmd_now = self.mmio.read_u8(REG_CMD);
-            self.mmio.write_u8(REG_CMD, cmd_now & !CMD_TX_EN);
+        let Some(cmd) = self.runtime_chip_cmd("tx-reset-stop") else {
+            return;
+        };
+        unsafe { self.mmio.write_u8(REG_CMD, cmd & CMD_RX_EN) };
+        let Some(stopped) = self.runtime_chip_cmd("tx-reset-stopped") else {
+            return;
+        };
+        if stopped & CMD_TX_EN != 0 {
+            return;
+        }
+        self.dbg_tx_resets = self.dbg_tx_resets.saturating_add(1);
 
+        unsafe {
             for i in 0..TX_DESC_COUNT {
                 let eor = if i + 1 == TX_DESC_COUNT { DESC_EOR } else { 0 };
                 write_volatile(
@@ -1687,16 +1745,17 @@ impl R8125Adapter {
             self.mmio.write_u32(REG_THPDS, self.tx_desc_phys as u32);
             self.mmio
                 .write_u32(REG_THPDS_HI, (self.tx_desc_phys >> 32) as u32);
-
-            self.tx_head = Self::tx_start_index();
-            self.tx_tail = Self::tx_start_index();
-            self.dbg_tx_stall_checks = 0;
-            self.tx_stall_deadline.progress();
-
-            let cmd_re = self.mmio.read_u8(REG_CMD);
-            self.mmio.write_u8(REG_CMD, cmd_re | CMD_TX_EN | CMD_RX_EN);
         }
 
+        self.tx_head = Self::tx_start_index();
+        self.tx_tail = Self::tx_start_index();
+        self.dbg_tx_stall_checks = 0;
+        self.tx_stall_deadline.progress();
+
+        if self.runtime_chip_cmd("tx-reset-start").is_none() {
+            return;
+        }
+        unsafe { self.mmio.write_u8(REG_CMD, CMD_TX_EN | CMD_RX_EN) };
         self.ring_tx_doorbell("tx-reset-reinit");
 
         crate::log_info!(
@@ -1708,16 +1767,16 @@ impl R8125Adapter {
         );
 
         if self.dbg_tx_reclaimed == 0 && self.dbg_tx_resets >= TX_WEDGE_QUARANTINE_RESETS {
+            let Some(cmd) = self.runtime_chip_cmd("tx-quarantine") else {
+                return;
+            };
             self.dbg_tx_quarantined = true;
             crate::log_warn!(
                 target: "net";
                 "net/r8125: tx quarantined after resets={} (no reclaims); rx remains active\n",
                 self.dbg_tx_resets
             );
-            unsafe {
-                let cmd_now = self.mmio.read_u8(REG_CMD);
-                self.mmio.write_u8(REG_CMD, cmd_now & !CMD_TX_EN);
-            }
+            unsafe { self.mmio.write_u8(REG_CMD, cmd & CMD_RX_EN) };
         }
     }
 
@@ -1786,6 +1845,14 @@ impl R8125Adapter {
     }
 
     fn poll_rx_ring(&mut self) {
+        #[cfg(rtl8125_pxe_recovery_watch)]
+        pxe_recovery_watch::arm(self);
+
+        #[cfg(rtl8125_pxe_wedge_probe)]
+        if !pxe_wedge_probe::poll_allowed(self) {
+            return;
+        }
+
         self.dbg_poll_ticks = self.dbg_poll_ticks.saturating_add(1);
         let now_ms = trueos_time::Instant::now().as_millis();
         let health_due = self.irq_device.is_some() && now_ms >= self.irq_health_due_ms;
