@@ -90,6 +90,12 @@ const REG_MCU: u16 = 0xD3;
 const MCU_NOW_IS_OOB: u8 = 1 << 7;
 const MCU_LINK_LIST_RDY: u8 = 1 << 1;
 
+const REG_MISC: u16 = 0xF0;
+const MISC_RXDV_GATED_EN: u32 = 1 << 19;
+const REG_INTR_MITIGATE: u16 = 0xE2;
+const MCU_RXTX_EMPTY: u8 = (1 << 5) | (1 << 4);
+const QUIESCE_POLLS: u32 = 200_000;
+
 // MAC OCP access window (used heavily by Linux for 8125 bring-up).
 const REG_OCPDR: u16 = 0xB0;
 const OCPAR_FLAG: u32 = 0x8000_0000;
@@ -481,6 +487,42 @@ impl R8125Adapter {
         Self::read_mac_at(mmio, REG_MAC0_BKP)
     }
 
+    /// Stop whatever the previous boot stage (PXE/firmware) left running before
+    /// the first CMD_RST, in the order Linux r8169 uses (rtl_hw_init_8125):
+    /// gate RX, drain the FIFOs, stop the engines and leave OOB mode. Resetting
+    /// a chip that still has live DMA can wedge it, and a wedged chip is what
+    /// loses the station MAC. Cold path only; every wait is bounded.
+    unsafe fn quiesce_before_reset(mmio: &Mmio, family: R8125Family) {
+        if family == R8125Family::Unknown || mmio.read_u8(REG_CMD) == u8::MAX {
+            return;
+        }
+        let poll = |ready: &dyn Fn() -> bool| {
+            for _ in 0..QUIESCE_POLLS {
+                if ready() {
+                    return true;
+                }
+            }
+            false
+        };
+        mmio.write_u32(REG_MISC, mmio.read_u32(REG_MISC) | MISC_RXDV_GATED_EN);
+        if family != R8125Family::A {
+            mmio.write_u8(REG_CMD, mmio.read_u8(REG_CMD) | CMD_STOP_REQ);
+        }
+        let rxtx_empty = poll(&|| mmio.read_u8(REG_MCU) & MCU_RXTX_EMPTY == MCU_RXTX_EMPTY);
+        let intr_mitigate = family == R8125Family::A
+            || poll(&|| mmio.read_u16(REG_INTR_MITIGATE) & 0x0103 == 0x0103);
+        mmio.write_u8(REG_CMD, mmio.read_u8(REG_CMD) & !(CMD_TX_EN | CMD_RX_EN));
+        mmio.write_u8(REG_MCU, mmio.read_u8(REG_MCU) & !MCU_NOW_IS_OOB);
+        mmio.write_u32(REG_OCPDR, 0xe8de_u32 << 15);
+        let e8de = (mmio.read_u32(REG_OCPDR) & 0xffff) & !(1 << 14);
+        mmio.write_u32(REG_OCPDR, OCPAR_FLAG | (0xe8de_u32 << 15) | e8de);
+        let ll_ready = poll(&|| mmio.read_u8(REG_MCU) & MCU_LINK_LIST_RDY != 0);
+        mmio.write_u32(REG_OCPDR, OCPAR_FLAG | ((0xc01e_u32) << 15) | 0x5555);
+        crate::log_info!(target: "net";
+            "net/r8125: pre-reset quiesce family={} rxtx_empty={} intr_mitigate={} ll_ready={}\n",
+            family.name(), rxtx_empty as u8, intr_mitigate as u8, ll_ready as u8);
+    }
+
     /// The generic MMIO helpers deliberately reject writes overlapping IDR0.
     /// Keep the only exception narrow, validated, config-unlocked, and verified.
     unsafe fn restore_station_mac(mmio: &Mmio, mac: [u8; 6]) -> bool {
@@ -488,10 +530,14 @@ impl R8125Adapter {
             return false;
         }
 
+        // Same access widths as Linux rtl_rar_set: MAC4 first, then MAC0.
         mmio.write_u8(REG_CFG9346, CFG9346_UNLOCK);
-        for (i, octet) in mac.iter().copied().enumerate() {
-            write_volatile(mmio.base.as_ptr().add(REG_IDR0 as usize + i), octet);
-        }
+        let low = u32::from_le_bytes([mac[0], mac[1], mac[2], mac[3]]);
+        let high = u32::from(u16::from_le_bytes([mac[4], mac[5]]));
+        write_volatile(mmio.base.as_ptr().add(REG_IDR0 as usize + 4) as *mut u32, high);
+        let _ = mmio.read_u8(REG_CMD);
+        write_volatile(mmio.base.as_ptr().add(REG_IDR0 as usize) as *mut u32, low);
+        let _ = mmio.read_u8(REG_CMD);
         compiler_fence(Ordering::SeqCst);
         mmio.write_u8(REG_CFG9346, CFG9346_LOCK);
         Self::read_hw_mac(mmio) == mac
@@ -1157,6 +1203,8 @@ impl R8125Adapter {
             );
         }
 
+        unsafe { Self::quiesce_before_reset(&mmio, family) };
+
         // Reset
         let mut reset_done = false;
         let mut last_cmd: u8 = 0;
@@ -1175,6 +1223,8 @@ impl R8125Adapter {
             // Mask interrupts
             mmio.write_u32(REG_INTR_MASK_8125, 0);
             mmio.write_u32(REG_INTR_STATUS_8125, 0xFFFF_FFFF);
+            // The quiesce gated RX; the datapath is reprogrammed below.
+            mmio.write_u32(REG_MISC, mmio.read_u32(REG_MISC) & !MISC_RXDV_GATED_EN);
         }
         if !reset_done {
             crate::log_warn!(target: "net"; "net/r8125: reset timeout cmd=0x{:02x}\n", last_cmd);

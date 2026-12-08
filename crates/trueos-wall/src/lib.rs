@@ -189,6 +189,15 @@ mod tests {
     }
 
     #[test]
+    fn edit_can_only_reach_ptts_on_loopback() {
+        let edit = Principal::Buildin("edit");
+        assert!(permits_outbound(edit, Tcp, Local, 9773));
+        assert!(!permits_outbound(edit, Tcp, Network, 9773));
+        assert!(!permits_outbound(edit, Tcp, Local, 9774));
+        assert!(!permits_inbound(edit, Tcp, Local, 9773));
+    }
+
+    #[test]
     fn codex_voice_can_initiate_udp_without_admitting_listeners() {
         for name in ["codex", "codex-cli"] {
             let codex = Principal::Blueprint(name);

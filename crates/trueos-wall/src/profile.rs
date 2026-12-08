@@ -81,6 +81,7 @@ pub(crate) const KERNEL_SERVICES: &[AppProfile] = &[
 
 pub(crate) const BUILDIN_PROFILES: &[AppProfile] = &[
     service("apps", &[WEB]),
+    service("edit", &[tcp(Local, &[], &[9773])]),
     service(
         "hull",
         &[
