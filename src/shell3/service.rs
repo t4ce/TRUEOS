@@ -679,11 +679,21 @@ async fn shell_worker_task(worker_id: usize, expected_slot: u32) {
                                 shell.active_matrix_slot_name().as_deref()) {
                             continue;
                         }
-                        if !super::tui::active(
-                            shell.tui_frontend,
-                            shell.active_matrix_slot_name().as_deref(),
-                        ) {
+                        // The Close dock field is a window action, so it must
+                        // not be swallowed by a running terminal program.
+                        let dock_close = event.event.flags
+                            & crate::r::keyboard::KEYBOARD_OUTPUT_FLAG_SYNTHETIC != 0
+                            && event.event.key_code == crate::r::keyboard::KEYBOARD_KEY_ESCAPE;
+                        if dock_close
+                            || !super::tui::active(
+                                shell.tui_frontend,
+                                shell.active_matrix_slot_name().as_deref(),
+                            )
+                        {
                             shell.show.handle_escape(&input);
+                        }
+                        if dock_close {
+                            continue;
                         }
                         if shell.handle_keyboard(&event.event) {
                             if let Err(error) = shell.present().await {

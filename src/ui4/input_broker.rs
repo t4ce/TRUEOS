@@ -1409,7 +1409,8 @@ impl InputBroker {
                 .then(|| dock_target_at(x, y, width, height, self.cursors[index].spirit_dock_circle))
                 .flatten()
                 .filter(|dock| *dock != super::WindowDockTarget::SpiritAccess || super::drag_drop::codex_receiver_ready())
-                .filter(|dock| target.interaction.maximizable || *dock == super::WindowDockTarget::SpiritAccess);
+                .filter(|dock| target.interaction.maximizable
+                    || matches!(*dock, super::WindowDockTarget::SpiritAccess | super::WindowDockTarget::Close));
             if docking_gesture && buttons_down & SECONDARY_BUTTON_MASK != 0 {
                 self.cursors[index].dock_fields_visible = true;
                 if let Some(dock_target) = dock_target {
@@ -1506,6 +1507,83 @@ impl InputBroker {
                 }
             }
             if secondary_drop
+                && dock_target == Some(super::WindowDockTarget::Close)
+                && buttons_down == 0
+            {
+                if matches!(
+                    super::window_escape_key_action(target.owner, target.id),
+                    Ok(super::Ui4FrameEscapeKeyAction::DeliverToApplication)
+                ) {
+                    // The frame reserved Escape for its own shutdown path
+                    // (e.g. Shell3), so hand it the key it would have received.
+                    // Owners drop input from keyboards they cannot attribute to a
+                    // human, so borrow the identity of this cursor's keyboard.
+                    let cursor_combo = cursor_hut_metadata(source).0;
+                    let frame = WindowTarget::from(target).cursor_frame_key();
+                    let escape_from = |controller_id, slot_id, ep_target| {
+                        crate::r::keyboard::TrueosKeyboardOutputEvent {
+                            controller_id,
+                            slot_id,
+                            ep_target,
+                            kind: crate::r::keyboard::KEYBOARD_OUTPUT_KIND_KEY,
+                            key_code: crate::r::keyboard::KEYBOARD_KEY_ESCAPE,
+                            flags: crate::r::keyboard::KEYBOARD_OUTPUT_FLAG_PRESS
+                                | crate::r::keyboard::KEYBOARD_OUTPUT_FLAG_SYNTHETIC,
+                            ..Default::default()
+                        }
+                    };
+                    // Prefer the cursor's paired or last-typing keyboard, but
+                    // that memory is cleared by frame interaction. Fall back to
+                    // any non-virtual keyboard the access policy accepts as a
+                    // local human for this exact frame.
+                    let keyboards = crate::usb2::hid::hut::keyboards_snapshot();
+                    let preferred = keyboards
+                        .iter()
+                        .find(|keyboard| cursor_combo != 0 && keyboard.combo_id == cursor_combo)
+                        .map(|keyboard| (keyboard.controller_id, keyboard.slot_id, keyboard.ep_target))
+                        .or_else(|| {
+                            self.cursors[index].keyboard_source.map(|keyboard| {
+                                (keyboard.controller_id, keyboard.slot_id, keyboard.ep_target)
+                            })
+                        });
+                    let event = preferred
+                        .into_iter()
+                        .chain(
+                            keyboards
+                                .iter()
+                                .filter(|keyboard| !keyboard.virtual_device)
+                                .map(|keyboard| (keyboard.controller_id, keyboard.slot_id, keyboard.ep_target)),
+                        )
+                        .map(|(controller_id, slot_id, ep_target)| escape_from(controller_id, slot_id, ep_target))
+                        .find(|event| {
+                            super::spirit_access::keyboard_is_human(event)
+                                && super::spirit_access::keyboard_target_allowed(event, frame)
+                        });
+                    if let Some(event) = event {
+                        enqueue_owner_event(
+                            target.owner,
+                            Ui4InputEvent::Keyboard(Ui4KeyboardEvent {
+                                source,
+                                window: target.id,
+                                event,
+                            }),
+                        );
+                    } else {
+                        crate::log_warn!(target: "ui4";
+                            "ui4/input: dock-close ignored owner={:?} window={} reason=no-human-keyboard\n",
+                            target.owner, target.id.raw());
+                    }
+                } else {
+                    default_close_frame(target.owner, target.id, combo_id, "dock-close");
+                }
+                let route = &mut self.cursors[index];
+                route.clear_frame_interaction();
+                route.x = x;
+                route.y = y;
+                route.buttons_down = 0;
+                return;
+            }
+            if secondary_drop
                 && dock_target == Some(super::WindowDockTarget::GenericResize)
                 && buttons_down == 0
             {
@@ -1525,7 +1603,7 @@ impl InputBroker {
             if secondary_drop
                 && let Some(dock_target) = dock_target
                 && !matches!(dock_target,
-                    super::WindowDockTarget::GenericResize | super::WindowDockTarget::Collapse | super::WindowDockTarget::SpiritAccess)
+                    super::WindowDockTarget::GenericResize | super::WindowDockTarget::Collapse | super::WindowDockTarget::SpiritAccess | super::WindowDockTarget::Close)
             {
                 match super::dock_window(
                     target.owner,
@@ -2040,20 +2118,7 @@ impl InputBroker {
             // Blueprint frame ends its VM; a kernel-owned frame simply closes
             // that one UI4 window.  Either way it is consumed here, before
             // the owner queue, unless the frame explicitly reserved Escape.
-            match target.owner {
-                super::WindowOwner::Vm(vm_id) => {
-                    let stop = crate::hv::stop(vm_id);
-                    crate::log_info!(target: "ui4";
-                        "ui4/input: Escape default-close selected_frame owner=vm{} window={} combo={} action=stop-vmx result={:?}\n",
-                        vm_id, target.window.raw(), combo_id, stop);
-                }
-                owner => {
-                    let close = super::close_window(owner, target.window);
-                    crate::log_info!(target: "ui4";
-                        "ui4/input: Escape default-close selected_frame owner={:?} window={} combo={} action=close-frame result={:?}\n",
-                        owner, target.window.raw(), combo_id, close);
-                }
-            }
+            default_close_frame(target.owner, target.window, combo_id, "Escape");
             return;
         }
         if !window.interaction.receives_input {
@@ -3653,7 +3718,7 @@ fn clamp_zone_metric(value: u32, limit: u32, screen_extent: u32) -> u32 {
     value.max(1).min(limit.max(1)).min(screen_extent)
 }
 
-pub(super) fn dock_zones(screen_width: u32, screen_height: u32) -> [Ui4DockZone; 9] {
+pub(super) fn dock_zones(screen_width: u32, screen_height: u32) -> [Ui4DockZone; 10] {
     let physical_reference =
         crate::intel::physical_extent_pixels(DOCK_REFERENCE_WIDTH_MM, DOCK_REFERENCE_HEIGHT_MM);
     dock_zones_with_reference(screen_width, screen_height, physical_reference)
@@ -3663,7 +3728,7 @@ fn dock_zones_with_reference(
     screen_width: u32,
     screen_height: u32,
     physical_reference: Option<(u32, u32)>,
-) -> [Ui4DockZone; 9] {
+) -> [Ui4DockZone; 10] {
     use super::WindowDockTarget;
 
     let metrics = dock_zone_metrics(screen_width, screen_height, physical_reference);
@@ -3677,6 +3742,9 @@ fn dock_zones_with_reference(
     let collapse_x = (screen_width / 3).saturating_sub(bottom_span / 2);
     let resize_x = ((u64::from(screen_width) * 2 / 3) as u32)
         .saturating_sub(bottom_span / 2);
+    let close_height = metrics.top_depth.min(screen_width);
+    let close_width = (close_height * 2).min(screen_width);
+    let close_x = screen_width.saturating_sub(close_width) / 2;
     let radius_x = (metrics.corner_width / 4).max(1);
     let radius_y = (metrics.corner_height / 4).max(1);
     [
@@ -3779,6 +3847,17 @@ fn dock_zones_with_reference(
                 height: metrics.top_depth,
             },
         },
+        Ui4DockZone {
+            radius_x,
+            radius_y,
+            target: WindowDockTarget::Close,
+            rect: Ui4VisualRect {
+                x: close_x,
+                y: screen_height.saturating_sub(close_height),
+                width: close_width,
+                height: close_height,
+            },
+        },
     ]
 }
 
@@ -3842,7 +3921,7 @@ pub(super) fn dock_zone_row_span(zone: Ui4DockZone, row: u32) -> Option<Ui4Visua
             let first = first_true_suffix(zone.rect.width, contains)?;
             (first, zone.rect.width.saturating_sub(1))
         }
-        WindowDockTarget::Maximize | WindowDockTarget::Collapse | WindowDockTarget::GenericResize | WindowDockTarget::SpiritAccess => {
+        WindowDockTarget::Maximize | WindowDockTarget::Collapse | WindowDockTarget::GenericResize | WindowDockTarget::SpiritAccess | WindowDockTarget::Close => {
             let left_half = zone.rect.width / 2 + zone.rect.width % 2;
             let first = first_true_suffix(left_half, contains)?;
             (first, zone.rect.width.saturating_sub(1).saturating_sub(first))
@@ -3877,6 +3956,7 @@ pub(super) fn dock_zone_column_span(zone: Ui4DockZone, column: u32) -> Option<Ui
         | WindowDockTarget::BottomRight
         | WindowDockTarget::Collapse
         | WindowDockTarget::GenericResize
+        | WindowDockTarget::Close
         | WindowDockTarget::SpiritAccess => {
             let first = first_true_suffix(zone.rect.height, contains)?;
             (first, zone.rect.height.saturating_sub(1))
@@ -3942,7 +4022,7 @@ fn dock_zone_local_contains(
     let round_left = !matches!(target, TopLeft | BottomLeft | LeftHalf);
     let round_right = !matches!(target, TopRight | BottomRight | RightHalf);
     let round_top = !matches!(target, TopLeft | TopRight | Maximize);
-    let round_bottom = !matches!(target, BottomLeft | BottomRight | Collapse | GenericResize | SpiritAccess);
+    let round_bottom = !matches!(target, BottomLeft | BottomRight | Collapse | GenericResize | Close | SpiritAccess);
     let dx = if round_left && x < rx { rx - x } else if round_right && x >= width - rx {
         x - (width - rx) + 1
     } else { 0 };
@@ -3977,8 +4057,32 @@ fn normalized_ellipse_contains(nx: u64, dx: u64, ny: u64, dy: u64) -> bool {
         <= dx_squared.saturating_mul(dy_squared)
 }
 
+/// Shared by the Escape key and the Close dock field.
+fn default_close_frame(
+    owner: super::WindowOwner,
+    window: WindowId,
+    combo_id: u32,
+    trigger: &str,
+) {
+    match owner {
+        super::WindowOwner::Vm(vm_id) => {
+            let stop = crate::hv::stop(vm_id);
+            crate::log_info!(target: "ui4";
+                "ui4/input: {} default-close selected_frame owner=vm{} window={} combo={} action=stop-vmx result={:?}\n",
+                trigger, vm_id, window.raw(), combo_id, stop);
+        }
+        owner => {
+            let close = super::close_window(owner, window);
+            crate::log_info!(target: "ui4";
+                "ui4/input: {} default-close selected_frame owner={:?} window={} combo={} action=close-frame result={:?}\n",
+                trigger, owner, window.raw(), combo_id, close);
+        }
+    }
+}
+
 const fn dock_target_label(target: super::WindowDockTarget) -> &'static str {
     match target {
+        super::WindowDockTarget::Close => "close",
         super::WindowDockTarget::Collapse => "collapse",
         super::WindowDockTarget::GenericResize => "generic-resize",
         super::WindowDockTarget::SpiritAccess => "spirit-access",
@@ -4399,7 +4503,8 @@ mod tests {
                 dock_target_at_in_zones(1_280, 1_079, &zones),
                 Some(WindowDockTarget::GenericResize)
             );
-            assert_eq!(dock_target_at_in_zones(960, 1_079, &zones), None);
+            assert_eq!(dock_target_at_in_zones(960, 1_079, &zones), Some(WindowDockTarget::Close));
+            assert_eq!(dock_target_at_in_zones(900, 1_079, &zones), None);
             assert_eq!(zones[7].rect.width, zones[8].rect.width);
             assert_eq!(zones[7].rect.height, zones[8].rect.height);
         }

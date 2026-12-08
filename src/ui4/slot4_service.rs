@@ -547,7 +547,13 @@ fn software_cursor_scene() -> Slot4Scene {
                         .dock_preview
                         .is_some_and(|preview| preview.target == zone.target)
             });
-            let color = if active {
+            let color = if zone.target == super::WindowDockTarget::Close {
+                if active {
+                    Rgba8::new(255, 120, 60, DOCK_FIELD_ALPHA)
+                } else {
+                    Rgba8::new(230, 80, 25, DOCK_FIELD_ALPHA)
+                }
+            } else if active {
                 Rgba8::new(205, 210, 220, DOCK_FIELD_ALPHA)
             } else {
                 Rgba8::new(118, 124, 136, DOCK_FIELD_ALPHA)
@@ -1487,7 +1493,7 @@ fn push_dock_zone_mask(
             super::input_broker::dock_zone_column_span(zone, position)
         };
         let Some(span) = span else { continue };
-        let reverse = matches!(zone.target, BottomLeft | BottomRight | Collapse | GenericResize | RightHalf);
+        let reverse = matches!(zone.target, BottomLeft | BottomRight | Collapse | GenericResize | Close | RightHalf);
         let inward = if reverse { extent - 1 - position } else { position };
         // 191/255 = 75%, 89/255 = 35%, linear in distance from the edge.
         let alpha = 191 - (102 * u64::from(inward) / u64::from(extent.saturating_sub(1).max(1))) as u8;

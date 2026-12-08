@@ -463,6 +463,8 @@ pub(crate) enum WindowDockTarget {
     Maximize,
     /// Bottom-right-of-center input latch; never committed as a dock placement.
     GenericResize,
+    /// Bottom-center action equivalent to Escape's default close.
+    Close,
     /// Bottom-left-of-center compact action; never a producer resize.
     Collapse,
     /// Spirit hardware-cursor circle permission action; never a dock placement.
@@ -2635,7 +2637,7 @@ pub(super) fn docked_window_placement(
     let split_x = output_width / 2;
     let split_y = output_height / 2;
     let (x, y, width, height) = match target {
-        WindowDockTarget::GenericResize | WindowDockTarget::Collapse | WindowDockTarget::SpiritAccess => return previous,
+        WindowDockTarget::GenericResize | WindowDockTarget::Collapse | WindowDockTarget::SpiritAccess | WindowDockTarget::Close => return previous,
         WindowDockTarget::Maximize => (0, 0, output_width, output_height),
         WindowDockTarget::LeftHalf => (0, 0, split_x, output_height),
         WindowDockTarget::RightHalf => {
@@ -2726,7 +2728,7 @@ fn change_window_dock_record_at(
     destination: Option<WindowPlacement>,
 ) -> Result<WindowDockChange, WindowBrokerError> {
     if !window.interaction.maximizable
-        || matches!(target, Some(WindowDockTarget::GenericResize | WindowDockTarget::Collapse | WindowDockTarget::SpiritAccess))
+        || matches!(target, Some(WindowDockTarget::GenericResize | WindowDockTarget::Collapse | WindowDockTarget::SpiritAccess | WindowDockTarget::Close))
     {
         return Err(WindowBrokerError::InteractionDenied);
     }
