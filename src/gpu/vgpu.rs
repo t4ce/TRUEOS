@@ -6913,6 +6913,25 @@ fn stage_voxy_stream_update(
     })
 }
 
+const COLORED_LINE_INITIAL_CAPACITY: usize = 65_536;
+
+fn voxy_stream_capacity(
+    needed: usize,
+    topology: crate::intel::render::ResidentScenePrimitiveTopology,
+) -> Option<usize> {
+    if needed == 0 {
+        return None;
+    }
+    let capacity_hint = if topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList {
+        needed.max(COLORED_LINE_INITIAL_CAPACITY).checked_next_power_of_two()
+            .filter(|value| *value <= crate::intel::render::VOXY_HEADLESS_MAX_STREAM_CAPACITY)
+            .unwrap_or(needed)
+    } else {
+        needed
+    };
+    crate::intel::render::voxy_headless_stream_capacity(capacity_hint, capacity_hint)
+}
+
 fn prepare_voxy_stream_mesh_raw(
     principal: Principal,
     device_handle: DeviceHandle,
@@ -6920,18 +6939,7 @@ fn prepare_voxy_stream_mesh_raw(
     topology: crate::intel::render::ResidentScenePrimitiveTopology,
 ) -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
     let needed = update.vertex_count.max(update.index_count as usize);
-    let capacity_hint = if topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList {
-        needed.checked_next_power_of_two()
-            .filter(|value| *value <= crate::intel::render::VOXY_HEADLESS_MAX_STREAM_CAPACITY)
-            .unwrap_or(needed)
-    } else {
-        needed
-    };
-    let capacity = crate::intel::render::voxy_headless_stream_capacity(
-        capacity_hint,
-        capacity_hint,
-    )
-    .ok_or(VgpuError::OutOfMemory)?;
+    let capacity = voxy_stream_capacity(needed, topology).ok_or(VgpuError::OutOfMemory)?;
     let charge = crate::intel::render::voxy_headless_stream_storage_bytes(capacity)
         .ok_or(VgpuError::OutOfMemory)?;
     let existing = {
