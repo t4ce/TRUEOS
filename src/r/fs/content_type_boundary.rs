@@ -83,4 +83,18 @@ mod tests {
             Err(IngressTypeError::UnsupportedExtension)
         );
     }
+
+    #[test]
+    fn z64_ingress_requires_a_matching_cartridge_header() {
+        let mut rom = [0u8; 0x1000];
+        rom[..4].copy_from_slice(&[0x80, 0x37, 0x12, 0x40]);
+        assert_eq!(
+            verify_named_bytes("games/example.Z64", &rom),
+            Ok(ContentTypeId::N64_Z64_ROM)
+        );
+        assert!(matches!(
+            verify_named_bytes("games/example.z64", PNG),
+            Err(IngressTypeError::Mismatch { .. })
+        ));
+    }
 }

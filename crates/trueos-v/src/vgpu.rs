@@ -160,6 +160,8 @@ impl DeviceInfo {
     pub const FLAG_EMOMODEL_LIVE_SKIN: u32 = 1 << 5;
     /// Live skin draws can omit XYZ for vertices owned by the GPU.
     pub const FLAG_EMOMODEL_PACKED_SKIN: u32 = 1 << 6;
+    /// One native line-list draw with per-vertex color and reusable storage.
+    pub const FLAG_COLORED_LINE_STREAM: u32 = 1 << 7;
 
     pub const fn is_lost(self) -> bool {
         self.flags & Self::FLAG_LOST != 0
@@ -187,6 +189,10 @@ impl DeviceInfo {
 
     pub const fn supports_emomodel_packed_skin(self) -> bool {
         self.flags & Self::FLAG_EMOMODEL_PACKED_SKIN != 0
+    }
+
+    pub const fn supports_colored_line_stream(self) -> bool {
+        self.flags & Self::FLAG_COLORED_LINE_STREAM != 0
     }
 }
 

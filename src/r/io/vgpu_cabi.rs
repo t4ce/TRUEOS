@@ -142,6 +142,13 @@ pub(crate) fn broker_device_info(
                     | v::vgpu::DeviceInfo::FLAG_EMOMODEL_PACKED_SKIN
             } else {
                 0
+            }) | (if info.capabilities.contains(Capabilities::RENDER)
+                && info.capabilities.contains(Capabilities::PRESENT)
+                && crate::intel::voxy_headless_target_active()
+            {
+                v::vgpu::DeviceInfo::FLAG_COLORED_LINE_STREAM
+            } else {
+                0
             }),
             reserved: 0,
         })
@@ -365,6 +372,7 @@ fn broker_indexed_draw_topology(
     use crate::intel::render::ResidentScenePrimitiveTopology as Topology;
     match topology {
         0 | v::vgpu::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST => Ok(Topology::TriangleList),
+        v::vgpu::PRIMITIVE_TOPOLOGY_LINE_LIST => Ok(Topology::LineList),
         v::vgpu::PRIMITIVE_TOPOLOGY_QUAD_LIST => Ok(Topology::QuadList),
         _ => Err(-22),
     }
@@ -382,9 +390,10 @@ mod indexed_draw_topology_tests {
     }
 
     #[test]
-    fn quad_is_native_and_unadmitted_topologies_fail_closed() {
+    fn line_and_quad_are_native_and_other_topologies_fail_closed() {
+        assert_eq!(broker_indexed_draw_topology(2), Ok(Topology::LineList));
         assert_eq!(broker_indexed_draw_topology(7), Ok(Topology::QuadList));
-        for value in [1, 2, 3, 5, 6, 8, 9, 10, 11, 12, 15, 16, u32::MAX] {
+        for value in [1, 3, 5, 6, 8, 9, 10, 11, 12, 15, 16, u32::MAX] {
             assert_eq!(broker_indexed_draw_topology(value), Err(-22));
         }
     }

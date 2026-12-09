@@ -3409,13 +3409,24 @@ fn ui4_single_indexed_topology_valid(
 ) -> bool {
     use crate::intel::render::ResidentScenePrimitiveTopology;
 
-    // The sampled single-draw contract currently admits the two paths with
-    // explicit client coverage. In particular, a quad remains four indices
-    // through VF assembly; it is never lowered to a triangle list here.
     matches!(
         topology,
-        ResidentScenePrimitiveTopology::TriangleList | ResidentScenePrimitiveTopology::QuadList
+        ResidentScenePrimitiveTopology::TriangleList
+            | ResidentScenePrimitiveTopology::QuadList
+            | ResidentScenePrimitiveTopology::LineList
     ) && topology.accepts_index_count(index_count as usize)
+}
+
+fn ui4_colored_line_contract_valid(
+    package: u64,
+    depth_flags: u32,
+    load_color: bool,
+    sample_count: u8,
+) -> bool {
+    package == v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_FNV1A64
+        && depth_flags == 0
+        && !load_color
+        && sample_count == 1
 }
 
 fn ui4_indexed_msaa_target_supported(
@@ -3473,27 +3484,40 @@ fn materialize_ui4_line_loop(
 mod ui4_single_indexed_topology_tests {
     use super::{
         canonicalize_ui4_single_indexed_winding, materialize_ui4_line_loop,
-        ui4_single_indexed_topology_valid,
+        ui4_colored_line_contract_valid, ui4_single_indexed_topology_valid,
     };
     use crate::intel::render::ResidentScenePrimitiveTopology as Topology;
 
     #[test]
-    fn admits_complete_triangle_and_quad_lists_only() {
+    fn admits_complete_triangle_quad_and_line_lists_only() {
         assert!(ui4_single_indexed_topology_valid(Topology::TriangleList, 3));
         assert!(ui4_single_indexed_topology_valid(Topology::TriangleList, 6));
         assert!(ui4_single_indexed_topology_valid(Topology::QuadList, 4));
         assert!(ui4_single_indexed_topology_valid(Topology::QuadList, 8));
+        assert!(ui4_single_indexed_topology_valid(Topology::LineList, 2));
+        assert!(ui4_single_indexed_topology_valid(Topology::LineList, 8));
         for (topology, count) in [
             (Topology::TriangleList, 0),
             (Topology::TriangleList, 4),
             (Topology::QuadList, 0),
             (Topology::QuadList, 6),
+            (Topology::LineList, 3),
             (Topology::QuadStrip, 4),
             (Topology::TriangleFan, 4),
             (Topology::TriangleListAdj, 6),
         ] {
             assert!(!ui4_single_indexed_topology_valid(topology, count));
         }
+    }
+
+    #[test]
+    fn colored_lines_admit_only_the_untextured_single_sample_contract() {
+        let package = v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_FNV1A64;
+        assert!(ui4_colored_line_contract_valid(package, 0, false, 1));
+        assert!(!ui4_colored_line_contract_valid(v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_TEXTURE_FNV1A64, 0, false, 1));
+        assert!(!ui4_colored_line_contract_valid(package, 1, false, 1));
+        assert!(!ui4_colored_line_contract_valid(package, 0, true, 1));
+        assert!(!ui4_colored_line_contract_valid(package, 0, false, 4));
     }
 
     #[test]
@@ -3743,6 +3767,16 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
             pipeline.package_digest == v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_TEXTURE_FNV1A64;
         let voxy = voxy_textured
             || pipeline.package_digest == v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_FNV1A64;
+        if draw.topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList
+            && !ui4_colored_line_contract_valid(
+                pipeline.package_digest,
+                draw.depth_flags,
+                draw.load_color,
+                draw.sample_count,
+            )
+        {
+            return Err(unsupported("colored-line-contract"));
+        }
         let voxy_target = if voxy_textured {
             crate::intel::voxy_headless_texture_target_active()
         } else {
@@ -3753,8 +3787,11 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
                 || geometry_clear
                 || draw.vertex_offset != 80
                 || (draw.sampled_texture.raw() != 0) != voxy_textured
-                || draw.topology
-                    != crate::intel::render::ResidentScenePrimitiveTopology::TriangleList)
+                || (draw.topology
+                    != crate::intel::render::ResidentScenePrimitiveTopology::TriangleList
+                    && (voxy_textured
+                        || draw.topology
+                            != crate::intel::render::ResidentScenePrimitiveTopology::LineList)))
         {
             return Err(unsupported("voxy-headless-layout"));
         }
@@ -4303,7 +4340,7 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
             }
         }
     } else if let Some(update) = voxy_update.as_ref() {
-        match prepare_voxy_stream_mesh_raw(principal, device_handle, update) {
+        match prepare_voxy_stream_mesh_raw(principal, device_handle, update, draw.topology) {
             Ok(mesh) => mesh,
             Err(error) => {
                 rollback_indexed_submission_lease(
@@ -4474,6 +4511,13 @@ pub(crate) fn submit_ui4_indexed_draw_with_skin(
             destination,
             drawable_depth.as_deref(),
             draw.depth_flags,
+            diagnostic_logs,
+        )
+    } else if draw.topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList {
+        crate::intel::render::render_resident_indexed_scene_frame_premultiplied_direct_to_surface(
+            core::slice::from_ref(&scene_draw),
+            Some(draw.clear_rgba8_srgb.to_le_bytes()),
+            destination,
             diagnostic_logs,
         )
     } else if draw.load_color {
@@ -6873,10 +6917,19 @@ fn prepare_voxy_stream_mesh_raw(
     principal: Principal,
     device_handle: DeviceHandle,
     update: &VoxyStreamUpdate,
+    topology: crate::intel::render::ResidentScenePrimitiveTopology,
 ) -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
+    let needed = update.vertex_count.max(update.index_count as usize);
+    let capacity_hint = if topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList {
+        needed.checked_next_power_of_two()
+            .filter(|value| *value <= crate::intel::render::VOXY_HEADLESS_MAX_STREAM_CAPACITY)
+            .unwrap_or(needed)
+    } else {
+        needed
+    };
     let capacity = crate::intel::render::voxy_headless_stream_capacity(
-        update.vertex_count,
-        update.index_count as usize,
+        capacity_hint,
+        capacity_hint,
     )
     .ok_or(VgpuError::OutOfMemory)?;
     let charge = crate::intel::render::voxy_headless_stream_storage_bytes(capacity)
@@ -6908,6 +6961,7 @@ fn prepare_voxy_stream_mesh_raw(
             &update.indices,
             &update.camera,
             update.index_count,
+            topology,
         )
         .map_err(|_| VgpuError::Unsupported)?;
         return Ok(mesh);
@@ -6918,6 +6972,7 @@ fn prepare_voxy_stream_mesh_raw(
         &update.indices,
         &update.camera,
         update.index_count,
+        topology,
     );
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;

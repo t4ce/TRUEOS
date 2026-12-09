@@ -4461,12 +4461,16 @@ fn validate_voxy_headless_raw_stream_shape(
     index_updates: &[(usize, Vec<u8>)],
     camera: &[f32; 20],
     live_index_count: u32,
+    topology: ResidentScenePrimitiveTopology,
 ) -> Result<(), &'static str> {
     let (vertex_bytes, _, _, _) =
         voxy_headless_stream_layout(capacity).ok_or("voxy-headless-stream-layout")?;
     let index_bytes = capacity * core::mem::size_of::<u32>();
-    if live_index_count == 0
-        || live_index_count % 3 != 0
+    if !matches!(
+        topology,
+        ResidentScenePrimitiveTopology::TriangleList | ResidentScenePrimitiveTopology::LineList
+    )
+        || !topology.accepts_index_count(live_index_count as usize)
         || live_index_count as usize > capacity
         || camera.iter().any(|value| !value.is_finite())
         || camera[16] <= 0.0
@@ -4517,6 +4521,7 @@ pub(crate) fn create_resident_voxy_headless_streaming_mesh_raw(
     index_updates: &[(usize, Vec<u8>)],
     camera: &[f32; 20],
     live_index_count: u32,
+    topology: ResidentScenePrimitiveTopology,
 ) -> Result<ResidentTriangleMesh, &'static str> {
     if !crate::intel::voxy_headless_target_active() {
         return Err("voxy-headless-target");
@@ -4527,6 +4532,7 @@ pub(crate) fn create_resident_voxy_headless_streaming_mesh_raw(
         index_updates,
         camera,
         live_index_count,
+        topology,
     )?;
     let mesh = allocate_resident_voxy_headless_streaming_mesh(capacity)?;
     if let Err(error) = update_resident_voxy_headless_streaming_mesh_raw(
@@ -4535,6 +4541,7 @@ pub(crate) fn create_resident_voxy_headless_streaming_mesh_raw(
         index_updates,
         camera,
         live_index_count,
+        topology,
     ) {
         let _ = release_resident_triangle_mesh(&mesh);
         return Err(error);
@@ -4577,6 +4584,7 @@ pub(crate) fn update_resident_voxy_headless_streaming_mesh_raw(
     index_updates: &[(usize, Vec<u8>)],
     camera: &[f32; 20],
     live_index_count: u32,
+    topology: ResidentScenePrimitiveTopology,
 ) -> Result<(), &'static str> {
     let (camera_offset, index_offset, indirect_offset, _) =
         validate_voxy_headless_stream_mesh_layout(mesh)?;
@@ -4587,6 +4595,7 @@ pub(crate) fn update_resident_voxy_headless_streaming_mesh_raw(
         index_updates,
         camera,
         live_index_count,
+        topology,
     )?;
     for (offset, bytes) in vertex_updates {
         write_voxy_headless_stream_bytes_if_changed(mesh, *offset, bytes);
@@ -4668,6 +4677,7 @@ mod voxy_headless_streaming_tests {
         for count in [0, VOXY_HEADLESS_MAX_STREAM_CAPACITY + 1, usize::MAX] {
             assert_eq!(voxy_headless_stream_capacity(count, count), None);
         }
+
         assert_eq!(
             voxy_headless_stream_layout(780_000),
             Some((24_960_000, 24_960_128, 28_080_128, 28_082_176))
@@ -4676,6 +4686,20 @@ mod voxy_headless_streaming_tests {
         for capacity in [0, 4, VOXY_HEADLESS_MAX_STREAM_CAPACITY + 3, usize::MAX] {
             assert!(voxy_headless_stream_storage_bytes(capacity).is_none());
         }
+    }
+
+    #[test]
+    fn raw_stream_validates_native_line_and_triangle_counts() {
+        let camera = camera();
+        let empty = [];
+        let triangle = ResidentScenePrimitiveTopology::TriangleList;
+        let line = ResidentScenePrimitiveTopology::LineList;
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 2, line).is_ok());
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 3, line).is_err());
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 3, triangle).is_ok());
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 2, triangle).is_err());
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 0, line).is_err());
+        assert!(validate_voxy_headless_raw_stream_shape(6, &empty, &empty, &camera, 8, line).is_err());
     }
 
     #[test]
