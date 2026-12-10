@@ -151,6 +151,7 @@ fn decode_cell_sequence(bytes: &[u8]) -> Option<(Action, Option<usize>)> {
 #[derive(Default)]
 pub(super) struct Screen {
     previous: Vec<Vec<char>>,
+    bold_rows: Vec<bool>,
     geometry: (usize, usize),
 }
 impl Screen {
@@ -158,16 +159,22 @@ impl Screen {
         for row in &mut self.previous {
             row.fill(' ');
         }
+
         self.geometry = (0, 0);
     }
     /// Blank padding erases shrinking text. ANSI positions use glyph columns,
     /// so UTF-8 bars and arrows never turn byte offsets into cursor positions.
     pub(super) fn diff(&mut self, lines: &[String], cols: usize, rows: usize) -> String {
+        self.diff_bold(lines, cols, rows, &[])
+    }
+
+    fn diff_bold(&mut self, lines: &[String], cols: usize, rows: usize, bold: &[usize]) -> String {
         let resized = self.geometry != (cols, rows);
         let mut output = String::new();
         if resized {
             output.push_str("\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[0m\x1b[2J");
             self.previous = alloc::vec![alloc::vec![' '; cols]; rows];
+            self.bold_rows = alloc::vec![false; rows];
             self.geometry = (cols, rows);
         }
         for row in 0..rows {
@@ -178,22 +185,46 @@ impl Screen {
                 }
             }
             let previous = &self.previous[row];
+            let row_bold = bold.contains(&row);
+            let style_changed = self.bold_rows[row] != row_bold;
             let mut col = 0;
             while col < cols {
-                if current[col] == previous[col] {
+                if !style_changed && current[col] == previous[col] {
                     col += 1;
                     continue;
                 }
                 let start = col;
-                while col < cols && current[col] != previous[col] {
+                while col < cols && (style_changed || current[col] != previous[col]) {
                     col += 1;
                 }
                 output.push_str(&format!("\x1b[{};{}H", row + 1, start + 1));
+                if row_bold {
+                    output.push_str("\x1b[1m");
+                }
                 output.extend(current[start..col].iter().copied());
+                if row_bold {
+                    output.push_str("\x1b[0m");
+                }
             }
             self.previous[row] = current;
+            self.bold_rows[row] = row_bold;
         }
+
         output
+    }
+
+    pub(super) fn paint_bold(
+        &mut self,
+        target: &MatrixTarget,
+        lines: &[String],
+        cols: usize,
+        rows: usize,
+        bold: &[usize],
+    ) {
+        let bytes = self.diff_bold(lines, cols, rows, bold);
+        if !bytes.is_empty() {
+            tui::native_write(target, bytes.as_bytes());
+        }
     }
     pub(super) fn paint(
         &mut self,
@@ -206,5 +237,22 @@ impl Screen {
         if !bytes.is_empty() {
             tui::native_write(target, bytes.as_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bold_rows_are_repainted_when_style_changes() {
+        let mut screen = Screen::default();
+        let lines = alloc::vec![String::from("Return")];
+        let first = screen.diff_bold(&lines, 8, 1, &[0]);
+        assert!(first.contains("\x1b[1mReturn"));
+        assert!(screen.diff_bold(&lines, 8, 1, &[0]).is_empty());
+        let normal = screen.diff_bold(&lines, 8, 1, &[]);
+        assert!(normal.contains("Return"));
+        assert!(!normal.contains("\x1b[1m"));
     }
 }

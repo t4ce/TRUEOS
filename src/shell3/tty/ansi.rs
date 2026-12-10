@@ -58,11 +58,14 @@ impl Terminal {
     }
 
     pub(super) fn write_meta(&mut self, run: &MetaFmtStr) {
-        if run.color.is_none() && !run.underline && !run.blink {
+        if run.color.is_none() && !run.bold && !run.underline && !run.blink {
             self.write(run.text.as_bytes());
             return;
         }
         self.write(b"\x1b[0m");
+        if run.bold || run.color.is_some_and(RgbaColor::bold) {
+            self.write(b"\x1b[1m");
+        }
         if let Some(color) = run.color {
             let [r, g, b, _] = color.rgba();
             self.write(format!("\x1b[38;2;{r};{g};{b}m").as_bytes());

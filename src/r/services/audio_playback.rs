@@ -113,6 +113,25 @@ pub(crate) fn render_local(out: &mut [[i16; 2]]) {
     SINK.lock().render_local(out, monotonic_millis());
 }
 
+pub(crate) struct Capture;
+
+pub(crate) fn start_capture() -> Result<Capture, &'static str> {
+    SINK.lock().start_capture()?;
+    Ok(Capture)
+}
+
+impl Capture {
+    pub(crate) fn drain(&self, out: &mut [[i16; 2]]) -> Result<usize, &'static str> {
+        SINK.lock().drain_capture(out)
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        SINK.lock().stop_capture();
+    }
+}
+
 pub(crate) fn render_http(
     a: &mut [u8],
     b: &mut [u8],
@@ -162,8 +181,11 @@ pub(crate) async fn audio_playback_clock_task() {
     let mut next_tick = Instant::now();
     loop {
         let now = Instant::now();
-        SINK.lock()
-            .advance_headless(CLOCK_BLOCK_BYTES, now.as_millis());
+        {
+            let mut sink = SINK.lock();
+            sink.render_capture();
+            sink.advance_headless(CLOCK_BLOCK_BYTES, now.as_millis());
+        }
         next_tick += CLOCK_PERIOD;
         if now >= next_tick + Duration::from_millis(100) {
             next_tick = now + CLOCK_PERIOD;

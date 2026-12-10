@@ -1,6 +1,7 @@
 use super::{Recording, interrupted};
 use crate::r::fs::trueosfs as fs;
 use crate::r::services::audio_http::{append_wav_header, rtp_mic};
+use crate::r::services::audio_playback;
 use crate::shell3::MatrixTarget;
 use alloc::{format, string::String, vec, vec::Vec};
 use trueos_time::{Duration, Timer};
@@ -22,25 +23,31 @@ pub(super) fn source_status() -> &'static str {
     }
 }
 
-pub(super) fn request(target: MatrixTarget, recording: Recording) -> Result<(), &'static str> {
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    Microphone,
+    Playback,
+}
+
+pub(super) fn request(target: MatrixTarget, recording: Recording, source: Source) -> Result<(), &'static str> {
     let spawner =
         crate::workers::pick_background_spawner().ok_or("No recording worker available.")?;
     let task =
-        record_task(target, recording).map_err(|_| "A microphone recording is already open.")?;
+        record_task(target, recording, source).map_err(|_| "Audio recording workers are busy.")?;
     spawner.spawn(task);
     Ok(())
 }
 
-#[trueos_executor::task]
-async fn record_task(target: MatrixTarget, recording: Recording) {
-    let (message, saved) = match record(&target, &recording).await {
+#[trueos_executor::task(pool_size = 2)]
+async fn record_task(target: MatrixTarget, recording: Recording, source: Source) {
+    let (message, saved) = match record(&target, &recording, source).await {
         Ok(message) => (message, true),
         Err(error) => (error, false),
     };
     recording.finish(&message, saved);
 }
 
-async fn record(target: &MatrixTarget, recording: &Recording) -> Result<String, String> {
+async fn record(target: &MatrixTarget, recording: &Recording, source: Source) -> Result<String, String> {
     if !matches!(
         fs::dir_create_all_async(recording.disk, DIRECTORY).await,
         Ok(true)
@@ -48,7 +55,7 @@ async fn record(target: &MatrixTarget, recording: &Recording) -> Result<String, 
         return Err("Cannot create the recordings directory.".into());
     }
     let timeout = crate::chronos::monotonic_nanos() + SOURCE_WAIT_NS;
-    while rtp_mic::status().is_none() {
+    while matches!(source, Source::Microphone) && rtp_mic::status().is_none() {
         if stopped(target, recording) {
             return Err("Recording stopped before the ESP32 sent audio.".into());
         }
@@ -62,7 +69,7 @@ async fn record(target: &MatrixTarget, recording: &Recording) -> Result<String, 
         .await
         .ok_or("Recording stopped before capture started.")?;
     let mut spool = WavSpool::new(recording);
-    let capture = capture_pcm(target, recording, &mut spool).await;
+    let capture = capture_pcm(target, recording, &mut spool, source).await;
     recording.stop();
     let outcome = match capture {
         Ok(reason) => spool.finish().await.map(|()| reason),
@@ -90,8 +97,16 @@ async fn capture_pcm(
     target: &MatrixTarget,
     recording: &Recording,
     spool: &mut WavSpool<'_>,
+    source: Source,
 ) -> Result<&'static str, &'static str> {
-    let input = rtp_mic::start_capture()?;
+    enum Input {
+        Microphone(rtp_mic::Capture),
+        Playback(audio_playback::Capture),
+    }
+    let input = match source {
+        Source::Microphone => Input::Microphone(rtp_mic::start_capture()?),
+        Source::Playback => Input::Playback(audio_playback::start_capture()?),
+    };
     let started = crate::chronos::monotonic_nanos();
     // Let the final jitter-buffered packets arrive while capping the WAV at the
     // exact number of frames requested by the selected duration.
@@ -102,7 +117,11 @@ async fn capture_pcm(
     recording.started(started, CHANNELS);
     loop {
         let now = crate::chronos::monotonic_nanos();
-        let count = input.drain(&mut frames[..remaining.min(DRAIN_FRAMES)]);
+        let out = &mut frames[..remaining.min(DRAIN_FRAMES)];
+        let count = match &input {
+            Input::Microphone(input) => input.drain(out),
+            Input::Playback(input) => input.drain(out)?,
+        };
         for frame in &frames[..count] {
             for &sample in frame {
                 spool.pending.extend_from_slice(&sample.to_le_bytes());
@@ -115,7 +134,8 @@ async fn capture_pcm(
         }
         if count < DRAIN_FRAMES {
             // A full read can leave queued audio even after an input error.
-            if let Some(error) = input.input_error() {
+            if let Input::Microphone(input) = &input
+                && let Some(error) = input.input_error() {
                 return if remaining == requested {
                     Err(error)
                 } else {
@@ -190,7 +210,7 @@ impl<'a> WavSpool<'a> {
     async fn finish(&mut self) -> Result<(), &'static str> {
         self.flush().await?;
         if self.saved_bytes == 0 {
-            return Err("No ESP32 audio samples were recorded.");
+            return Err("No audio samples were recorded.");
         }
         let mut header = Vec::new();
         append_wav_header(&mut header, self.saved_bytes as u32);

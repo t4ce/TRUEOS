@@ -287,6 +287,7 @@ impl Captured {
                         | "vid"
                         | "aud"
                         | "vaud"
+                        | "mic"
                         | "wake"
                 ) =>
             {

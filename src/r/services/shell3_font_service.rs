@@ -128,6 +128,7 @@ struct CellKey {
     foreground: [u8; 4],
     background: [u8; 4],
     underline: bool,
+    bold: bool,
 }
 struct CellPage {
     // Pages are never recycled: even cancelled or uncertain BLTs retain valid
@@ -227,7 +228,20 @@ pub(crate) fn glyph_with_face(
         foreground,
         background,
         underline,
+        false,
     )
+}
+
+pub(crate) fn bold_glyph_with_face(
+    face: FontFace,
+    character: char,
+    cell_width: u32,
+    cell_height: u32,
+    foreground: [u8; 4],
+    background: [u8; 4],
+    underline: bool,
+) -> Result<GucBcs0RgbaCopy, &'static str> {
+    cached_glyph(CellSource::Text(face), character, cell_width, cell_height, foreground, background, underline, true)
 }
 
 /// Square R8 tile within the two-cell advance, with one virtual column of spacing.
@@ -256,6 +270,7 @@ pub(crate) fn emoji_glyph(
         foreground,
         background,
         underline,
+        false,
     )
 }
 
@@ -267,6 +282,7 @@ fn cached_glyph(
     foreground: [u8; 4],
     background: [u8; 4],
     underline: bool,
+    bold: bool,
 ) -> Result<GucBcs0RgbaCopy, &'static str> {
     let font = FONT.get().ok_or("shell3-font-not-ready")?;
     if cell_width == 0 || cell_height == 0 || cell_width > 256 || cell_height > 256 {
@@ -285,7 +301,7 @@ fn cached_glyph(
             CachedFace::Emoji(half)
         }
     };
-    let key = CellKey { face, character, width: cell_width, height: cell_height, foreground, background, underline };
+    let key = CellKey { face, character, width: cell_width, height: cell_height, foreground, background, underline, bold };
     let mut cache = font.cache.lock();
     if let Some(copy) = cache.cells.get(&key) { return Ok(*copy); }
     let page_index = if let Some(index) = cache.pages.iter().position(|page| {
@@ -318,7 +334,10 @@ fn cached_glyph(
     let mut uniform = true;
     for y in 0..cell_height {
         for x in 0..cell_width {
-            let coverage = sample_face(font, mask, x, y, cell_width, cell_height, underline);
+            let mut coverage = sample_face(font, mask, x, y, cell_width, cell_height, underline);
+            if bold && x > 0 {
+                coverage = coverage.max(sample_face(font, mask, x - 1, y, cell_width, cell_height, underline));
+            }
             let pixel = tint(coverage, foreground, background);
             if let Some(first) = first_pixel { uniform &= first == pixel; }
             else { first_pixel = Some(pixel); }

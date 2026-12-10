@@ -42,6 +42,12 @@ pub(super) fn cell_color(style: Option<RgbaColor>, default: [u8; 4]) -> RgbaColo
             background: Some(background),
             underline: color.underline(),
         }
+    } else if color.bold() {
+        RgbaColor::BoldTerminal {
+            foreground: color.rgba(),
+            background,
+            underline: color.underline(),
+        }
     } else {
         RgbaColor::Terminal {
             foreground: color.rgba(),

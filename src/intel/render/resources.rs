@@ -4400,24 +4400,16 @@ fn allocate_resident_voxy_headless_streaming_mesh(
     capacity: usize,
 ) -> Result<ResidentTriangleMesh, &'static str> {
     voxy_headless_stream_layout(capacity).ok_or("voxy-headless-stream-layout")?;
-    let mut upload = Vec::new();
-    upload
-        .try_reserve_exact(capacity + 3)
-        .map_err(|_| "voxy-headless-stream-alloc")?;
-    upload.resize(capacity + 3, [0.0f32; 8]);
-    let mut index_storage = Vec::new();
-    index_storage
-        .try_reserve_exact(capacity)
-        .map_err(|_| "voxy-headless-stream-alloc")?;
-    index_storage.resize(capacity, 0u32);
-    let mut mesh = create_resident_triangle_mesh_typed(
-        &upload,
-        &index_storage,
+    let mut mesh = create_resident_triangle_mesh_typed_with_capacity::<[f32; 8]>(
+        &[],
+        &[],
         TriangleVertexFormat::VoxyHeadless,
         None,
+        capacity + 3,
+        capacity,
     )?;
-    drop(upload);
-    drop(index_storage);
+    mesh.index_count = capacity as u32;
+    mesh.index_bytes = (capacity * core::mem::size_of::<u32>()) as u32;
     // VF must exclude the appended constant range. Its location stays at the
     // end of the capacity, independent of this frame's authored vertex count.
     mesh.vertex_count = capacity as u32;

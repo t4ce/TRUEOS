@@ -123,12 +123,17 @@ pub enum RgbaColor {
         background: [u8; 4],
         underline: bool,
     },
+    BoldTerminal {
+        foreground: [u8; 4],
+        background: [u8; 4],
+        underline: bool,
+    },
 }
 
 impl RgbaColor {
     pub const fn rgba(self) -> [u8; 4] {
         let value: u32 = match self {
-            Self::Terminal { foreground, .. }
+            Self::Terminal { foreground, .. } | Self::BoldTerminal { foreground, .. }
             | Self::Underlined { foreground }
             | Self::Blinking { foreground, .. } => return foreground,
             Self::White => 0xFFFFFFFF,
@@ -145,7 +150,7 @@ impl RgbaColor {
     }
     pub const fn background(self) -> Option<[u8; 4]> {
         match self {
-            Self::Terminal { background, .. } => Some(background),
+            Self::Terminal { background, .. } | Self::BoldTerminal { background, .. } => Some(background),
             Self::Blinking { background, .. } => background,
             _ => None,
         }
@@ -154,13 +159,17 @@ impl RgbaColor {
         matches!(self, Self::Blinking { .. })
     }
 
+    pub const fn bold(self) -> bool {
+        matches!(self, Self::BoldTerminal { .. })
+    }
+
     pub const fn underline(self) -> bool {
         matches!(
             self,
             Self::Terminal {
                 underline: true,
                 ..
-            } | Self::Underlined { .. }
+            } | Self::BoldTerminal { underline: true, .. } | Self::Underlined { .. }
                 | Self::Blinking {
                     underline: true,
                     ..

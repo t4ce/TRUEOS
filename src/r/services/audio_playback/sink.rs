@@ -1,5 +1,5 @@
 //! Bounded playback producers, output assignments, and per-output PCM cursors.
-use alloc::{sync::Arc, vec::Vec};
+use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 /// Two minutes of stereo signed 16-bit little-endian PCM at 48 kHz.
@@ -20,6 +20,7 @@ const PRODUCER_IDLE_MS: u64 = 5_000;
 pub(crate) enum OutputBucket {
     Http,
     Analog,
+    Capture,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -74,7 +75,15 @@ pub(crate) struct Sink {
     http_rendering: bool,
     pub(super) http_enabled: bool,
     pub(super) analog_connected: bool,
+    capture: Option<CaptureBuffer>,
 }
+
+struct CaptureBuffer {
+    frames: VecDeque<[i16; 2]>,
+    overflow: bool,
+}
+
+const CAPTURE_BUFFER_FRAMES: usize = 48_000 * 4;
 
 #[derive(Clone, Copy)]
 struct VmPreference {
@@ -94,7 +103,8 @@ struct Source {
     private: bool,
     routes: [bool; 2],
     pcm: Pcm,
-    cursors: [Cursor; 2],
+    cursors: [Cursor; 3],
+    capturing: bool,
     speech: Vec<SpeechChunk>,
 }
 
@@ -221,6 +231,13 @@ impl RouteSource {
 }
 
 impl Source {
+    fn routed(&self, output: OutputBucket) -> bool {
+        match output {
+            OutputBucket::Http | OutputBucket::Analog => self.routes[output as usize],
+            OutputBucket::Capture => self.routes[0] || self.routes[1],
+        }
+    }
+
     fn speech_position(&self, output: OutputBucket) -> Option<(&SpeechChunk, u64)> {
         let cursor = &self.cursors[output as usize];
         if cursor.buffering && matches!(self.pcm, Pcm::Live { .. }) {
@@ -234,6 +251,7 @@ impl Source {
 
     fn read(&mut self, output: OutputBucket, bytes: usize) -> (&[u8], RenderReport) {
         let mut report = RenderReport::default();
+        let routed = self.routed(output);
         let cursor = &mut self.cursors[output as usize];
         let (pcm, prebuffer) = match &self.pcm {
             Pcm::Live {
@@ -250,7 +268,7 @@ impl Source {
             }
             Pcm::Video(queue) => {
                 let pcm = queue.read(cursor, bytes);
-                return if self.routes[output as usize] {
+                return if routed {
                     report.bytes = pcm.len();
                     (pcm, report)
                 } else {
@@ -279,7 +297,7 @@ impl Source {
         }
         // A deselected output still follows playback so selecting it again
         // resumes the stream at its current position.
-        if !self.routes[output as usize] {
+        if !routed {
             return (&[], RenderReport::default());
         }
         report.bytes = count;
@@ -287,17 +305,16 @@ impl Source {
     }
 
     fn min_offset(&self) -> usize {
-        self.cursors[0].offset.min(self.cursors[1].offset)
+        let offset = self.cursors[0].offset.min(self.cursors[1].offset);
+        if self.capturing { offset.min(self.cursors[2].offset) } else { offset }
     }
 
     fn drained(&self) -> bool {
         match &self.pcm {
             Pcm::Live { .. } => false,
             Pcm::Video(queue) => queue.ended && self.min_offset() >= queue.end(),
-            Pcm::Complete(clip) => self
-                .cursors
-                .iter()
-                .all(|cursor| cursor.offset == clip.pcm.len()),
+            Pcm::Complete(clip) => self.cursors[..if self.capturing { 3 } else { 2 }]
+                .iter().all(|cursor| cursor.offset == clip.pcm.len()),
         }
     }
 }
@@ -313,6 +330,7 @@ impl Sink {
             http_rendering: false,
             http_enabled: true,
             analog_connected: false,
+            capture: None,
         }
     }
 
@@ -446,7 +464,8 @@ impl Sink {
             private: false,
             routes,
             pcm: Pcm::Complete(clip),
-            cursors: [Cursor::new(None); 2],
+            cursors: [Cursor::new(None); 3],
+            capturing: self.capture.is_some(),
             speech: Vec::new(),
         });
         Ok(())
@@ -492,7 +511,8 @@ impl Sink {
                 last_append_ms: now_ms,
                 analog_monitor: output != LiveOutput::Standard,
             },
-            cursors: [Cursor::new(Some(now_ms)); 2],
+            cursors: [Cursor::new(Some(now_ms)); 3],
+            capturing: self.capture.is_some(),
             speech: Vec::new(),
         });
         Ok(id)
@@ -520,7 +540,8 @@ impl Sink {
             private: false,
             routes: self.routes_for(owner),
             pcm: Pcm::Video(queue),
-            cursors: [Cursor::new(None); 2],
+            cursors: [Cursor::new(None); 3],
+            capturing: self.capture.is_some(),
             speech: Vec::new(),
         });
         Ok(id)
@@ -886,6 +907,73 @@ impl Sink {
         self.http_rendering
     }
 
+    pub(crate) fn start_capture(&mut self) -> Result<(), &'static str> {
+        if self.capture.is_some() {
+            return Err("Playback recording is already active.");
+        }
+        let mut frames = VecDeque::new();
+        frames.try_reserve_exact(CAPTURE_BUFFER_FRAMES)
+            .map_err(|_| "Cannot allocate playback recording buffer.")?;
+        for source in self.slots.iter_mut().flatten() {
+            let clock = if self.local_enabled && source.routes[1] {
+                OutputBucket::Analog
+            } else {
+                OutputBucket::Http
+            };
+            source.cursors[2] = source.cursors[clock as usize];
+            source.capturing = true;
+        }
+        self.capture = Some(CaptureBuffer { frames, overflow: false });
+        Ok(())
+    }
+
+    pub(crate) fn stop_capture(&mut self) {
+        self.capture = None;
+        for source in self.slots.iter_mut().flatten() {
+            source.capturing = false;
+        }
+        self.release_drained();
+    }
+
+    pub(crate) fn drain_capture(&mut self, out: &mut [[i16; 2]]) -> Result<usize, &'static str> {
+        let capture = self.capture.as_mut().ok_or("Playback recording is closed.")?;
+        if capture.overflow {
+            return Err("Playback recording buffer overflowed.");
+        }
+        let count = out.len().min(capture.frames.len());
+        for frame in &mut out[..count] {
+            *frame = capture.frames.pop_front().expect("bounded capture length");
+        }
+        Ok(count)
+    }
+
+    pub(crate) fn render_capture(&mut self) {
+        let Some(capture) = self.capture.as_ref() else { return };
+        if capture.overflow {
+            return;
+        }
+        const FRAMES: usize = 480;
+        if capture.frames.len() + FRAMES > CAPTURE_BUFFER_FRAMES {
+            self.capture.as_mut().unwrap().overflow = true;
+            return;
+        }
+        let [first, second] = &mut self.slots;
+        let (a, _) = read_source(first, OutputBucket::Capture, FRAMES * PCM_FRAME_BYTES);
+        let (b, _) = read_source(second, OutputBucket::Capture, FRAMES * PCM_FRAME_BYTES);
+        let capture = self.capture.as_mut().unwrap();
+        for index in 0..FRAMES {
+            let offset = index * PCM_FRAME_BYTES;
+            let a = a.get(offset..offset + PCM_FRAME_BYTES);
+            let b = b.get(offset..offset + PCM_FRAME_BYTES);
+            capture.frames.push_back(match (a, b) {
+                (Some(a), Some(b)) => [center_sample(a, b, 0), center_sample(a, b, 2)],
+                (Some(pcm), None) | (None, Some(pcm)) => [sample(pcm, 0), sample(pcm, 2)],
+                (None, None) => [0; 2],
+            });
+        }
+        self.release_drained();
+    }
+
     fn follow_clock(&mut self, from: OutputBucket, to: OutputBucket) {
         for source in self.slots.iter_mut().flatten() {
             let mut cursor = source.cursors[from as usize];
@@ -1044,6 +1132,71 @@ pub(crate) fn validate_append_size(bytes: usize) -> Result<(), i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_mixes_output_routes_once_and_does_not_consume_playback() {
+        let mut sink = Sink::new();
+        sink.set_local_playback(true);
+        sink.set_http_rendering(true);
+        sink.start_capture().unwrap();
+        sink.submit(ProducerOwner::Host, &[100, 0, 100, 0]).unwrap();
+        sink.submit(ProducerOwner::Host, &[44, 1, 44, 1]).unwrap();
+        let ids = sink.active_ids();
+        sink.toggle_route(ids[0].unwrap(), OutputBucket::Analog, |_| None);
+        sink.toggle_route(ids[1].unwrap(), OutputBucket::Http, |_| None);
+        sink.render_capture();
+        let mut captured = [[0; 2]; 480];
+        assert_eq!(sink.drain_capture(&mut captured), Ok(480));
+        assert_eq!(captured[0], [200, 200]);
+        assert_eq!(captured[1], [0, 0]);
+        let mut local = [[0; 2]; 1];
+        sink.render_local(&mut local, 0);
+        assert_eq!(local[0], [300, 300]);
+        let mut http = [0; 4];
+        sink.render(&mut http);
+        assert_eq!(http, [100, 0, 100, 0]);
+        sink.stop_capture();
+    }
+
+    #[test]
+    fn capture_starts_at_current_position_and_reports_overflow() {
+        let mut sink = Sink::new();
+        sink.submit(ProducerOwner::Host, &[1, 0, 1, 0, 2, 0, 2, 0]).unwrap();
+        let mut played = [0; 4];
+        sink.render(&mut played);
+        sink.start_capture().unwrap();
+        assert!(sink.start_capture().is_err());
+        sink.render_capture();
+        let mut captured = [[0; 2]; 480];
+        assert_eq!(sink.drain_capture(&mut captured), Ok(480));
+        assert_eq!(captured[0], [2, 2]);
+        for _ in 0..=CAPTURE_BUFFER_FRAMES / 480 {
+            sink.render_capture();
+        }
+        assert_eq!(sink.drain_capture(&mut captured), Err("Playback recording buffer overflowed."));
+        sink.stop_capture();
+        assert_eq!(sink.drain_capture(&mut captured), Err("Playback recording is closed."));
+    }
+
+    #[test]
+    fn capture_records_silence_for_unrouted_audio_and_releases_sources_on_stop() {
+        let mut sink = Sink::new();
+        sink.set_local_playback(true);
+        sink.set_http_rendering(true);
+        sink.start_capture().unwrap();
+        sink.submit(ProducerOwner::Host, &[42, 0, 42, 0]).unwrap();
+        let id = sink.active_ids()[0].unwrap();
+        sink.toggle_route(id, OutputBucket::Analog, |_| None);
+        sink.toggle_route(id, OutputBucket::Http, |_| None);
+        sink.render_capture();
+        let mut captured = [[1; 2]; 480];
+        assert_eq!(sink.drain_capture(&mut captured), Ok(480));
+        assert!(captured.iter().all(|frame| *frame == [0, 0]));
+        sink.render(&mut [0; 4]);
+        sink.render_local(&mut [[0; 2]; 1], 0);
+        sink.stop_capture();
+        assert!(!sink.busy());
+    }
 
     #[test]
     fn video_starts_after_publication_pauses_and_drains_without_retaining_a_clip() {

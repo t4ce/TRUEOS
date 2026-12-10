@@ -93,6 +93,7 @@ pub enum TerminalColor {
 pub struct CellStyle {
     pub foreground: TerminalColor,
     pub background: TerminalColor,
+    pub bold: bool,
     pub underline: bool,
     pub reversed: bool,
 }
@@ -110,6 +111,7 @@ impl Cell {
             style: CellStyle {
                 foreground: TerminalColor::Default,
                 background: TerminalColor::Default,
+                bold: false,
                 underline: false,
                 reversed: false,
             },
@@ -129,7 +131,7 @@ struct SynchronizedScreen {
 /// A compact, fixed-cell terminal screen for the UI4 shell frontend.
 ///
 /// Every Unicode scalar occupies exactly one cell. Foreground, background,
-/// underline, and reverse-video SGR state is captured on each written cell; unsupported
+/// bold, underline, and reverse-video SGR state is captured on each written cell; unsupported
 /// styling remains ignored.
 pub struct Terminal {
     cols: usize,
@@ -652,8 +654,10 @@ impl Terminal {
         while index < params.len() {
             match params[index] {
                 0 => self.current_style = CellStyle::default(),
+                1 => self.current_style.bold = true,
                 4 => self.current_style.underline = true,
                 7 => self.current_style.reversed = true,
+                22 => self.current_style.bold = false,
                 24 => self.current_style.underline = false,
                 27 => self.current_style.reversed = false,
                 30..=37 => {
@@ -997,6 +1001,7 @@ impl Terminal {
             style: CellStyle {
                 foreground: TerminalColor::Default,
                 background: self.current_style.background,
+                bold: false,
                 underline: false,
                 reversed: false,
             },
@@ -1290,6 +1295,7 @@ mod tests {
                 style: CellStyle {
                     foreground: TerminalColor::Indexed(5),
                     background: TerminalColor::Indexed(4),
+                    bold: false,
                     underline: true,
                     reversed: true,
                 },
@@ -1375,6 +1381,17 @@ mod tests {
         for cell in &terminal.cells()[1..4] {
             assert_eq!(cell.style.foreground, TerminalColor::Default);
         }
+
+    }
+
+    #[test]
+    fn records_and_resets_bold_independently() {
+        let mut terminal = Terminal::new(4, 1);
+        terminal.feed(b"\x1b[1mA\x1b[22mB\x1b[1mC\x1b[0mD");
+        assert!(terminal.cells()[0].style.bold);
+        assert!(!terminal.cells()[1].style.bold);
+        assert!(terminal.cells()[2].style.bold);
+        assert!(!terminal.cells()[3].style.bold);
     }
 
     #[test]

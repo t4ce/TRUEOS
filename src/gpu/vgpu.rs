@@ -725,6 +725,7 @@ struct SampledBufferCache {
 struct BufferRecord {
     backing: BufferBacking,
     bytes: usize,
+    requested_bytes: usize,
     gpu: u64,
     usage: u32,
     epoch: u64,
@@ -782,6 +783,7 @@ struct VoxyStreamKey {
     index_buffer: BufferHandle,
     vertex_offset: usize,
     index_start: usize,
+    topology: crate::intel::render::ResidentScenePrimitiveTopology,
 }
 struct VoxyRetainedStream {
     key: VoxyStreamKey,
@@ -794,6 +796,7 @@ struct VoxyStreamUpdate {
     indices: Vec<(usize, Vec<u8>)>,
     camera: [f32; 20],
     vertex_count: usize,
+    resident_capacity: usize,
     index_count: u32,
     first_vertex: Option<[f32; 8]>,
 }
@@ -1727,6 +1730,7 @@ pub(crate) fn create_buffer(
         BufferRecord {
             backing: BufferBacking::Dma { phys, virt },
             bytes: alloc_bytes,
+            requested_bytes: bytes,
             gpu,
             usage,
             epoch: device.epoch,
@@ -1870,6 +1874,7 @@ pub(crate) fn create_vvideo_mem(
                 dma_pin: Some(dma_pin.retain_for_mapping()),
             },
             bytes,
+            requested_bytes: bytes,
             gpu,
             usage,
             epoch: device.epoch,
@@ -6704,10 +6709,8 @@ fn release_voxy_retained_buffer(
     Ok(())
 }
 
-/// The operation lease spans CPU writes, native submission and exact retirement.
-/// Allocate the bounded maximum once so terrain/entity count changes never move
-/// the camera, index buffer or indirect record while this device is alive.
 /// Snapshot only changed byte ranges while the broker owns the source buffers.
+/// Colored lines reserve the source buffers' full capacity on the first draw.
 /// Native storage is updated after dropping BROKER; the operation lease keeps
 /// both source handles and the resident allocation alive through retirement.
 fn stage_voxy_stream_update(
@@ -6729,6 +6732,7 @@ fn stage_voxy_stream_update(
             index_buffer: draw.index_buffer,
             vertex_offset: draw.vertex_offset,
             index_start,
+            topology: draw.topology,
         },
     );
     let same_source = device.voxy_stream_source.as_ref().is_some_and(|source| {
@@ -6763,13 +6767,20 @@ fn stage_voxy_stream_update(
     if index_record.in_flight != 0 {
         return Err(VgpuError::Busy);
     }
+    let fixed_line_stream =
+        draw.topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList;
+    let index_bytes = if fixed_line_stream {
+        index_record.requested_bytes
+    } else {
+        index_record.bytes
+    };
     let index_revision = index_record.write_revision;
     let index_count = draw.index_count as usize;
     let capacity = crate::intel::render::VOXY_HEADLESS_MAX_STREAM_CAPACITY;
     let index_end = index_start
         .checked_add(index_count.checked_mul(4).ok_or(VgpuError::Unsupported)?)
         .ok_or(VgpuError::Unsupported)?;
-    if index_count == 0 || index_count > capacity || index_end > index_record.bytes {
+    if index_count == 0 || index_count > capacity || index_end > index_bytes {
         return Err(VgpuError::Unsupported);
     }
     let index_virt = match index_record.backing {
@@ -6821,7 +6832,12 @@ fn stage_voxy_stream_update(
         .vertex_offset
         .checked_add(vertex_bytes)
         .ok_or(VgpuError::Unsupported)?;
-    if draw.vertex_offset != 80 || vertex_end > vertex_record.bytes {
+    let vertex_budget = if fixed_line_stream {
+        vertex_record.requested_bytes
+    } else {
+        vertex_record.bytes
+    };
+    if draw.vertex_offset != 80 || vertex_end > vertex_budget {
         return Err(VgpuError::Unsupported);
     }
     let vertex_virt = match vertex_record.backing {
@@ -6841,10 +6857,16 @@ fn stage_voxy_stream_update(
     {
         return Err(VgpuError::Unsupported);
     }
-    let grow = device
-        .voxy_stream_mesh
-        .as_ref()
-        .is_some_and(|mesh| vertex_count.max(index_count) > mesh.vertex_bytes as usize / 32);
+    let resident_capacity = if fixed_line_stream {
+        colored_line_resident_capacity(vertex_budget, draw.vertex_offset, index_bytes, index_start)
+    } else {
+        crate::intel::render::voxy_headless_stream_capacity(vertex_count, index_count)
+    }
+    .ok_or(VgpuError::Unsupported)?;
+    let grow = !fixed_line_stream
+        && device.voxy_stream_mesh.as_ref().is_some_and(|mesh| {
+            vertex_count.max(index_count) > mesh.vertex_bytes as usize / 32
+        });
     if grow {
         index_updates.clear();
         let raw =
@@ -6908,28 +6930,24 @@ fn stage_voxy_stream_update(
         indices: index_updates,
         camera,
         vertex_count,
+        resident_capacity,
         index_count: draw.index_count,
         first_vertex: Some(first_vertex),
     })
 }
 
-const COLORED_LINE_INITIAL_CAPACITY: usize = 65_536;
-
-fn voxy_stream_capacity(
-    needed: usize,
-    topology: crate::intel::render::ResidentScenePrimitiveTopology,
+fn colored_line_resident_capacity(
+    vertex_bytes: usize,
+    vertex_offset: usize,
+    index_bytes: usize,
+    index_start: usize,
 ) -> Option<usize> {
-    if needed == 0 {
+    let vertices = vertex_bytes.checked_sub(vertex_offset)? / 32;
+    let indices = index_bytes.checked_sub(index_start)? / 4;
+    if vertices == 0 || indices < 2 {
         return None;
     }
-    let capacity_hint = if topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList {
-        needed.max(COLORED_LINE_INITIAL_CAPACITY).checked_next_power_of_two()
-            .filter(|value| *value <= crate::intel::render::VOXY_HEADLESS_MAX_STREAM_CAPACITY)
-            .unwrap_or(needed)
-    } else {
-        needed
-    };
-    crate::intel::render::voxy_headless_stream_capacity(capacity_hint, capacity_hint)
+    crate::intel::render::voxy_headless_stream_capacity(vertices, indices)
 }
 
 fn prepare_voxy_stream_mesh_raw(
@@ -6939,7 +6957,7 @@ fn prepare_voxy_stream_mesh_raw(
     topology: crate::intel::render::ResidentScenePrimitiveTopology,
 ) -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
     let needed = update.vertex_count.max(update.index_count as usize);
-    let capacity = voxy_stream_capacity(needed, topology).ok_or(VgpuError::OutOfMemory)?;
+    let capacity = update.resident_capacity;
     let charge = crate::intel::render::voxy_headless_stream_storage_bytes(capacity)
         .ok_or(VgpuError::OutOfMemory)?;
     let existing = {
@@ -6949,11 +6967,15 @@ fn prepare_voxy_stream_mesh_raw(
         if !device.voxy_stream_in_flight {
             return Err(VgpuError::Busy);
         }
-        if let Some(mesh) = device.voxy_stream_mesh.as_ref().filter(|mesh| {
-            mesh.vertex_bytes as usize / 32 >= update.vertex_count.max(update.index_count as usize)
-        }) {
+        let existing = device.voxy_stream_mesh.as_ref();
+        if let Some(mesh) = existing.filter(|mesh| mesh.vertex_bytes as usize / 32 >= needed) {
             Some(Arc::clone(mesh))
         } else {
+            if existing.is_some()
+                && topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList
+            {
+                return Err(VgpuError::Unsupported);
+            }
             if device.memory_used.saturating_add(charge) > device.quota.memory_bytes {
                 device.voxy_stream_source = None;
                 return Err(VgpuError::OutOfMemory);

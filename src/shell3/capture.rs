@@ -26,6 +26,7 @@ const RECORD_LABELS: [&str; 5] = [
     "Record 5 min",
     "Record 15 min",
 ];
+const AUDIO_LABELS: [&str; 5] = ["3  sec", "30 sec", "1  min", "5  min", "15 min"];
 const PIC_LABELS: [&str; 3] = [
     "Take one screenshot",
     "Delay by 10 sec",
@@ -60,6 +61,7 @@ enum Kind {
     Vid,
     Aud,
     Vaud,
+    Mic,
 }
 impl Kind {
     fn parse(name: &str) -> Option<Self> {
@@ -68,6 +70,7 @@ impl Kind {
             "vid" => Self::Vid,
             "aud" => Self::Aud,
             "vaud" => Self::Vaud,
+            "mic" => Self::Mic,
             _ => return None,
         })
     }
@@ -77,14 +80,16 @@ impl Kind {
             Self::Vid => "vid",
             Self::Aud => "aud",
             Self::Vaud => "vaud",
+            Self::Mic => "mic",
         }
     }
     fn title(self) -> &'static str {
         match self {
             Self::Pic => "PIC  screen pictures",
             Self::Vid => "VID  screen recording",
-            Self::Aud => "AUD  ESP32 Wi-Fi microphone",
+            Self::Aud => "Capture general AUDIO",
             Self::Vaud => "VAUD  screen + microphone",
+            Self::Mic => "Capture microphone AUDIO",
         }
     }
 }
@@ -243,6 +248,7 @@ struct Menu {
     audio: Option<Recording>,
     message: String,
     result: String,
+    saved: Vec<String>,
     seconds: u32,
     muxing: Option<Arc<Mutex<Option<Result<String, String>>>>>,
 }
@@ -259,6 +265,7 @@ impl Menu {
             audio: None,
             message: String::new(),
             result: String::new(),
+            saved: Vec::new(),
             seconds: 0,
             muxing: None,
         }
@@ -296,6 +303,8 @@ impl Menu {
         } else {
             let mut labels = if self.kind == Kind::Pic {
                 PIC_LABELS.to_vec()
+            } else if self.audio_menu() {
+                AUDIO_LABELS.to_vec()
             } else {
                 RECORD_LABELS.to_vec()
             };
@@ -304,17 +313,29 @@ impl Menu {
         }
     }
     fn layout(&self, rows: usize) -> (usize, usize, usize) {
-        let first = if rows >= 12 { 4 } else { 2 };
+        let first = if rows >= 14 && self.audio_menu() && !self.busy() { 5 }
+            else if rows >= 12 { 4 } else { 2 };
         let visible = rows
-            .saturating_sub(first + 2)
+            .saturating_sub(first + 2 + usize::from(self.return_gap(rows)))
             .max(1)
             .min(self.labels().len());
         let offset = self.selected.saturating_sub(visible - 1);
         (first, visible, offset)
     }
     fn status_row(&self, rows: usize) -> usize {
-        let (first, visible, _) = self.layout(rows);
-        (first + visible + 1).min(rows.saturating_sub(2))
+        let (first, visible, offset) = self.layout(rows);
+        let gap = usize::from(self.return_gap(rows) && offset + visible == self.labels().len());
+        (first + visible + gap + 1).min(rows.saturating_sub(2))
+    }
+    fn audio_menu(&self) -> bool {
+        matches!(self.kind, Kind::Aud | Kind::Mic)
+    }
+    fn return_gap(&self, rows: usize) -> bool {
+        self.audio_menu() && !self.busy() && rows >= 14
+    }
+    fn label_row(&self, first: usize, index: usize, offset: usize, rows: usize) -> usize {
+        first + index - offset
+            + usize::from(self.return_gap(rows) && index + 1 == self.labels().len())
     }
     fn action(&mut self, action: Action, target: &MatrixTarget, rows: usize, now: u64) -> bool {
         let labels = self.labels();
@@ -332,10 +353,12 @@ impl Menu {
                     return true;
                 }
                 let (first, visible, offset) = self.layout(rows);
-                if !(first..first + visible).contains(&row) {
+                let Some(index) = (offset..offset + visible)
+                    .find(|&index| self.label_row(first, index, offset, rows) == row)
+                else {
                     return false;
-                }
-                self.selected = offset + row - first;
+                };
+                self.selected = index;
                 if self.selected == labels.len() - 1 {
                     tui::native_return(target);
                     return true;
@@ -440,13 +463,14 @@ impl Menu {
             .ok_or("No writable TRUEOSFS root is mounted.")?;
         let expected = match self.kind {
             Kind::Vid => VIDEO,
-            Kind::Aud => AUDIO,
+            Kind::Aud | Kind::Mic => AUDIO,
             _ => VIDEO | AUDIO,
         };
         let clock = Clock::new(expected, seconds);
         let wall = crate::chronos::best_effort_unix_time_seconds().unwrap_or(0);
         let now = crate::chronos::monotonic_nanos();
-        let name = format!("{}-{wall}-{now}", self.kind.name());
+        let prefix = if self.kind == Kind::Mic { "aud" } else { self.kind.name() };
+        let name = format!("{prefix}-{wall}-{now}");
         // Temporary proven outputs are retained if either capture or mux fails.
         if expected & VIDEO != 0 {
             #[cfg(feature = "trueos_h264_encode_stream")]
@@ -461,7 +485,12 @@ impl Menu {
         }
         if expected == AUDIO {
             let recording = Recording::new(disk, format!("recordings/{name}.wav"), clock, AUDIO);
-            audio::request(target.clone(), recording.clone())?;
+            let source = if self.kind == Kind::Mic {
+                audio::Source::Microphone
+            } else {
+                audio::Source::Playback
+            };
+            audio::request(target.clone(), recording.clone(), source)?;
             self.audio = Some(recording);
         }
         self.seconds = seconds;
@@ -472,15 +501,18 @@ impl Menu {
         let (first, visible, offset) = self.layout(rows);
         let mut lines = alloc::vec![String::new(); rows];
         lines[0] = self.kind.title().into();
-        if first == 4 && self.kind == Kind::Aud {
-            lines[2] = audio::source_status().into();
-            lines[3] = "Local mic / line-in unavailable.".into();
-        } else if first == 4 {
+        if first >= 4 && self.kind == Kind::Mic {
+            lines[2] = format!("{} Local mic / line-in unavailable.", audio::source_status());
+        } else if first == 4 && !self.audio_menu() {
             lines[2] = "Choose an operation.".into();
+        }
+        if self.audio_menu() && !self.busy() && first == 5 {
+            lines[4] = "Select Record duration".into();
         }
         for i in 0..visible {
             let index = i + offset;
-            lines[first + i] =
+            let row = self.label_row(first, index, offset, rows);
+            lines[row] =
                 format!("  {} {}", if index == self.selected { "›" } else { " " }, labels[index]);
         }
         // Progress never replaces the last saved filename or failure.
@@ -497,9 +529,9 @@ impl Menu {
             let epoch = recording.clock.epoch.load(Ordering::Acquire);
             if epoch == 0 || now < epoch {
                 self.message.clone()
-            } else if self.kind == Kind::Aud && recording.stopped() {
+            } else if self.audio_menu() && recording.stopped() {
                 "Saving WAV…".into()
-            } else if self.kind == Kind::Aud {
+            } else if self.audio_menu() {
                 let started = recording.status.lock().started_ns;
                 if started == 0 {
                     self.message.clone()
@@ -520,7 +552,7 @@ impl Menu {
                     self.message
                 )
             }
-        } else if self.kind == Kind::Aud && first != 4 && self.message.is_empty() {
+        } else if self.kind == Kind::Mic && first < 4 && self.message.is_empty() {
             audio::source_status().into()
         } else {
             self.message.clone()
@@ -530,8 +562,19 @@ impl Menu {
         } else {
             status
         };
-        lines[status_row + 1] = self.result_line(cols);
-        if status_row + 3 < rows {
+        if self.audio_menu() && self.result.starts_with("Error: ") {
+            lines[status_row + 1] = self.result_line(cols);
+        } else if self.audio_menu() && !self.saved.is_empty() {
+            if status_row + 1 < rows {
+                lines[status_row + 1] = "Saved".into();
+            }
+            for (index, name) in self.saved.iter().rev().take(rows.saturating_sub(status_row + 2)).enumerate() {
+                lines[status_row + 2 + index] = format!("  {name}");
+            }
+        } else {
+            lines[status_row + 1] = self.result_line(cols);
+        }
+        if !self.audio_menu() && status_row + 3 < rows {
             for (index, recording) in self.video.iter().chain(self.audio.iter()).enumerate() {
                 let status = recording.status.lock();
                 lines[status_row + 2 + index] = if status.message.is_empty() {
@@ -648,6 +691,12 @@ impl Menu {
                 let recording = self.video.as_ref().or(self.audio.as_ref()).unwrap();
                 let status = recording.status.lock();
                 self.result = if status.saved {
+                    if self.audio_menu() {
+                        self.saved.push(recording.path.rsplit('/').next().unwrap_or(&recording.path).into());
+                        if self.saved.len() > 32 {
+                            self.saved.remove(0);
+                        }
+                    }
                     saved_result(&recording.path)
                 } else {
                     error_result(&status.message)
@@ -663,7 +712,7 @@ impl Menu {
     }
 }
 
-#[trueos_executor::task(pool_size = 4)]
+#[trueos_executor::task(pool_size = 5)]
 async fn menu_task(kind: Kind, target: MatrixTarget) {
     let mut menu = Menu::new(kind);
     let mut screen = Screen::default();
@@ -688,7 +737,21 @@ async fn menu_task(kind: Kind, target: MatrixTarget) {
         menu.recordings(&target);
         menu.sync_work(&target);
         let frame = menu.frame(surface.cols as usize, surface.rows as usize, now);
-        screen.paint(&target, &frame, surface.cols as usize, surface.rows as usize);
+        if menu.audio_menu() {
+            let rows = surface.rows as usize;
+            let (first, visible, offset) = menu.layout(rows);
+            let mut bold = Vec::new();
+            if !menu.busy() && first == 5 {
+                bold.push(4);
+            }
+            let last = menu.labels().len() - 1;
+            if last >= offset && last < offset + visible {
+                bold.push(menu.label_row(first, last, offset, rows));
+            }
+            screen.paint_bold(&target, &frame, surface.cols as usize, rows, &bold);
+        } else {
+            screen.paint(&target, &frame, surface.cols as usize, surface.rows as usize);
+        }
         Timer::after(Duration::from_millis(20)).await;
     }
     for recording in menu.video.iter().chain(menu.audio.iter()) {

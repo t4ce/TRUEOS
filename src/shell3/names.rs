@@ -65,7 +65,7 @@ pub(super) const HV_GROUPS: [NameGroup; 2] = [
 
 const CMD_AKA_NAMES: [NameEntry; 0] = [];
 
-const CAPTURE_NAMES: [NameEntry; 6] = [
+const CAPTURE_NAMES: [NameEntry; 7] = [
     NameEntry {
         name: "pic",
         color: RgbaColor::White,
@@ -80,6 +80,10 @@ const CAPTURE_NAMES: [NameEntry; 6] = [
     },
     NameEntry {
         name: "vaud",
+        color: RgbaColor::White,
+    },
+    NameEntry {
+        name: "mic",
         color: RgbaColor::White,
     },
     NameEntry {

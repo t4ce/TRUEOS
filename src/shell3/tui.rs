@@ -1519,17 +1519,30 @@ fn rendered_cell(
     }
     (
         cell.glyph,
-        Some(RgbaColor::Terminal {
+        Some(if cell.style.bold { RgbaColor::BoldTerminal {
             foreground,
             background,
             underline: cell.style.underline,
-        }),
+        }} else { RgbaColor::Terminal {
+            foreground,
+            background,
+            underline: cell.style.underline,
+        }}),
     )
 }
 
 #[cfg(test)]
 mod rendered_cell_tests {
     use super::*;
+
+    #[test]
+    fn bold_terminal_cells_preserve_the_style_for_painting() {
+        let mut terminal = Terminal::new(1, 1);
+        terminal.feed(b"\x1b[1mA");
+        let style = rendered_cell(&terminal.cells()[0], [0; 4], false).1.unwrap();
+        assert!(style.bold());
+        assert!(super::super::update::cell_color(Some(style), [0; 4]).bold());
+    }
 
     #[test]
     fn codex_reverse_video_selection_resolves_default_colors() {

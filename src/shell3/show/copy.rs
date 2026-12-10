@@ -345,6 +345,11 @@ pub(super) fn glyph_for_cell_with_face(
         crate::r::services::shell3_font_service::emoji_glyph(
             ch, cell_width, cell_height, foreground, background, underline, mask, half,
         )
+    } else if cell.1.is_some_and(super::super::RgbaColor::bold) {
+        crate::r::services::shell3_font_service::bold_glyph_with_face(
+            face, trueos_terminal::emoji_cell::plain_character(cell.0),
+            cell_width, cell_height, foreground, background, underline,
+        )
     } else {
         crate::r::services::shell3_font_service::glyph_with_face(
             face, trueos_terminal::emoji_cell::plain_character(cell.0),

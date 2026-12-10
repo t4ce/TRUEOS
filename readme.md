@@ -112,6 +112,11 @@ Each bar counts building blocks already in the code, not benchmarks. Keypoints 8
 ### § Interaction of multiple humans and AIs in harmony, concurrently
 `███░░░░░░░` **30%** · **Achieved:** Shell3 sessions and retained Matrix slots, with Blueprints hosted in VMX lanes ([hv](src/hv/)). **Next:** multi-user identity and the Y-Space hive.
 
+Shell3's Capture menu separates `aud` (the mixed playback routed to the local
+jack or HTTP audio output) from `mic` (the ESP32 Wi-Fi microphone). Both save
+WAV recordings under `recordings/`; `aud` does not normally include a microphone
+unless it is routed into playback.
+
 ### § One ~19 MB bundle, batteries included
 `████████░░` **80%** · **Achieved:** the local build's native archive is 25.2 MB and holds the stripped kernel (builtin apps and GPU kernels compiled in), the EFI loader, and the GuC firmware ([boot guide](tools/trueos-boot/README.md)). USB storage, HID, and network-class drivers are in tree. **Next:** publish the released archive size with every version.
 
