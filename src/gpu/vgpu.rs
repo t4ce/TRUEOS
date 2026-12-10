@@ -6767,8 +6767,14 @@ fn stage_voxy_stream_update(
     if index_record.in_flight != 0 {
         return Err(VgpuError::Busy);
     }
-    let fixed_line_stream =
-        draw.topology == crate::intel::render::ResidentScenePrimitiveTopology::LineList;
+    // Both colored-vertex topologies use one stream sized from the whole
+    // buffer budget. An exact-fit triangle stream reallocated whenever a later
+    // frame needed more vertices, and every such reallocation faulted the GPU.
+    let fixed_line_stream = matches!(
+        draw.topology,
+        crate::intel::render::ResidentScenePrimitiveTopology::LineList
+            | crate::intel::render::ResidentScenePrimitiveTopology::TriangleList
+    );
     let index_bytes = if fixed_line_stream {
         index_record.requested_bytes
     } else {
