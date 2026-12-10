@@ -17,6 +17,8 @@ mod os;
 pub(crate) mod output;
 #[path = "system/picker.rs"]
 mod picker;
+#[path = "system/cpu.rs"]
+mod cpu;
 #[path = "system/tlb.rs"]
 pub(crate) mod tlb;
 #[path = "system/vcpy.rs"]
@@ -1272,6 +1274,7 @@ impl Shell3 {
             self.select_queued_app(app);
         }
         if let Some(destination) = tlb::take_return(self.tui_frontend)
+            .or_else(|| cpu::take_return(self.tui_frontend))
             .or_else(|| font::take_return(self.tui_frontend))
         {
             if let Some(lease) = destination.0
@@ -1725,7 +1728,7 @@ impl Shell3 {
         } else if self.mode == Mode::ADM
             && matches!(
                 text.as_str(),
-                "cry" | "disc" | "ram" | "smp" | "net" | "gpu" | "vcpy" | "tlb" | "font" | "link" | "keys"
+                "cry" | "disc" | "ram" | "smp" | "net" | "gpu" | "vcpy" | "tlb" | "cpu" | "font" | "link" | "keys"
             )
         {
             let frontend = self.tui_frontend();
@@ -1740,14 +1743,18 @@ impl Shell3 {
                 "font" => font::start(frontend),
                 "link" => link::start(frontend),
                 "keys" => keys::start(frontend),
-                _ => {
+                name => {
                     let origin = output::DumpTarget(
                         self.active_matrix_slot
                             .clone()
                             .zip(self.active_matrix_lifetime)
                             .map(|(name, lifetime)| MatrixSlotLease::from_identity(name, lifetime)),
                     );
-                    tlb::start(frontend, origin)
+                    if name == "cpu" {
+                        cpu::start(frontend, origin)
+                    } else {
+                        tlb::start(frontend, origin)
+                    }
                 }
             };
             match result {

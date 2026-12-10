@@ -191,6 +191,7 @@ pub fn submit_to_all_online_aps(func: CpuCallFn, arg: u64) -> SubmitReport {
 /// Call this from AP loops (and any other per-CPU idle loop) to enable simple
 /// cross-CPU rendezvous without IPIs.
 pub fn poll() {
+    crate::power::hwp::poll_current_cpu();
     if !is_init() {
         return;
     }

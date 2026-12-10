@@ -44,6 +44,8 @@ fn selected_command(index: usize) -> Option<String> {
         Some("rapl store".into())
     } else if index == TLB_MENU_ROWS.len() + 1 {
         Some("rapl sample".into())
+    } else if index == TLB_MENU_ROWS.len() + 2 {
+        Some("hwp apply".into())
     } else {
         None
     }
@@ -77,6 +79,7 @@ async fn menu_task(target: super::MatrixTarget) {
         .collect();
     labels.push("rapl store — Save RAPL history to TRUEOSFS".into());
     labels.push("rapl sample — Read package energy now (Intel 06_BF bare metal)".into());
+    labels.push("hwp apply — Request full performance on every CPU (not undone until reset)".into());
     labels.push("Return".into());
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     while let Some((bytes, _)) = tui::native_read(&target) {

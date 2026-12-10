@@ -15,14 +15,14 @@ use crate::shell3::table::TlbTable;
 
 pub(crate) const DUMP_FILE_PATH: &str = "trueos/pci/tlb.txt";
 
-const TLB_USAGE: &str = "tlb: usage `tlb [pci|pcibar|mem|cpu|hfi|turbo|ucode|pmu|rapl [sample|store]|thermal|acpi [sig [index]]|aml [ec|symbol <path>|prefix <path>]|facp|madt|hpet|mcfg|ssdt|uefi|smbios|x2apic|usb|dump]`";
+const TLB_USAGE: &str = "tlb: usage `tlb [pci|pcibar|mem|cpu|hfi|turbo|hwp [apply]|ucode|pmu|rapl [sample|store]|thermal|acpi [sig [index]]|aml [ec|symbol <path>|prefix <path>]|facp|madt|hpet|mcfg|ssdt|uefi|smbios|x2apic|usb|dump]`";
 pub(crate) const TLB_ACPI_USAGE: &str = "tlb: usage `tlb acpi [sig [index]]`";
 pub(crate) const TLB_AML_USAGE: &str = "tlb: usage `tlb aml [ec|symbol <path>|prefix <path>]`";
 const ACPI_HEXDUMP_MAX_BYTES: usize = 512;
 const ACPI_HEXDUMP_ROW_BYTES: usize = 16;
 const ACPI_AML_DUMP_MAX_BYTES: usize = 1024;
 const TLB_MENU_HEADERS: [&str; 2] = ["Subcommand", "Description"];
-pub(crate) const TLB_MENU_ROWS: [(&str, &str); 22 + cfg!(rtl8125_pxe_recovery_watch) as usize] = [
+pub(crate) const TLB_MENU_ROWS: [(&str, &str); 23 + cfg!(rtl8125_pxe_recovery_watch) as usize] = [
     #[cfg(rtl8125_pxe_recovery_watch)]
     ("nic", "Read RTL8125B MAC registers and recovery counters"),
     ("pci", "List PCI devices"),
@@ -31,6 +31,7 @@ pub(crate) const TLB_MENU_ROWS: [(&str, &str); 22 + cfg!(rtl8125_pxe_recovery_wa
     ("cpu", "List CPU cores"),
     ("hfi", "Show Intel HFI / Thread Director CPUID metadata"),
     ("turbo", "List CPU turbo state and all-core verify stats"),
+    ("hwp", "Show per-CPU HWP state; `tlb hwp apply` requests full performance"),
     ("ucode", "Show Intel microcode loader snapshot"),
     ("pmu", "Show architectural PMU/perf snapshot"),
     ("rapl", "Show cached package energy; explicit `tlb rapl sample` / `tlb rapl store`"),
@@ -1964,8 +1965,6 @@ fn turbo_state_text(state: crate::power::turbo::TurboState) -> &'static str {
 }
 
 fn cmd_tlb_turbo(io: &Output) {
-    const VERIFY_SPINS: usize = 200_000;
-
     let cols = [
         Column {
             header: "Metric",
@@ -2005,51 +2004,137 @@ fn cmd_tlb_turbo(io: &Output) {
                 &[
                     "local state",
                     turbo_state_text(state),
-                    "BSP IA32_MISC_ENABLE",
+                    "calling CPU IA32_MISC_ENABLE",
                 ],
             );
         }
     }
 
-    match crate::power::turbo::verify_all(VERIFY_SPINS) {
-        Ok(report) => {
-            let total = alloc::format!("{}", report.total_cpus);
-            emit_table_row(io, &cols, &["total CPUs", &total, "BSP plus SMP slots"]);
+    // Each CPU reports for itself when it is awake, so this shows the latest
+    // snapshots and only asks CPUs to refresh them; nothing is forced awake.
+    let total_cpus = crate::smp::cpu_count().max(1);
+    let report = crate::power::hwp::run(false, 0, total_cpus, |slot| {
+        slot == 0 || crate::smp::read(slot).is_some_and(|mailbox| mailbox.online)
+    });
+    let turbo = report.records.iter().filter(|record| !record.turbo_disabled()).count();
+    let noturbo = report.records.len() - turbo;
+    let oldest = report.records.iter().map(|record| record.age_ms).max().unwrap_or(0);
+    let unknown = report.online_cpus.saturating_sub(report.records.len());
 
-            let aps = alloc::format!("{}/{}", report.completed_aps, report.submitted_aps);
-            let ap_detail = alloc::format!(
-                "online={} busy={} seq={}{}",
-                report.online_aps,
-                report.busy_aps,
-                report.seq,
-                if report.timed_out { " timeout" } else { "" }
-            );
-            emit_table_row(io, &cols, &["AP verify", &aps, &ap_detail]);
+    let total = alloc::format!("{}", total_cpus);
+    emit_table_row(io, &cols, &["total CPUs", &total, "BSP plus SMP slots"]);
+    let reported = alloc::format!("{}/{}", report.records.len(), report.online_cpus);
+    let detail = alloc::format!(
+        "per-CPU snapshots, oldest {} ms; halted CPUs answer at their next wake-up, run again to refresh",
+        oldest
+    );
+    emit_table_row(io, &cols, &["CPU snapshots", &reported, &detail]);
+    let turbo = alloc::format!("{}", turbo);
+    emit_table_row(io, &cols, &["turbo CPUs", &turbo, "MSR turbo-disable bit clear"]);
+    let noturbo = alloc::format!("{}", noturbo);
+    emit_table_row(io, &cols, &["noturbo CPUs", &noturbo, "MSR turbo-disable bit set"]);
+    let unknown = alloc::format!("{}", unknown);
+    emit_table_row(io, &cols, &["unknown CPUs", &unknown, "no snapshot yet"]);
+}
 
-            let turbo = alloc::format!("{}", report.turbo_cpus);
-            emit_table_row(io, &cols, &["turbo CPUs", &turbo, "MSR turbo-disable bit clear"]);
-
-            let noturbo = alloc::format!("{}", report.noturbo_cpus);
-            emit_table_row(io, &cols, &["noturbo CPUs", &noturbo, "MSR turbo-disable bit set"]);
-
-            let unknown = alloc::format!("{}", report.unknown_cpus);
-            emit_table_row(
-                io,
-                &cols,
-                &[
-                    "unknown CPUs",
-                    &unknown,
-                    "unsupported or no completed reply",
-                ],
-            );
+fn cmd_tlb_hwp(io: &Output, args: &mut SplitWhitespace<'_>) {
+    let apply = match args.next() {
+        None => false,
+        Some("apply") if args.next().is_none() => true,
+        Some(_) => {
+            line(io, "tlb: usage `tlb hwp [apply]`");
+            return;
         }
-        Err(crate::power::turbo::TurboSetError::Unsupported) => {
-            emit_table_row(io, &cols, &["verify", "unsupported", "intel MSR path unavailable"]);
-        }
-        Err(crate::power::turbo::TurboSetError::Disarmed) => {
-            emit_table_row(io, &cols, &["verify", "disarmed", "unexpected for read-only verify"]);
-        }
+    };
+
+    let report = crate::power::hwp::run(
+        apply,
+        crate::power::hwp::DEFAULT_WAIT_MS,
+        crate::smp::cpu_count().max(1),
+        |slot| slot == 0 || crate::smp::read(slot).is_some_and(|mailbox| mailbox.online),
+    );
+    let cols = [
+        Column { header: "CPU", width: 4 },
+        Column { header: "Kind", width: 4 },
+        Column { header: "HWP", width: 5 },
+        Column { header: "Low/Eff/Guar/High", width: 17 },
+        Column { header: "Req min/max/des/epp", width: 19 },
+        Column { header: "Ratio", width: 5 },
+        Column { header: "PerfCtl", width: 7 },
+        Column { header: "Turbo", width: 5 },
+        Column { header: "Apply", width: 5 },
+        Column { header: "AgeMs", width: 6 },
+    ];
+    emit_table_header(io, &cols);
+    for record in &report.records {
+        let kind = match crate::workers::core_kind_for_slot(record.slot as u32) {
+            crate::workers::CORE_KIND_PERF => "P",
+            crate::workers::CORE_KIND_EFF => "E",
+            _ => "?",
+        };
+        let hwp = match (record.hwp_supported, record.hwp_enabled) {
+            (false, _) => "none",
+            (true, false) => "off",
+            (true, true) => "on",
+        };
+        let (capabilities, request) = if record.hwp_enabled {
+            (
+                alloc::format!(
+                    "{}/{}/{}/{}",
+                    record.lowest(),
+                    record.efficient(),
+                    record.guaranteed(),
+                    record.highest()
+                ),
+                alloc::format!(
+                    "{}/{}/{}/{}",
+                    record.request_min(),
+                    record.request_max(),
+                    record.request_desired(),
+                    record.request_epp()
+                ),
+            )
+        } else {
+            (String::from("-"), String::from("-"))
+        };
+        let apply_result = if apply {
+            alloc::format!("{}", record.apply_result)
+        } else {
+            String::from("-")
+        };
+        emit_table_row(
+            io,
+            &cols,
+            &[
+                alloc::format!("{}", record.slot).as_str(),
+                kind,
+                hwp,
+                capabilities.as_str(),
+                request.as_str(),
+                alloc::format!("{}", record.current_ratio()).as_str(),
+                alloc::format!("{}", record.requested_ratio()).as_str(),
+                if record.turbo_disabled() { "off" } else { "on" },
+                apply_result.as_str(),
+                alloc::format!("{}", record.age_ms).as_str(),
+            ],
+        );
     }
+    line(
+        io,
+        alloc::format!(
+            "request {}: {} of {} online CPUs reported, {} still pending (halted CPUs answer at their next wake-up; run again to refresh)",
+            report.generation,
+            report.records.len(),
+            report.online_cpus,
+            report.pending_cpus,
+        )
+        .as_str(),
+    );
+    line(io, crate::power::hwp::policy_text().as_str());
+    line(
+        io,
+        "Ratio is the granted multiplier x100 MHz; HWP values are abstract units, not MHz. Apply: 0 ok, 1 unsupported, 2 no capabilities.",
+    );
 }
 
 fn cmd_tlb_acpi_list(io: &Output) {
@@ -4767,6 +4852,7 @@ pub(crate) fn execute(spawner: &Spawner, io: &Output, args: &mut SplitWhitespace
         Some("cpu") if ensure_no_args(io, args, "tlb: usage `tlb cpu`") => cmd_tlb_cpu(io),
         Some("hfi") if ensure_no_args(io, args, "tlb: usage `tlb hfi`") => cmd_tlb_hfi(io),
         Some("turbo") if ensure_no_args(io, args, "tlb: usage `tlb turbo`") => cmd_tlb_turbo(io),
+        Some("hwp") => cmd_tlb_hwp(io, args),
         Some("ucode") if ensure_no_args(io, args, "tlb: usage `tlb ucode`") => cmd_tlb_ucode(io),
         Some("pmu") if ensure_no_args(io, args, "tlb: usage `tlb pmu`") => cmd_tlb_pmu(io),
         Some("rapl") => cmd_tlb_rapl_args(spawner, io, args),

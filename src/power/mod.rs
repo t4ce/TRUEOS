@@ -1,4 +1,6 @@
 pub(crate) mod hfi;
+pub(crate) mod hwp;
+pub(crate) mod hwp_policy;
 pub(crate) mod rapl;
 pub(crate) mod thermal;
 pub(crate) mod turbo;

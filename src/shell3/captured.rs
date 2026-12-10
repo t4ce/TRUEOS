@@ -277,6 +277,7 @@ impl Captured {
                     "cry"
                         | "disc"
                         | "tlb"
+                        | "cpu"
                         | "vcpy"
                         | "font"
                         | "keys"

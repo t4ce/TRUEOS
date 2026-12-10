@@ -127,6 +127,10 @@ pub(super) const ADM_NAMES: &[NameEntry] = &[
         color: RgbaColor::White,
     },
     NameEntry {
+        name: "cpu",
+        color: RgbaColor::White,
+    },
+    NameEntry {
         name: "ram",
         color: RgbaColor::White,
     },

@@ -2600,11 +2600,35 @@ fn capture_spirit_scanrunmon_hotkey(
     super::GlobalKeyboardDisposition::Consume
 }
 
-fn capture_software_cursor_size_hotkey(
+fn capture_cpu_boost_hotkey(
     event: &crate::r::keyboard::TrueosKeyboardOutputEvent,
 ) -> super::GlobalKeyboardDisposition {
     if event.kind != crate::r::keyboard::KEYBOARD_OUTPUT_KIND_KEY
         || event.key_code != crate::r::keyboard::KEYBOARD_KEY_F11
+    {
+        return super::GlobalKeyboardDisposition::PassThrough;
+    }
+
+    if event.flags & crate::r::keyboard::KEYBOARD_OUTPUT_FLAG_PRESS != 0
+        && event.flags & crate::r::keyboard::KEYBOARD_OUTPUT_FLAG_REPEAT == 0
+    {
+        // Only publishes the request; each CPU applies it when it next wakes.
+        let profile = crate::power::hwp::toggle_boost();
+        crate::log_info!(target: "ui4";
+            "ui4/input: F11 global CPU profile requested profile={} key_delivery=consumed\n",
+            profile.name(),
+        );
+    }
+    // Consume both edges so applications never observe half of the global
+    // function-key gesture.
+    super::GlobalKeyboardDisposition::Consume
+}
+
+fn capture_software_cursor_size_hotkey(
+    event: &crate::r::keyboard::TrueosKeyboardOutputEvent,
+) -> super::GlobalKeyboardDisposition {
+    if event.kind != crate::r::keyboard::KEYBOARD_OUTPUT_KIND_KEY
+        || event.key_code != crate::r::keyboard::KEYBOARD_KEY_F8
     {
         return super::GlobalKeyboardDisposition::PassThrough;
     }
@@ -2618,7 +2642,7 @@ fn capture_software_cursor_size_hotkey(
         SOFTWARE_CURSOR_MODE.store(mode, Ordering::Release);
         SLOT4_VISUAL_CHANGE.signal(());
         crate::log_info!(target: "ui4";
-            "ui4/input: F11 global software cursor size cycled mode={} key_delivery=consumed\n",
+            "ui4/input: F8 global software cursor size cycled mode={} key_delivery=consumed\n",
             match mode {
                 0 => "fine",
                 1 => "default",
@@ -2653,7 +2677,16 @@ pub(crate) async fn ui4_input_service_task(ap1_spawner: crate::workers::WorkerSp
         super::register_global_keyboard_hook(u8::MAX, capture_software_cursor_size_hotkey);
     match cursor_size_hook {
         Ok(_) => crate::log_info!(target: "ui4";
-            "ui4/input: global hotkey online key=F11 action=toggle-software-cursor-size cycle=fine,default,big key_delivery=consumed\n"
+            "ui4/input: global hotkey online key=F8 action=toggle-software-cursor-size cycle=fine,default,big key_delivery=consumed\n"
+        ),
+        Err(error) => crate::log_warn!(target: "ui4";
+            "ui4/input: global hotkey unavailable key=F8 error={:?}\n",
+            error,
+        ),
+    }
+    match super::register_global_keyboard_hook(u8::MAX, capture_cpu_boost_hotkey) {
+        Ok(_) => crate::log_info!(target: "ui4";
+            "ui4/input: global hotkey online key=F11 action=toggle-cpu-performance-profile key_delivery=consumed\n"
         ),
         Err(error) => crate::log_warn!(target: "ui4";
             "ui4/input: global hotkey unavailable key=F11 error={:?}\n",

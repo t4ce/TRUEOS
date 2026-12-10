@@ -309,6 +309,7 @@ fn spawn_bsp_services(spawner: Spawner) {
 fn _loop(executor: &'static Executor) -> ! {
     loop {
         time::poll();
+        power::hwp::poll_current_cpu();
         // Keep the per-CPU executor-poll guard authoritative for BSP tasks.
         // Do not call `executor.poll()` directly here: that hid the fact that a
         // BSP task was recursively polling its own executor through synchronous
