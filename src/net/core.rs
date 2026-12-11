@@ -13,6 +13,16 @@ pub trait VendorAdapter {
     fn pop_rx(&mut self) -> Option<Vec<u8>>;
     fn transmit(&mut self, frame: &[u8]) -> Result<(), ()>;
 
+    fn transmit_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.transmit(frame)
+    }
+
+    fn flush_tx(&mut self) {}
+
+    fn checksum_capabilities(&self) -> smoltcp::phy::ChecksumCapabilities {
+        smoltcp::phy::ChecksumCapabilities::default()
+    }
+
     fn transmit_with(
         &mut self,
         len: usize,
@@ -112,6 +122,18 @@ impl<A: VendorAdapter> NetDevice for NetCore<A> {
 
     fn transmit(&mut self, frame: &[u8]) -> Result<(), ()> {
         self.adapter.transmit(frame)
+    }
+
+    fn transmit_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.adapter.transmit_queued(frame)
+    }
+
+    fn flush_tx(&mut self) {
+        self.adapter.flush_tx();
+    }
+
+    fn checksum_capabilities(&self) -> smoltcp::phy::ChecksumCapabilities {
+        self.adapter.checksum_capabilities()
     }
 
     fn transmit_with(

@@ -52,6 +52,7 @@ define_started_flags!(
     TRUEOSFS_INDEX_SERVICE_STARTED,
     NET_POLL_STARTED,
     NET_SERVICE_STARTED,
+    NET_R8125_SERVICE_STARTED,
     WIFI_SERVICE_STARTED,
     TLS_SOCKET_SERVICE_STARTED,
     CLOCK_SIGNALS_STARTED,
@@ -482,6 +483,7 @@ fn spawn_net_service(spawner: Spawner) -> SpawnAttempt {
     let mut spawned_any = false;
     for idx in 0..count {
         if crate::net::wifi::owns_network_interface(idx) { continue; }
+        if crate::net::irq_supported_at(idx) { continue; }
         match crate::net::adapter::net_service_task(idx) {
             Ok(token) => {
                 spawner.spawn(token);
@@ -491,6 +493,62 @@ fn spawn_net_service(spawner: Spawner) -> SpawnAttempt {
                 crate::log_warn!(
                     target: "net";
                     "net: spawn net_service_task({}) failed: {:?}\n",
+                    idx,
+                    e
+                );
+                if !spawned_any {
+                    return SpawnAttempt::Failed(e);
+                }
+            }
+        }
+    }
+
+    if spawned_any {
+        SpawnAttempt::Spawned
+    } else {
+        SpawnAttempt::Skipped
+    }
+}
+
+fn net_r8125_service_gate() -> bool {
+    crate::workers::has_background_worker_slot()
+        || crate::workers::all_topology_spawners_registered()
+}
+
+fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
+    let count = crate::net::device_count();
+    if count == 0 {
+        return SpawnAttempt::Skipped;
+    }
+
+    let mut spawned_any = false;
+    for idx in 0..count {
+        if crate::net::wifi::owns_network_interface(idx) { continue; }
+        if !crate::net::irq_supported_at(idx) { continue; }
+        let worker = crate::workers::pick_eff_background_spawner_with_slot()
+            .or_else(crate::workers::pick_background_spawner_with_slot);
+        match crate::net::adapter::net_service_task(idx) {
+            Ok(token) => {
+                if let Some((slot, kind, worker_spawner)) = worker {
+                    let lapic = crate::net::interrupts::retarget_r8125_cpu(idx, slot);
+                    crate::log_important!(target: "net";
+                        "net-r8125-service: dev={} executor=ecore-preferred cpu_slot={} core_kind={} lapic={:?}\n",
+                        idx, slot, kind, lapic
+                    );
+                    worker_spawner.spawn(token);
+                } else {
+                    crate::log_important!(target: "net";
+                        "net-r8125-service: dev={} executor=bsp-fallback\n",
+                        idx
+                    );
+                    spawner.spawn(token);
+                }
+                spawned_any = true;
+            }
+            Err(e) => {
+                crate::log_warn!(
+                    target: "net";
+                    "net: spawn net_r8125_service({}) failed: {:?}\n",
                     idx,
                     e
                 );
@@ -969,7 +1027,7 @@ const BP_AUTOSTART_READY: u32 =
     crate::r::readiness::BACKGROUND_AP_WORKER_READY | crate::r::readiness::VTHREAD_HW_TAG_READY;
 // Own the AtomicBool fields in a static array; an interior-mutable temporary
 // cannot be promoted behind a shared slice reference.
-const TASK_COUNT: usize = 66
+const TASK_COUNT: usize = 67
     + cfg!(feature = "trueos_h264_encode_stream") as usize
     + 2 * cfg!(feature = "legacy_vm_checkpoint") as usize;
 static TASKS: [TaskSpec; TASK_COUNT] = [
@@ -1062,6 +1120,13 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
     TaskSpec::enabled_gated("wifi-service", 0, wifi_service_gate, &WIFI_SERVICE_STARTED, spawn_wifi_service),
     TaskSpec::enabled("net-poll-tasks", 0, &NET_POLL_STARTED, spawn_net_poll_tasks),
     TaskSpec::enabled("net-service", 0, &NET_SERVICE_STARTED, spawn_net_service),
+    TaskSpec::enabled_gated(
+        "net-r8125-service",
+        0,
+        net_r8125_service_gate,
+        &NET_R8125_SERVICE_STARTED,
+        spawn_net_r8125_service,
+    ),
 
     TaskSpec::enabled(
         "tls-socket-service",

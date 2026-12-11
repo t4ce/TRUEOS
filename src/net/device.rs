@@ -30,6 +30,20 @@ pub trait NetDevice {
     /// Transmit a raw Ethernet frame.
     fn transmit(&mut self, frame: &[u8]) -> Result<(), ()>;
 
+    /// Queue a raw Ethernet frame without necessarily ringing a hardware doorbell.
+    /// Call `flush_tx` after a batch to submit queued frames.
+    fn transmit_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.transmit(frame)
+    }
+
+    /// Ring any deferred TX doorbell after one or more `transmit_queued` calls.
+    fn flush_tx(&mut self) {}
+
+    /// Hardware checksum offload capabilities exposed to smoltcp for this device.
+    fn checksum_capabilities(&self) -> smoltcp::phy::ChecksumCapabilities {
+        smoltcp::phy::ChecksumCapabilities::default()
+    }
+
     /// Transmit a raw Ethernet frame by filling storage owned by the device.
     ///
     /// Drivers with CPU-mapped TX DMA slots can override this to avoid an

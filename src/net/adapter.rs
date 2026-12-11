@@ -1082,12 +1082,13 @@ fn esp32_rtp_datagram(frame: &[u8]) -> Option<(SocketAddr, &[u8])> {
     Some(((ip.src_addr, repr.src_port).into(), udp.payload()))
 }
 
-fn adapter_device_capabilities() -> DeviceCapabilities {
+fn adapter_device_capabilities(index: usize) -> DeviceCapabilities {
     let mut caps = DeviceCapabilities::default();
     caps.max_transmission_unit = 1500;
     // Let smoltcp decide burst handling without an artificial small cap.
     caps.max_burst_size = None;
     caps.medium = Medium::Ethernet;
+    caps.checksum = crate::net::checksum_capabilities_at(index);
     caps
 }
 
@@ -1424,7 +1425,7 @@ impl<'a> Device for AdapterDeviceAt<'a> {
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
-        adapter_device_capabilities()
+        adapter_device_capabilities(self.index)
     }
 }
 
@@ -1460,7 +1461,7 @@ impl Device for DirectAdapterDeviceAt<'_> {
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
-        adapter_device_capabilities()
+        adapter_device_capabilities(self.index)
     }
 }
 
@@ -6350,10 +6351,23 @@ pub async fn net_service_task(index: usize) {
         }
         let mut irq_passes = 0u64;
         let mut irq_report_at = now();
+        let mut irq_start_logged = false;
+        let mut irq_important_reports = 0u8;
 
         loop {
             let observed = NET_SERVICE_WAKE[index].observe();
             if crate::net::irq_supported_at(index) {
+                if !irq_start_logged {
+                    irq_start_logged = true;
+                    let cpu_slot = crate::percpu::current_slot();
+                    let core_kind = crate::workers::core_kind_for_slot(cpu_slot as u32);
+                    let csum = crate::net::checksum_capabilities_at(index);
+                    let csum_offload = !csum.ipv4.tx() && !csum.tcp.tx() && !csum.udp.tx();
+                    crate::log_important!(target: "net";
+                        "net/irq: task-start dev={} cpu_slot={} core_kind={} csum_offload={}\n",
+                        index, cpu_slot, core_kind, csum_offload as u8
+                    );
+                }
                 let irq_observed = super::interrupts::generation(index);
                 crate::net::mask_irq_at(index);
                 crate::net::poll_at(index);
@@ -6364,10 +6378,23 @@ pub async fn net_service_task(index: usize) {
                 let timestamp = now();
                 if timestamp >= irq_report_at {
                     let irq = super::interrupts::snapshot();
-                    crate::log_info!(target: "net";
-                        "net/irq: progress dev={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} next_ms={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
-                        index, irq_passes, irq.interrupts, irq.rearm_races, irq.last_status, irq.faulted,
-                        next.total_millis().saturating_sub(timestamp.total_millis()), IRQ_HEALTH_INTERVAL_MS);
+                    let stats = crate::net::r8125_offload_stats_at(index).unwrap_or_default();
+                    let cpu_slot = crate::percpu::current_slot();
+                    let next_ms = next.total_millis().saturating_sub(timestamp.total_millis());
+                    if irq_important_reports < 2 && stats.rx_csum_ok > 0 && stats.tx_csum_v4 > 0 {
+                        irq_important_reports += 1;
+                        crate::log_important!(target: "net";
+                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
+                            index, cpu_slot, irq_passes, irq.interrupts, irq.rearm_races, irq.last_status, irq.faulted,
+                            next_ms, stats.tx_csum_v4, stats.tx_csum_v6, stats.tx_csum_tcp, stats.tx_csum_udp,
+                            stats.rx_csum_ok, stats.rx_csum_fail, stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
+                    } else {
+                        crate::log_info!(target: "net";
+                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
+                            index, cpu_slot, irq_passes, irq.interrupts, irq.rearm_races, irq.last_status, irq.faulted,
+                            next_ms, stats.tx_csum_v4, stats.tx_csum_v6, stats.tx_csum_tcp, stats.tx_csum_udp,
+                            stats.rx_csum_ok, stats.rx_csum_fail, stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
+                    }
                     irq_report_at = timestamp + SmolDuration::from_secs(5);
                 }
                 if super::interrupts::is_faulted(index) {

@@ -38,6 +38,8 @@ const PCI_MSI_DATA_64: u16 = 0x0C;
 const PCI_MSI_ENABLE: u16 = 1 << 0;
 const PCI_MSI_MULTIPLE_MESSAGE_ENABLE: u16 = 0b111 << 1;
 const PCI_MSIX_CONTROL: u16 = 0x02;
+const PCI_MSIX_TABLE: u16 = 0x04;
+const PCI_MSIX_TABLE_SIZE_MASK: u16 = 0x07FF;
 const PCI_MSIX_FUNCTION_MASK: u16 = 1 << 14;
 const PCI_MSIX_ENABLE: u16 = 1 << 15;
 const PCI_MSI_64_BIT_CAPABLE: u16 = 1 << 7;
@@ -745,6 +747,168 @@ pub fn enable_single_msi(
         && programmed_data == vector as u16
         && (programmed_command & (PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER))
             == (PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER)
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct MsixInfo {
+    pub cap: u16,
+    pub table_entries: usize,
+    pub bir: u8,
+    pub table_offset: usize,
+    pub table_virt: usize,
+}
+
+/// Read the PCI MSI-X capability layout: `(cap_offset, table_entries, bir, table_offset)`.
+pub fn msix_capability_info(bus: u8, slot: u8, function: u8) -> Option<(u16, usize, u8, usize)> {
+    let cap = find_capability_bdf(bus, slot, function, PCI_CAP_ID_MSIX)?;
+    let control = config_read_u16(bus, slot, function, cap + PCI_MSIX_CONTROL);
+    if control == u16::MAX {
+        return None;
+    }
+    let table_entries = ((control & PCI_MSIX_TABLE_SIZE_MASK) as usize) + 1;
+    let table_reg = config_read_u32(bus, slot, function, cap + PCI_MSIX_TABLE);
+    let bir = (table_reg & 0x7) as u8;
+    let table_offset = (table_reg & !0x7) as usize;
+    Some((cap, table_entries, bir, table_offset))
+}
+
+/// Disable MSI-X on a PCI function while keeping its Function Mask set.
+pub fn disable_msix(bus: u8, slot: u8, function: u8) {
+    let Some(cap) = find_capability_bdf(bus, slot, function, PCI_CAP_ID_MSIX) else {
+        return;
+    };
+    let control = config_read_u16(bus, slot, function, cap + PCI_MSIX_CONTROL);
+    if control != u16::MAX {
+        config_write_u16(
+            bus,
+            slot,
+            function,
+            cap + PCI_MSIX_CONTROL,
+            (control | PCI_MSIX_FUNCTION_MASK) & !PCI_MSIX_ENABLE,
+        );
+    }
+}
+
+/// Enable PCI MSI-X and program the requested `(entry_idx, vector, apic_id)` table entries.
+pub fn enable_msix(
+    bus: u8,
+    slot: u8,
+    function: u8,
+    entries: &[(usize, u8, u32)],
+) -> Option<MsixInfo> {
+    let (cap, table_entries, bir, table_offset) = msix_capability_info(bus, slot, function)?;
+    if bir >= 6 || entries.is_empty() {
+        return None;
+    }
+    for &(entry_idx, vector, apic_id) in entries {
+        if entry_idx >= table_entries || vector < 0x20 || apic_id > u8::MAX as u32 {
+            return None;
+        }
+    }
+
+    let (bar_lo, bar_hi) = read_bar_raw(bus, slot, function, bir);
+    if bar_lo == 0 || (bar_lo & 0x1) != 0 {
+        return None;
+    }
+    let is_64 = ((bar_lo >> 1) & 0x3) == 0x2;
+    let lo = u64::from(bar_lo & !0xFu32);
+    let hi = if is_64 { u64::from(bar_hi.unwrap_or(0)) } else { 0 };
+    let bar_phys = lo | (hi << 32);
+    if bar_phys == 0 {
+        return None;
+    }
+
+    let table_bytes = table_entries.checked_mul(16)?;
+    let needed = table_offset.checked_add(table_bytes)?;
+    let map_size = needed.next_multiple_of(4096);
+    let mapped = crate::pci::mmio::map_mmio_region_exact(bar_phys, map_size).ok()?;
+
+    if let Some(msi_cap) = find_capability_bdf(bus, slot, function, PCI_CAP_ID_MSI) {
+        let msi_ctl = config_read_u16(bus, slot, function, msi_cap + PCI_MSI_CONTROL);
+        if msi_ctl != u16::MAX && (msi_ctl & PCI_MSI_ENABLE) != 0 {
+            config_write_u16(bus, slot, function, msi_cap + PCI_MSI_CONTROL, msi_ctl & !PCI_MSI_ENABLE);
+        }
+    }
+
+    let mut command = config_read_u16(bus, slot, function, 0x04);
+    command |= PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER | PCI_COMMAND_INTX_DISABLE;
+    config_write_u16(bus, slot, function, 0x04, command);
+
+    let control = config_read_u16(bus, slot, function, cap + PCI_MSIX_CONTROL);
+    if control == u16::MAX {
+        return None;
+    }
+    config_write_u16(
+        bus,
+        slot,
+        function,
+        cap + PCI_MSIX_CONTROL,
+        control | PCI_MSIX_ENABLE | PCI_MSIX_FUNCTION_MASK,
+    );
+
+    let table_virt = mapped.as_ptr() as usize + table_offset;
+    unsafe {
+        for i in 0..table_entries {
+            let ctrl_ptr = (table_virt + i * 16 + 12) as *mut u32;
+            core::ptr::write_volatile(ctrl_ptr, 1u32);
+        }
+        for &(entry_idx, vector, apic_id) in entries {
+            let base = table_virt + entry_idx * 16;
+            let addr_lo = 0xFEE0_0000u32 | ((apic_id & 0xFF) << 12);
+            core::ptr::write_volatile(base as *mut u32, addr_lo);
+            core::ptr::write_volatile((base + 4) as *mut u32, 0u32);
+            core::ptr::write_volatile((base + 8) as *mut u32, vector as u32);
+            core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+            core::ptr::write_volatile((base + 12) as *mut u32, 0u32);
+        }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+    }
+
+    config_write_u16(
+        bus,
+        slot,
+        function,
+        cap + PCI_MSIX_CONTROL,
+        (control | PCI_MSIX_ENABLE) & !PCI_MSIX_FUNCTION_MASK,
+    );
+
+    let rb_ctrl = config_read_u16(bus, slot, function, cap + PCI_MSIX_CONTROL);
+    let rb_cmd = config_read_u16(bus, slot, function, 0x04);
+    if (rb_ctrl & (PCI_MSIX_ENABLE | PCI_MSIX_FUNCTION_MASK)) != PCI_MSIX_ENABLE
+        || (rb_cmd & (PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER))
+            != (PCI_COMMAND_MEM_SPACE | PCI_COMMAND_BUS_MASTER)
+    {
+        disable_msix(bus, slot, function);
+        return None;
+    }
+
+    Some(MsixInfo {
+        cap,
+        table_entries,
+        bir,
+        table_offset,
+        table_virt,
+    })
+}
+
+/// Retarget one MSI-X table entry to a new `(vector, apic_id)` using per-vector mask.
+pub fn retarget_msix_entry(info: &MsixInfo, entry_idx: usize, vector: u8, apic_id: u32) -> bool {
+    if info.table_virt == 0 || entry_idx >= info.table_entries || vector < 0x20 || apic_id > u8::MAX as u32 {
+        return false;
+    }
+    let base = info.table_virt + entry_idx * 16;
+    let addr_lo = 0xFEE0_0000u32 | ((apic_id & 0xFF) << 12);
+    unsafe {
+        core::ptr::write_volatile((base + 12) as *mut u32, 1u32);
+        let _ = core::ptr::read_volatile((base + 12) as *const u32);
+        core::ptr::write_volatile(base as *mut u32, addr_lo);
+        core::ptr::write_volatile((base + 4) as *mut u32, 0u32);
+        core::ptr::write_volatile((base + 8) as *mut u32, vector as u32);
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        core::ptr::write_volatile((base + 12) as *mut u32, 0u32);
+        let _ = core::ptr::read_volatile((base + 12) as *const u32);
+    }
+    true
 }
 
 pub fn try_function_level_reset(bus: u8, slot: u8, function: u8) -> bool {

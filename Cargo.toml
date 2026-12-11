@@ -185,17 +185,18 @@ trueos-appbundle = { path = "../TRUEOS-Blueprints/crates/trueos-appbundle" }
 [profile.dev]
 panic = "abort"
 opt-level = 1
+lto = "off"
 # Rig diagnostics use runtime logs and raw frame-pointer backtraces.
 debug = false
 strip = "symbols"
 
 [profile.release]
 panic = "abort"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 debug = false
-opt-level = 2
+opt-level = 3
 
 [patch.crates-io]
 getrandom = { path = "vendor/getrandom-0.4.3" }

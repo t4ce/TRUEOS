@@ -23,7 +23,7 @@ const RTL8125_DEVICE_ID: u16 = 0x8125;
 
 // Buffer packet bursts between polls while keeping each poll's work bounded.
 const RX_DESC_COUNT: usize = 256;
-const TX_DESC_COUNT: usize = 64;
+const TX_DESC_COUNT: usize = 256;
 const RX_BUF_SIZE: usize = 2048;
 const TX_BUF_SIZE: usize = 2048;
 const RX_POLL_BUDGET: usize = 32;
@@ -112,7 +112,7 @@ const CMD_STOP_REQ: u8 = 1 << 7;
 // driver (the generic Linux r8169 enum calls the same bit RxOverflow).
 const ISR_RX_DESC_UNAVAILABLE: u32 = 1 << 4;
 
-const CPLUS_RX_CHKSUM: u16 = 1 << 1;
+const CPLUS_RX_CHKSUM: u16 = 1 << 5;
 const CPLUS_ENABLE: u16 = 1 << 0;
 
 // Receive configuration. RTL8125 uses the fetch field at bits 30:27 instead
@@ -157,7 +157,8 @@ const MCAST_IPV6_ALL_NODES: [u8; 6] = [0x33, 0x33, 0x00, 0x00, 0x00, 0x01];
 const MCAST_DHCPV6_SERVERS: [u8; 6] = [0x33, 0x33, 0x00, 0x01, 0x00, 0x02];
 
 // Bring-up toggles.
-const ENABLE_RX_CHKSUM_OFFLOAD: bool = false;
+const ENABLE_RX_CHKSUM_OFFLOAD: bool = true;
+const ENABLE_TX_CHKSUM_OFFLOAD: bool = true;
 const STRIP_RX_CRC: bool = false;
 
 // Descriptor bits
@@ -169,9 +170,41 @@ const RX_RWT: u32 = 1 << 22;
 const RX_ERR_SUM: u32 = 1 << 21;
 const RX_RUNT: u32 = 1 << 20;
 const RX_CRC: u32 = 1 << 19;
+const RX_PROTO_MASK: u32 = (1 << 18) | (1 << 17);
+const RX_PROTO_TCP: u32 = 1 << 17;
+const RX_PROTO_UDP: u32 = 1 << 18;
+const RX_IP_FAIL: u32 = 1 << 16;
+const RX_UDP_FAIL: u32 = 1 << 15;
+const RX_TCP_FAIL: u32 = 1 << 14;
+const RX_OPTS2_IPV4: u32 = 1 << 30;
+const RX_OPTS2_IPV6: u32 = 1 << 31;
 
 const TX_FS: u32 = 1 << 29;
 const TX_LS: u32 = 1 << 28;
+const TX_IPV6_CSUM: u32 = 1 << 28;
+const TX_IPV4_CSUM: u32 = 1 << 29;
+const TX_TCP_CSUM: u32 = 1 << 30;
+const TX_UDP_CSUM: u32 = 1 << 31;
+const TX_TCPHO_SHIFT: u32 = 18;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct R8125OffloadStats {
+    pub(crate) tx_csum_v4: u64,
+    pub(crate) tx_csum_v6: u64,
+    pub(crate) tx_csum_tcp: u64,
+    pub(crate) tx_csum_udp: u64,
+    pub(crate) rx_csum_ok: u64,
+    pub(crate) rx_csum_fail: u64,
+    pub(crate) tx_doorbells: u64,
+    pub(crate) tx_doorbells_saved: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RxCsumStatus {
+    None,
+    Verified,
+    Failed,
+}
 
 static SNAPSHOTS: Mutex<Vec<R8125Snapshot>> = Mutex::new(Vec::new());
 
@@ -419,6 +452,14 @@ pub struct R8125Adapter {
     dbg_last_tnpds_hi: u32,
     dbg_kick_readbacks: u64,
     dbg_doorbells: u64,
+    tx_pending_doorbell: u32,
+    dbg_tx_doorbells_saved: u64,
+    dbg_tx_csum_v4: u64,
+    dbg_tx_csum_v6: u64,
+    dbg_tx_csum_tcp: u64,
+    dbg_tx_csum_udp: u64,
+    dbg_rx_csum_ok: u64,
+    dbg_rx_csum_fail: u64,
     dbg_tx_quarantined: bool,
     dbg_datapath_recoveries: u64,
 
@@ -975,6 +1016,7 @@ impl R8125Adapter {
         self.rx_idx = 0;
         self.tx_head = Self::tx_start_index();
         self.tx_tail = Self::tx_start_index();
+        self.tx_pending_doorbell = 0;
         self.dbg_tx_stall_checks = 0;
         self.tx_stall_deadline.progress();
         self.dbg_tx_quarantined = false;
@@ -1118,10 +1160,10 @@ impl R8125Adapter {
             Ok(size) if size != 0 => size,
             _ => {
                 if crate::log_os::flags::R8125_VERBOSE_LOGS {
-                    crate::log!("net/r8125: bar{} size unknown; using 0x2000\n", bar_index);
+                    crate::log!("net/r8125: bar{} size unknown; using 0x5000\n", bar_index);
                 }
-                // RTL8125 MAC0_BKP lives at 0x19e0.
-                0x2000
+                // RTL8125 multi-queue and RSS registers live up to 0x48xx.
+                0x5000
             }
         };
         if crate::log_os::flags::R8125_VERBOSE_LOGS && bar_size != 0 {
@@ -1598,6 +1640,33 @@ impl R8125Adapter {
             );
         }
         publish_snapshot(snapshot);
+        let msix_cap = pci::msix_capability_info(dev.bus, dev.slot, dev.function);
+        let int_cfg0 = unsafe { mmio.read_u8(0x34) };
+        let isr_v2 = unsafe { mmio.read_u32(0x0D04) };
+        let rss_ctrl = if map_size >= 0x5000 {
+            unsafe { mmio.read_u32(0x4500) }
+        } else {
+            0
+        };
+        let q_num_ctrl = if map_size >= 0x5000 {
+            unsafe { mmio.read_u16(0x4800) }
+        } else {
+            0
+        };
+        crate::log_important!(
+            target: "net";
+            "net/r8125: mq-probe bdf={:02x}:{:02x}.{} bar{} map_size=0x{:x} msix_cap={:?} int_cfg0=0x{:02x} isr_v2=0x{:08x} rss_ctrl=0x{:08x} q_num_ctrl=0x{:04x}\n",
+            dev.bus,
+            dev.slot,
+            dev.function,
+            bar_index,
+            map_size,
+            msix_cap,
+            int_cfg0,
+            isr_v2,
+            rss_ctrl,
+            q_num_ctrl
+        );
         crate::log_info!(
             target: "net";
             "net/r8125: hw bdf={:02x}:{:02x}.{} rev={:02x} subsys={:04x}:{:04x} xid={:03x} family={} fw_hint={} initial_tcr=0x{:08x} rcr=0x{:08x} accept_own={} accept_bcast={} accept_mcast={} promisc={} mar=0x{:016x} cplus=0x{:04x} mcu=0x{:02x}->0x{:02x} cfg3=0x{:02x} cfg5=0x{:02x}\n",
@@ -1672,6 +1741,14 @@ impl R8125Adapter {
             dbg_last_tnpds_hi: (tx_desc_phys >> 32) as u32,
             dbg_kick_readbacks: 0,
             dbg_doorbells: 0,
+            tx_pending_doorbell: 0,
+            dbg_tx_doorbells_saved: 0,
+            dbg_tx_csum_v4: 0,
+            dbg_tx_csum_v6: 0,
+            dbg_tx_csum_tcp: 0,
+            dbg_tx_csum_udp: 0,
+            dbg_rx_csum_ok: 0,
+            dbg_rx_csum_fail: 0,
             dbg_tx_quarantined: false,
             dbg_datapath_recoveries: 0,
 
@@ -1799,6 +1876,7 @@ impl R8125Adapter {
 
         self.tx_head = Self::tx_start_index();
         self.tx_tail = Self::tx_start_index();
+        self.tx_pending_doorbell = 0;
         self.dbg_tx_stall_checks = 0;
         self.tx_stall_deadline.progress();
 
@@ -2059,6 +2137,7 @@ impl R8125Adapter {
             let desc = unsafe { read_volatile(self.rx_desc.add(idx)) };
 
             let opts1 = desc.opts1;
+            let opts2 = desc.opts2;
 
             if (opts1 & DESC_OWN) != 0 {
                 break;
@@ -2152,6 +2231,43 @@ impl R8125Adapter {
                 self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
                 processed += 1;
                 continue;
+            }
+            if ENABLE_RX_CHKSUM_OFFLOAD {
+                match Self::rx_csum_status(opts1, opts2) {
+                    RxCsumStatus::Failed => {
+                        self.dbg_rx_csum_fail = self.dbg_rx_csum_fail.saturating_add(1);
+                        if self.dbg_rx_csum_fail == 1
+                            || self.dbg_rx_csum_fail.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                        {
+                            crate::log_warn!(
+                                target: "net";
+                                "net/r8125: rx checksum failure count={} opts1=0x{:08x} opts2=0x{:08x} (dropping)\n",
+                                self.dbg_rx_csum_fail,
+                                opts1,
+                                opts2
+                            );
+                        }
+                        let eor = if idx + 1 == RX_DESC_COUNT {
+                            DESC_EOR
+                        } else {
+                            0
+                        };
+                        unsafe {
+                            Self::publish_rx_descriptor(
+                                self.rx_desc.add(idx),
+                                self.rx_bufs[idx].phys(),
+                                eor,
+                            );
+                        }
+                        self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
+                        processed += 1;
+                        continue;
+                    }
+                    RxCsumStatus::Verified => {
+                        self.dbg_rx_csum_ok = self.dbg_rx_csum_ok.saturating_add(1);
+                    }
+                    RxCsumStatus::None => {}
+                }
             }
             let mut len = raw_len;
             if STRIP_RX_CRC && len >= 4 {
@@ -2256,10 +2372,121 @@ impl R8125Adapter {
         (opts1 & DESC_OWN) == 0
     }
 
+    pub(crate) fn offload_stats(&self) -> R8125OffloadStats {
+        R8125OffloadStats {
+            tx_csum_v4: self.dbg_tx_csum_v4,
+            tx_csum_v6: self.dbg_tx_csum_v6,
+            tx_csum_tcp: self.dbg_tx_csum_tcp,
+            tx_csum_udp: self.dbg_tx_csum_udp,
+            rx_csum_ok: self.dbg_rx_csum_ok,
+            rx_csum_fail: self.dbg_rx_csum_fail,
+            tx_doorbells: self.dbg_doorbells,
+            tx_doorbells_saved: self.dbg_tx_doorbells_saved,
+        }
+    }
+
+    /// Compute RTL8125 TX `opts2` checksum offload bits for an outbound Ethernet frame.
+    fn tx_csum_opts2(frame: &[u8]) -> (u32, bool, bool, bool, bool) {
+        if frame.len() < 14 {
+            return (0, false, false, false, false);
+        }
+        let mut et = u16::from_be_bytes([frame[12], frame[13]]);
+        let mut l2_off = 14usize;
+        if et == 0x8100 {
+            if frame.len() < 18 {
+                return (0, false, false, false, false);
+            }
+            et = u16::from_be_bytes([frame[16], frame[17]]);
+            l2_off = 18;
+        }
+        if et == 0x0800 {
+            if frame.len() < l2_off + 20 {
+                return (0, false, false, false, false);
+            }
+            let ver_ihl = frame[l2_off];
+            if (ver_ihl >> 4) != 4 {
+                return (0, false, false, false, false);
+            }
+            let ihl = ((ver_ihl & 0x0f) as usize) * 4;
+            if ihl < 20 || frame.len() < l2_off + ihl {
+                return (0, false, false, false, false);
+            }
+            let mut opts2 = TX_IPV4_CSUM;
+            let mut is_tcp = false;
+            let mut is_udp = false;
+            let frag = u16::from_be_bytes([frame[l2_off + 6], frame[l2_off + 7]]) & 0x3fff;
+            if frag == 0 {
+                let proto = frame[l2_off + 9];
+                if proto == 6 && frame.len() >= l2_off + ihl + 20 {
+                    opts2 |= TX_TCP_CSUM;
+                    is_tcp = true;
+                } else if proto == 17 && frame.len() >= l2_off + ihl + 8 {
+                    opts2 |= TX_UDP_CSUM;
+                    is_udp = true;
+                }
+            }
+            return (opts2, true, false, is_tcp, is_udp);
+        }
+        if et == 0x86DD {
+            if frame.len() < l2_off + 40 || (frame[l2_off] >> 4) != 6 {
+                return (0, false, false, false, false);
+            }
+            let l4_off = l2_off + 40;
+            let next_hdr = frame[l2_off + 6];
+            if next_hdr == 6 && frame.len() >= l4_off + 20 {
+                let opts2 = TX_IPV6_CSUM | (((l4_off as u32) & 0x3ff) << TX_TCPHO_SHIFT) | TX_TCP_CSUM;
+                return (opts2, false, true, true, false);
+            }
+            if next_hdr == 17 && frame.len() >= l4_off + 8 {
+                let opts2 = TX_IPV6_CSUM | (((l4_off as u32) & 0x3ff) << TX_TCPHO_SHIFT) | TX_UDP_CSUM;
+                return (opts2, false, true, false, true);
+            }
+        }
+        (0, false, false, false, false)
+    }
+
+    fn rx_csum_status(opts1: u32, opts2: u32) -> RxCsumStatus {
+        let proto = opts1 & RX_PROTO_MASK;
+        let is_v4 = (opts2 & RX_OPTS2_IPV4) != 0;
+        let is_v6 = (opts2 & RX_OPTS2_IPV6) != 0;
+        if proto == 0 && !is_v4 && !is_v6 {
+            return RxCsumStatus::None;
+        }
+        if (is_v4 && (opts1 & RX_IP_FAIL) != 0)
+            || (proto == RX_PROTO_TCP && (opts1 & RX_TCP_FAIL) != 0)
+            || (proto == RX_PROTO_UDP && (opts1 & RX_UDP_FAIL) != 0)
+        {
+            RxCsumStatus::Failed
+        } else if proto == RX_PROTO_TCP || proto == RX_PROTO_UDP || is_v4 {
+            RxCsumStatus::Verified
+        } else {
+            RxCsumStatus::None
+        }
+    }
+
+    fn flush_tx_hw(&mut self) {
+        if self.tx_pending_doorbell == 0 {
+            return;
+        }
+        let saved = u64::from(self.tx_pending_doorbell.saturating_sub(1));
+        self.dbg_tx_doorbells_saved = self.dbg_tx_doorbells_saved.saturating_add(saved);
+        self.tx_pending_doorbell = 0;
+        self.ring_tx_doorbell("tx-batch");
+    }
+
     fn transmit_hw_with(
         &mut self,
         len: usize,
         fill: &mut dyn FnMut(&mut [u8]) -> Result<(), ()>,
+    ) -> Result<(), ()> {
+        self.transmit_hw_with_doorbell(len, fill, true)
+    }
+
+    fn transmit_hw_with_doorbell(
+        &mut self,
+        len: usize,
+        fill: &mut dyn FnMut(&mut [u8]) -> Result<(), ()>,
+        ring_doorbell: bool,
     ) -> Result<(), ()> {
         if len == 0 {
             return fill(&mut []);
@@ -2293,6 +2520,9 @@ impl R8125Adapter {
 
         let next_tail = (self.tx_tail + 1) % TX_DESC_COUNT;
         if next_tail == self.tx_head {
+            if self.tx_pending_doorbell > 0 {
+                self.flush_tx_hw();
+            }
             self.dbg_tx_ring_full = self.dbg_tx_ring_full.saturating_add(1);
             self.kick_tx_engine();
             self.reclaim_tx();
@@ -2335,6 +2565,9 @@ impl R8125Adapter {
         let cur = unsafe { read_volatile(self.tx_desc.add(idx)) };
         let cur_opts1 = cur.opts1;
         if (cur_opts1 & DESC_OWN) != 0 {
+            if self.tx_pending_doorbell > 0 {
+                self.flush_tx_hw();
+            }
             self.dbg_tx_ring_full = self.dbg_tx_ring_full.saturating_add(1);
             self.kick_tx_engine();
             self.reclaim_tx();
@@ -2365,6 +2598,25 @@ impl R8125Adapter {
         let tx_buffer = unsafe { core::slice::from_raw_parts_mut(self.tx_bufs[idx].virt(), len) };
         fill(tx_buffer)?;
 
+        let opts2 = if ENABLE_TX_CHKSUM_OFFLOAD {
+            let (opts2, is_v4, is_v6, is_tcp, is_udp) = Self::tx_csum_opts2(tx_buffer);
+            if is_v4 {
+                self.dbg_tx_csum_v4 = self.dbg_tx_csum_v4.saturating_add(1);
+            }
+            if is_v6 {
+                self.dbg_tx_csum_v6 = self.dbg_tx_csum_v6.saturating_add(1);
+            }
+            if is_tcp {
+                self.dbg_tx_csum_tcp = self.dbg_tx_csum_tcp.saturating_add(1);
+            }
+            if is_udp {
+                self.dbg_tx_csum_udp = self.dbg_tx_csum_udp.saturating_add(1);
+            }
+            opts2
+        } else {
+            0
+        };
+
         Self::maybe_clflush(self.tx_bufs[idx].virt() as *const u8, len, EXP_R8125_CLFLUSH_TX_BUF);
 
         // Ensure the packet bytes are visible before we set DESC_OWN.
@@ -2381,7 +2633,7 @@ impl R8125Adapter {
                 self.tx_desc.add(idx),
                 TxDesc {
                     opts1,
-                    opts2: 0,
+                    opts2,
                     addr: self.tx_bufs[idx].phys(),
                 },
             );
@@ -2410,7 +2662,17 @@ impl R8125Adapter {
             }
         }
 
-        self.ring_tx_doorbell("tx-submit");
+        if ring_doorbell {
+            if self.tx_pending_doorbell > 0 {
+                self.dbg_tx_doorbells_saved = self
+                    .dbg_tx_doorbells_saved
+                    .saturating_add(u64::from(self.tx_pending_doorbell));
+                self.tx_pending_doorbell = 0;
+            }
+            self.ring_tx_doorbell("tx-submit");
+        } else {
+            self.tx_pending_doorbell = self.tx_pending_doorbell.saturating_add(1);
+        }
 
         if self.dbg_tx_submitted < TX_SUBMIT_DEBUG_FIRST {
             let post = unsafe { read_volatile(self.tx_desc.add(idx)) };
@@ -2458,12 +2720,25 @@ impl R8125Adapter {
     }
 
     fn transmit_hw(&mut self, frame: &[u8]) -> Result<(), ()> {
-        let len = min(frame.len(), TX_BUF_SIZE);
-        let mut fill = |tx_buffer: &mut [u8]| {
-            tx_buffer.copy_from_slice(&frame[..len]);
-            Ok(())
-        };
-        self.transmit_hw_with(len, &mut fill)
+        self.transmit_hw_with_doorbell(
+            min(frame.len(), TX_BUF_SIZE),
+            &mut |tx_buffer| {
+                tx_buffer.copy_from_slice(&frame[..tx_buffer.len()]);
+                Ok(())
+            },
+            true,
+        )
+    }
+
+    fn transmit_hw_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.transmit_hw_with_doorbell(
+            min(frame.len(), TX_BUF_SIZE),
+            &mut |tx_buffer| {
+                tx_buffer.copy_from_slice(&frame[..tx_buffer.len()]);
+                Ok(())
+            },
+            false,
+        )
     }
 }
 
@@ -2482,6 +2757,24 @@ impl VendorAdapter for R8125Adapter {
 
     fn transmit(&mut self, frame: &[u8]) -> Result<(), ()> {
         self.transmit_hw(frame)
+    }
+
+    fn transmit_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        self.transmit_hw_queued(frame)
+    }
+
+    fn flush_tx(&mut self) {
+        self.flush_tx_hw();
+    }
+
+    fn checksum_capabilities(&self) -> smoltcp::phy::ChecksumCapabilities {
+        let mut caps = smoltcp::phy::ChecksumCapabilities::default();
+        if ENABLE_RX_CHKSUM_OFFLOAD && ENABLE_TX_CHKSUM_OFFLOAD && !EXP_R8125_FORCE_CPLUS_OFF {
+            caps.ipv4 = smoltcp::phy::Checksum::None;
+            caps.tcp = smoltcp::phy::Checksum::None;
+            caps.udp = smoltcp::phy::Checksum::None;
+        }
+        caps
     }
 
     fn transmit_with(
@@ -2599,4 +2892,67 @@ fn find_mmio_bar_phys(dev: &pci::PciDevice) -> Result<(u8, u64), ()> {
         return Ok((i, phys));
     }
     Err(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tx_csum_opts2_covers_ipv4_ipv6_and_non_ip() {
+        let mut ipv4_tcp = [0u8; 14 + 20 + 20];
+        ipv4_tcp[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+        ipv4_tcp[14] = 0x45;
+        ipv4_tcp[14 + 9] = 6;
+        assert_eq!(
+            R8125Adapter::tx_csum_opts2(&ipv4_tcp),
+            (TX_IPV4_CSUM | TX_TCP_CSUM, true, false, true, false)
+        );
+
+        let mut ipv4_udp = [0u8; 14 + 20 + 8];
+        ipv4_udp[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+        ipv4_udp[14] = 0x45;
+        ipv4_udp[14 + 9] = 17;
+        assert_eq!(
+            R8125Adapter::tx_csum_opts2(&ipv4_udp),
+            (TX_IPV4_CSUM | TX_UDP_CSUM, true, false, false, true)
+        );
+
+        let mut ipv6_tcp = [0u8; 14 + 40 + 20];
+        ipv6_tcp[12..14].copy_from_slice(&0x86DDu16.to_be_bytes());
+        ipv6_tcp[14] = 0x60;
+        ipv6_tcp[14 + 6] = 6;
+        assert_eq!(
+            R8125Adapter::tx_csum_opts2(&ipv6_tcp),
+            (TX_IPV6_CSUM | (54 << TX_TCPHO_SHIFT) | TX_TCP_CSUM, false, true, true, false)
+        );
+
+        let mut arp = [0u8; 42];
+        arp[12..14].copy_from_slice(&0x0806u16.to_be_bytes());
+        assert_eq!(
+            R8125Adapter::tx_csum_opts2(&arp),
+            (0, false, false, false, false)
+        );
+    }
+
+    #[test]
+    fn rx_csum_status_detects_ok_fail_and_non_ip() {
+        assert_eq!(R8125Adapter::rx_csum_status(0, 0), RxCsumStatus::None);
+        assert_eq!(
+            R8125Adapter::rx_csum_status(RX_PROTO_TCP, RX_OPTS2_IPV4),
+            RxCsumStatus::Verified
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status(RX_PROTO_TCP | RX_TCP_FAIL, RX_OPTS2_IPV4),
+            RxCsumStatus::Failed
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status(RX_PROTO_UDP | RX_UDP_FAIL, RX_OPTS2_IPV6),
+            RxCsumStatus::Failed
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status(RX_PROTO_TCP | RX_IP_FAIL, RX_OPTS2_IPV4),
+            RxCsumStatus::Failed
+        );
+    }
 }

@@ -4,28 +4,46 @@
 //! takes no network/device mutex and never allocates or polls an executor.
 
 use atomic_waker::AtomicWaker;
-use core::{future::poll_fn, sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}, task::Poll};
+use core::{future::poll_fn, sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering}, task::Poll};
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
 
 mod registers;
 use registers::Registers;
 
 pub(crate) const NETWORK_VECTOR: u8 = 0x45;
+pub(crate) const NETWORK_VECTOR_Q1: u8 = 0x46;
 const _: () = {
     assert!(NETWORK_VECTOR != crate::chronos::CHRONOS_TIMER_VECTOR);
     assert!(NETWORK_VECTOR != crate::remote_work_wake::REMOTE_WORK_WAKE_VECTOR);
     assert!(NETWORK_VECTOR != crate::hv::control_kick::LIFECYCLE_KICK_VECTOR);
     assert!(NETWORK_VECTOR != crate::live_update::RENDEZVOUS_VECTOR);
     assert!(NETWORK_VECTOR != crate::intel::interrupts::GRAPHICS_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != crate::chronos::CHRONOS_TIMER_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != crate::remote_work_wake::REMOTE_WORK_WAKE_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != crate::hv::control_kick::LIFECYCLE_KICK_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != crate::live_update::RENDEZVOUS_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != crate::intel::interrupts::GRAPHICS_VECTOR);
+    assert!(NETWORK_VECTOR_Q1 != NETWORK_VECTOR);
 };
 static CONFIGURING: AtomicBool = AtomicBool::new(false);
 static READY: AtomicBool = AtomicBool::new(false);
 static FAULTED: AtomicBool = AtomicBool::new(false);
 static DEVICE: AtomicUsize = AtomicUsize::new(usize::MAX);
 static MMIO: AtomicUsize = AtomicUsize::new(0);
+static PCI_BUS: AtomicU8 = AtomicU8::new(0);
+static PCI_SLOT: AtomicU8 = AtomicU8::new(0);
+static PCI_FUNCTION: AtomicU8 = AtomicU8::new(0);
+static LAPIC_DEST: AtomicU32 = AtomicU32::new(0);
+static USING_MSIX: AtomicBool = AtomicBool::new(false);
+static MSIX_CAP: AtomicU16 = AtomicU16::new(0);
+static MSIX_TABLE_ENTRIES: AtomicUsize = AtomicUsize::new(0);
+static MSIX_BIR: AtomicU8 = AtomicU8::new(0);
+static MSIX_TABLE_OFFSET: AtomicUsize = AtomicUsize::new(0);
+static MSIX_TABLE_VIRT: AtomicUsize = AtomicUsize::new(0);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static WAKER: AtomicWaker = AtomicWaker::new();
 static INTERRUPTS: AtomicU64 = AtomicU64::new(0);
+static Q1_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 static REARM_RACES: AtomicU64 = AtomicU64::new(0);
 static LAST_STATUS: AtomicUsize = AtomicUsize::new(0);
 static HANDLERS: AtomicUsize = AtomicUsize::new(0);
@@ -42,6 +60,26 @@ impl Registers for Mmio {
 
 pub(crate) fn interrupt_install(idt: &mut InterruptDescriptorTable) {
     idt[NETWORK_VECTOR].set_handler_fn(network_isr);
+    idt[NETWORK_VECTOR_Q1].set_handler_fn(network_isr_q1);
+}
+
+fn interrupts_unowned(bus: u8, slot: u8, function: u8) -> bool {
+    if crate::pci::config_read_u16(bus, slot, function, 0x06) & (1 << 4) == 0 {
+        return false;
+    }
+    let mut capability = u16::from(crate::pci::config_read_u8(bus, slot, function, 0x34) & !3);
+    for _ in 0..48 {
+        if !(0x40..0x100).contains(&capability) {
+            break;
+        }
+        let kind = crate::pci::config_read_u8(bus, slot, function, capability);
+        let control = crate::pci::config_read_u16(bus, slot, function, capability + 2);
+        if (kind == 0x05 && (control & 1) != 0) || (kind == 0x11 && (control & (1 << 15)) != 0) {
+            return false;
+        }
+        capability = u16::from(crate::pci::config_read_u8(bus, slot, function, capability + 1) & !3);
+    }
+    true
 }
 
 fn available_msi(bus: u8, slot: u8, function: u8) -> Option<u16> {
@@ -82,12 +120,40 @@ pub(crate) fn configure_r8125(index: usize, bus: u8, slot: u8, function: u8, mmi
 }
 
 fn configure(index: usize, bus: u8, slot: u8, function: u8, mmio: usize) -> bool {
-    let Some(capability) = available_msi(bus, slot, function) else { return false; };
+    if !interrupts_unowned(bus, slot, function) {
+        return false;
+    }
     let Some(destination) = crate::percpu::cpu_slots().iter().find(|cpu| cpu.slot == 0)
         .map(|cpu| cpu.lapic_id).filter(|id| *id <= u8::MAX as u32) else { return false; };
     let mut registers = Mmio(mmio);
     if registers.read(registers::MASK) != 0 { return false; }
     registers::mask(&mut registers);
+    DEVICE.store(index, Ordering::Release);
+    MMIO.store(mmio, Ordering::Release);
+    PCI_BUS.store(bus, Ordering::Release);
+    PCI_SLOT.store(slot, Ordering::Release);
+    PCI_FUNCTION.store(function, Ordering::Release);
+    LAPIC_DEST.store(destination, Ordering::Release);
+
+    if let Some(info) = crate::pci::enable_msix(bus, slot, function, &[(0, NETWORK_VECTOR, destination)]) {
+        USING_MSIX.store(true, Ordering::Release);
+        MSIX_CAP.store(info.cap, Ordering::Release);
+        MSIX_TABLE_ENTRIES.store(info.table_entries, Ordering::Release);
+        MSIX_BIR.store(info.bir, Ordering::Release);
+        MSIX_TABLE_OFFSET.store(info.table_offset, Ordering::Release);
+        MSIX_TABLE_VIRT.store(info.table_virt, Ordering::Release);
+        READY.store(true, Ordering::Release);
+        crate::log_important!(target: "net";
+            "net/irq: RTL8125 MSI-X owned dev={} bdf={:02x}:{:02x}.{} entries={} bir={} off=0x{:x} vector=0x{:02x} destination={} mask=0x{:02x}\n",
+            index, bus, slot, function, info.table_entries, info.bir, info.table_offset, NETWORK_VECTOR, destination, registers::OWNED_EVENTS);
+        return true;
+    }
+
+    let Some(capability) = available_msi(bus, slot, function) else {
+        MMIO.store(0, Ordering::Release);
+        DEVICE.store(usize::MAX, Ordering::Release);
+        return false;
+    };
     let command = crate::pci::config_read_u16(bus, slot, function, 0x04);
     let control = crate::pci::config_read_u16(bus, slot, function, capability + 2);
     let address = crate::pci::config_read_u32(bus, slot, function, capability + 4);
@@ -95,8 +161,6 @@ fn configure(index: usize, bus: u8, slot: u8, function: u8, mmio: usize) -> bool
     let high = if is_64 { crate::pci::config_read_u32(bus, slot, function, capability + 8) } else { 0 };
     let data_offset = if is_64 { 12 } else { 8 };
     let data = crate::pci::config_read_u16(bus, slot, function, capability + data_offset);
-    DEVICE.store(index, Ordering::Release);
-    MMIO.store(mmio, Ordering::Release);
     if !crate::pci::enable_single_msi(bus, slot, function, NETWORK_VECTOR, destination) {
         crate::pci::config_write_u16(bus, slot, function, capability + 2, control & !1);
         crate::pci::config_write_u32(bus, slot, function, capability + 4, address);
@@ -107,12 +171,59 @@ fn configure(index: usize, bus: u8, slot: u8, function: u8, mmio: usize) -> bool
         DEVICE.store(usize::MAX, Ordering::Release);
         return false;
     }
+    USING_MSIX.store(false, Ordering::Release);
     // Leave masked until the service's initial descriptor drain and rearm.
     READY.store(true, Ordering::Release);
     crate::log_info!(target: "net";
         "net/irq: RTL8125 MSI owned dev={} bdf={:02x}:{:02x}.{} vector=0x{:02x} destination={} mask=0x{:02x} scheduling=deferred-rx-tx\n",
         index, bus, slot, function, NETWORK_VECTOR, destination, registers::OWNED_EVENTS);
     true
+}
+
+/// Retarget an admitted RTL8125B interrupt route to the AP LAPIC owning the
+/// queue service task. Delivery stays masked until the service task drains and rearms.
+pub(crate) fn retarget_r8125_cpu(index: usize, cpu_slot: u32) -> Option<u32> {
+    if !is_ready(index) || is_faulted(index) {
+        return None;
+    }
+    let lapic_id = crate::percpu::cpu_slots()
+        .iter()
+        .find(|cpu| cpu.slot == cpu_slot)
+        .map(|cpu| cpu.lapic_id)
+        .filter(|id| *id <= u8::MAX as u32)?;
+    let mmio = MMIO.load(Ordering::Acquire);
+    if mmio == 0 {
+        return None;
+    }
+    let bus = PCI_BUS.load(Ordering::Acquire);
+    let slot = PCI_SLOT.load(Ordering::Acquire);
+    let function = PCI_FUNCTION.load(Ordering::Acquire);
+    registers::mask(&mut Mmio(mmio));
+    if USING_MSIX.load(Ordering::Acquire) {
+        let info = crate::pci::MsixInfo {
+            cap: MSIX_CAP.load(Ordering::Acquire),
+            table_entries: MSIX_TABLE_ENTRIES.load(Ordering::Acquire),
+            bir: MSIX_BIR.load(Ordering::Acquire),
+            table_offset: MSIX_TABLE_OFFSET.load(Ordering::Acquire),
+            table_virt: MSIX_TABLE_VIRT.load(Ordering::Acquire),
+        };
+        if !crate::pci::retarget_msix_entry(&info, 0, NETWORK_VECTOR, lapic_id) {
+            return None;
+        }
+        LAPIC_DEST.store(lapic_id, Ordering::Release);
+        crate::log_important!(target: "net";
+            "net/irq: RTL8125 MSI-X retargeted dev={} entry=0 cpu_slot={} lapic={} vector=0x{:02x}\n",
+            index, cpu_slot, lapic_id, NETWORK_VECTOR);
+        return Some(lapic_id);
+    }
+    if !crate::pci::enable_single_msi(bus, slot, function, NETWORK_VECTOR, lapic_id) {
+        return None;
+    }
+    LAPIC_DEST.store(lapic_id, Ordering::Release);
+    crate::log_important!(target: "net";
+        "net/irq: RTL8125 MSI retargeted dev={} cpu_slot={} lapic={} vector=0x{:02x}\n",
+        index, cpu_slot, lapic_id, NETWORK_VECTOR);
+    Some(lapic_id)
 }
 
 /// Ownership remains stable on fault: the service retains RX responsibility
@@ -170,5 +281,10 @@ extern "x86-interrupt" fn network_isr(_frame: InterruptStackFrame) {
     // Publish the generation before retiring the in-flight marker. Rearm can
     // therefore recognize every interval of a legitimate ISR masking the NIC.
     HANDLERS.fetch_sub(1, Ordering::SeqCst);
+    crate::remote_work_wake::local_eoi();
+}
+
+extern "x86-interrupt" fn network_isr_q1(_frame: InterruptStackFrame) {
+    Q1_INTERRUPTS.fetch_add(1, Ordering::Relaxed);
     crate::remote_work_wake::local_eoi();
 }

@@ -159,6 +159,42 @@ impl NetDevice for ActiveDevice {
         }
     }
 
+    fn transmit_queued(&mut self, frame: &[u8]) -> Result<(), ()> {
+        match self {
+            ActiveDevice::Virtio(dev) => dev.transmit_queued(frame),
+            ActiveDevice::E1000(dev) => dev.transmit_queued(frame),
+            ActiveDevice::I226(dev) => dev.transmit_queued(frame),
+            ActiveDevice::Rtl8169(dev) => dev.transmit_queued(frame),
+            ActiveDevice::R8125(dev) => dev.transmit_queued(frame),
+            ActiveDevice::Usb(dev) => dev.transmit_queued(frame),
+            ActiveDevice::Wifi(dev) => dev.transmit_queued(frame),
+        }
+    }
+
+    fn flush_tx(&mut self) {
+        match self {
+            ActiveDevice::Virtio(dev) => dev.flush_tx(),
+            ActiveDevice::E1000(dev) => dev.flush_tx(),
+            ActiveDevice::I226(dev) => dev.flush_tx(),
+            ActiveDevice::Rtl8169(dev) => dev.flush_tx(),
+            ActiveDevice::R8125(dev) => dev.flush_tx(),
+            ActiveDevice::Usb(dev) => dev.flush_tx(),
+            ActiveDevice::Wifi(dev) => dev.flush_tx(),
+        }
+    }
+
+    fn checksum_capabilities(&self) -> smoltcp::phy::ChecksumCapabilities {
+        match self {
+            ActiveDevice::Virtio(dev) => dev.checksum_capabilities(),
+            ActiveDevice::E1000(dev) => dev.checksum_capabilities(),
+            ActiveDevice::I226(dev) => dev.checksum_capabilities(),
+            ActiveDevice::Rtl8169(dev) => dev.checksum_capabilities(),
+            ActiveDevice::R8125(dev) => dev.checksum_capabilities(),
+            ActiveDevice::Usb(dev) => dev.checksum_capabilities(),
+            ActiveDevice::Wifi(dev) => dev.checksum_capabilities(),
+        }
+    }
+
     fn transmit_with(
         &mut self,
         len: usize,
@@ -650,7 +686,7 @@ pub fn transmit_batch_at(index: usize, packets: impl Iterator<Item = alloc::vec:
         let mut wall = PACKET_WALL.lock();
         for pkt in packets {
             if wall.allows_frame(index, Direction::Outbound, &pkt, now_secs) {
-                match dev.transmit(&pkt) {
+                match dev.transmit_queued(&pkt) {
                     Ok(()) => ok_count = ok_count.saturating_add(1),
                     Err(()) => err_count = err_count.saturating_add(1),
                 }
@@ -658,6 +694,9 @@ pub fn transmit_batch_at(index: usize, packets: impl Iterator<Item = alloc::vec:
             // TX path copies into device DMA buffers for all current NICs, so we can
             // immediately recycle the Vec backing storage.
             crate::net::ring::recycle_packet_buf(pkt);
+        }
+        if ok_count != 0 {
+            dev.flush_tx();
         }
 
         // If this ever triggers, the stack is producing frames but the NIC backend
@@ -670,6 +709,18 @@ pub fn transmit_batch_at(index: usize, packets: impl Iterator<Item = alloc::vec:
 
 pub fn transmit_ready_at(index: usize) -> bool {
     with_device_at(index, |dev| dev.transmit_ready()).unwrap_or(false)
+}
+
+pub(crate) fn checksum_capabilities_at(index: usize) -> smoltcp::phy::ChecksumCapabilities {
+    with_device_at(index, |dev| dev.checksum_capabilities()).unwrap_or_default()
+}
+
+pub(crate) fn r8125_offload_stats_at(index: usize) -> Option<r8125::R8125OffloadStats> {
+    let mut devices = DEVICES.lock();
+    match devices.get_mut(index) {
+        Some(ActiveDevice::R8125(dev)) => Some(dev.adapter_mut().offload_stats()),
+        _ => None,
+    }
 }
 
 pub fn transmit_with_at(

@@ -39,15 +39,27 @@ fn main() {
 
 fn generate_kernel_build_time(out_dir: &Path) -> std::io::Result<()> {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let path = out_dir.join("kernel-build-time.bin");
     let unix_seconds = match env::var("SOURCE_DATE_EPOCH") {
         Ok(epoch) => epoch.parse::<u64>().expect("SOURCE_DATE_EPOCH must be Unix seconds"),
-        Err(env::VarError::NotPresent) => SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("build host clock precedes the Unix epoch")
-            .as_secs(),
+        Err(env::VarError::NotPresent) => {
+            if env::var("PROFILE").as_deref() != Ok("release")
+                && fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() == 8)
+            {
+                return Ok(());
+            }
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("build host clock precedes the Unix epoch")
+                .as_secs()
+        }
         Err(error) => panic!("invalid SOURCE_DATE_EPOCH: {error}"),
     };
-    fs::write(out_dir.join("kernel-build-time.bin"), unix_seconds.to_le_bytes())
+    let bytes = unix_seconds.to_le_bytes();
+    if fs::read(&path).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
+    fs::write(path, bytes)
 }
 
 fn generate_gna_stock_replay(out_dir: &Path) -> Result<(), String> {
