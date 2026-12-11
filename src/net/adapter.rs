@@ -6369,7 +6369,7 @@ pub async fn net_service_task(index: usize) {
                     );
                 }
                 let irq_observed = super::interrupts::generation(index);
-                crate::net::mask_irq_at(index);
+                crate::net::mask_and_ack_irq_at(index);
                 crate::net::poll_at(index);
                 let busy = service_tick_once(index, false);
                 let pending = crate::net::rearm_irq_at(index);
@@ -6384,16 +6384,20 @@ pub async fn net_service_task(index: usize) {
                     if irq_important_reports < 2 && stats.rx_csum_ok > 0 && stats.tx_csum_v4 > 0 {
                         irq_important_reports += 1;
                         crate::log_important!(target: "net";
-                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
+                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} v2={} q1_cpu={} q1_irqs={} q1_races={} q1_st=0x{:x} q1_spur={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} rx_q0={} rx_q1={} rss_nz={} isr_v2=0x{:08x} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
                             index, cpu_slot, irq_passes, irq.interrupts, irq.rearm_races, irq.last_status, irq.faulted,
+                            irq.isr_v2 as u8, irq.q1_cpu_slot, irq.q1_interrupts, irq.q1_rearm_races, irq.q1_last_status, irq.q1_spurious,
                             next_ms, stats.tx_csum_v4, stats.tx_csum_v6, stats.tx_csum_tcp, stats.tx_csum_udp,
-                            stats.rx_csum_ok, stats.rx_csum_fail, stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
+                            stats.rx_csum_ok, stats.rx_csum_fail, stats.rx_q0, stats.rx_q1, stats.rss_hash_nonzero, stats.isr_v2_seen,
+                            stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
                     } else {
                         crate::log_info!(target: "net";
-                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
+                            "net/irq: progress dev={} cpu_slot={} passes={} interrupts={} rearm_races={} last_status=0x{:x} faulted={} v2={} q1_cpu={} q1_irqs={} q1_races={} q1_st=0x{:x} q1_spur={} next_ms={} tx_v4={} tx_v6={} tx_tcp={} tx_udp={} rx_ok={} rx_fail={} rx_q0={} rx_q1={} rss_nz={} isr_v2=0x{:08x} db={} db_saved={} scheduling=irq+queue+protocol-deadlines health_ms={}\n",
                             index, cpu_slot, irq_passes, irq.interrupts, irq.rearm_races, irq.last_status, irq.faulted,
+                            irq.isr_v2 as u8, irq.q1_cpu_slot, irq.q1_interrupts, irq.q1_rearm_races, irq.q1_last_status, irq.q1_spurious,
                             next_ms, stats.tx_csum_v4, stats.tx_csum_v6, stats.tx_csum_tcp, stats.tx_csum_udp,
-                            stats.rx_csum_ok, stats.rx_csum_fail, stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
+                            stats.rx_csum_ok, stats.rx_csum_fail, stats.rx_q0, stats.rx_q1, stats.rss_hash_nonzero, stats.isr_v2_seen,
+                            stats.tx_doorbells, stats.tx_doorbells_saved, IRQ_HEALTH_INTERVAL_MS);
                     }
                     irq_report_at = timestamp + SmolDuration::from_secs(5);
                 }
@@ -6412,6 +6416,46 @@ pub async fn net_service_task(index: usize) {
                 Timer::after(EmbassyDuration::from_micros(0)).await;
             } else {
                 wait_for_service_work(index, observed).await;
+            }
+        }
+    }
+    .await;
+}
+
+#[task(pool_size = 1)]
+pub async fn net_r8125_q1_task(index: usize) {
+    async move {
+        let cpu_slot = crate::percpu::current_slot();
+        let core_kind = crate::workers::core_kind_for_slot(cpu_slot as u32);
+        crate::log_important!(target: "net";
+            "net/irq: q1-task-start dev={} cpu_slot={} core_kind={}\n",
+            index, cpu_slot, core_kind
+        );
+        loop {
+            if super::interrupts::is_faulted(index) {
+                break;
+            }
+            let q1_observed = super::interrupts::q1_generation(index);
+            super::interrupts::mask_and_ack_q1(index);
+            let pushed = crate::net::poll_r8125_q1_at(index);
+            if pushed != 0 {
+                wake_service(index);
+            }
+            let pending = crate::net::rearm_irq_q1_at(index);
+            if super::interrupts::is_faulted(index) {
+                break;
+            }
+            if pushed != 0 || pending {
+                yield_service().await;
+            } else {
+                let mut interrupt = core::pin::pin!(super::interrupts::wait_after_q1(index, q1_observed));
+                let mut health = core::pin::pin!(Timer::after(EmbassyDuration::from_millis(IRQ_HEALTH_INTERVAL_MS)));
+                core::future::poll_fn(|cx| {
+                    if interrupt.as_mut().poll(cx).is_ready() {
+                        return core::task::Poll::Ready(());
+                    }
+                    health.as_mut().poll(cx)
+                }).await;
             }
         }
     }

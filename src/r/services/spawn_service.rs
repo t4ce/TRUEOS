@@ -511,8 +511,7 @@ fn spawn_net_service(spawner: Spawner) -> SpawnAttempt {
 }
 
 fn net_r8125_service_gate() -> bool {
-    crate::workers::has_background_worker_slot()
-        || crate::workers::all_topology_spawners_registered()
+    crate::workers::all_topology_spawners_registered()
 }
 
 fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
@@ -525,12 +524,11 @@ fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
     for idx in 0..count {
         if crate::net::wifi::owns_network_interface(idx) { continue; }
         if !crate::net::irq_supported_at(idx) { continue; }
-        let worker = crate::workers::pick_eff_background_spawner_with_slot()
-            .or_else(crate::workers::pick_background_spawner_with_slot);
+        let workers = crate::workers::pick_eff_background_spawners_with_slots(2);
         match crate::net::adapter::net_service_task(idx) {
             Ok(token) => {
-                if let Some((slot, kind, worker_spawner)) = worker {
-                    let lapic = crate::net::interrupts::retarget_r8125_cpu(idx, slot);
+                if let Some((slot, kind, worker_spawner)) = workers.first() {
+                    let lapic = crate::net::interrupts::retarget_r8125_cpu(idx, *slot);
                     crate::log_important!(target: "net";
                         "net-r8125-service: dev={} executor=ecore-preferred cpu_slot={} core_kind={} lapic={:?}\n",
                         idx, slot, kind, lapic
@@ -542,6 +540,28 @@ fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
                         idx
                     );
                     spawner.spawn(token);
+                }
+                if crate::net::interrupts::using_isr_v2(idx)
+                    && let Some((slot1, kind1, worker_spawner1)) = workers.get(1)
+                {
+                    match crate::net::adapter::net_r8125_q1_task(idx) {
+                        Ok(q1_token) => {
+                            let lapic1 = crate::net::interrupts::retarget_r8125_q1_cpu(idx, *slot1);
+                            crate::log_important!(target: "net";
+                                "net-r8125-service: dev={} q=1 executor=ecore-distinct cpu_slot={} core_kind={} lapic={:?}\n",
+                                idx, slot1, kind1, lapic1
+                            );
+                            worker_spawner1.spawn(q1_token);
+                        }
+                        Err(e) => {
+                            crate::log_warn!(
+                                target: "net";
+                                "net: spawn net_r8125_q1_task({}) failed: {:?}\n",
+                                idx,
+                                e
+                            );
+                        }
+                    }
                 }
                 spawned_any = true;
             }

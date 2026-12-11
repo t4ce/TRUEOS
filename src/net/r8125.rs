@@ -72,6 +72,13 @@ const REG_CMD: u16 = 0x37;
 const REG_INTR_MASK_8125: u16 = 0x38; // u32
 const REG_INTR_STATUS_8125: u16 = 0x3C; // u32
 const REG_TXPOLL_90: u16 = 0x90; // u16, BIT(0) triggers TX poll
+const REG_ISR_V2_8125: u16 = 0x0D04; // u32
+const REG_RDSAR_Q1_LO: u16 = 0x4000; // u32
+const REG_RDSAR_Q1_HI: u16 = 0x4004; // u32
+const REG_RSS_CTRL_8125: u16 = 0x4500; // u32
+const REG_RSS_KEY_8125: u16 = 0x4600; // 40 bytes
+const REG_RSS_INDIR_TBL_8125_V2: u16 = 0x4700; // 128 bytes
+const REG_Q_NUM_CTRL_8125: u16 = 0x4800; // u16
 const REG_RCR: u16 = 0x44;
 const REG_TCR: u16 = 0x40;
 const REG_RDSAR: u16 = 0xE4; // Rx desc start addr (low)
@@ -119,6 +126,7 @@ const CPLUS_ENABLE: u16 = 1 << 0;
 // of the legacy FIFO threshold used by older RTL8168-family controllers.
 const RCR_RX_FETCH_DFLT_8125: u32 = 8 << 27;
 const RCR_RX_FETCH_MASK: u32 = 0x0f << 27;
+const RCR_ENABLE_RX_DESC_V3: u32 = 1 << 24;
 const RCR_COMPAT_FIFO_MASK: u32 = 7 << 13;
 const RCR_VLAN_DETAG_MASK: u32 = (1 << 23) | (1 << 22);
 const RCR_RX_PAUSE_SLOT_ON: u32 = 1 << 11; // RTL8125B and later
@@ -139,6 +147,7 @@ const USE_FAMILY_RCR_PROFILE: bool = false;
 // Some RTL8125 revisions preserve hardware-owned/reserved RCR bits (the tested
 // RTL8125B rev 05 reports bit 17 set). Validate only fields the driver owns.
 const RCR_DRIVER_OWNED_MASK: u32 = RCR_RX_FETCH_MASK
+    | RCR_ENABLE_RX_DESC_V3
     | RCR_COMPAT_FIFO_MASK
     | RCR_VLAN_DETAG_MASK
     | RCR_RX_PAUSE_SLOT_ON
@@ -159,6 +168,26 @@ const MCAST_DHCPV6_SERVERS: [u8; 6] = [0x33, 0x33, 0x00, 0x01, 0x00, 0x02];
 // Bring-up toggles.
 const ENABLE_RX_CHKSUM_OFFLOAD: bool = true;
 const ENABLE_TX_CHKSUM_OFFLOAD: bool = true;
+const ENABLE_R8125_RSS_2Q: bool = true;
+const RSS_RX_QUEUES: usize = 2;
+const RSS_INDIR_ENTRIES: usize = 128;
+const RSS_KEY_LEN: usize = 40;
+// RTL8125BG/BGS Datasheet §7.8.1: Toeplitz over IPv4/IPv6 + TCP/UDP (no IPv6 ext headers).
+const RSS_CTRL_TCP_IPV4_SUPP: u32 = 1 << 0;
+const RSS_CTRL_IPV4_SUPP: u32 = 1 << 1;
+const RSS_CTRL_TCP_IPV6_SUPP: u32 = 1 << 2;
+const RSS_CTRL_IPV6_SUPP: u32 = 1 << 3;
+const RSS_CTRL_UDP_IPV4_SUPP: u32 = 1 << 11;
+const RSS_CTRL_UDP_IPV6_SUPP: u32 = 1 << 12;
+const RSS_MASK_BITS_OFFSET: u32 = 8;
+const RSS_CPU_NUM_OFFSET: u32 = 16;
+const RSS_KEY_DEFAULT: [u8; RSS_KEY_LEN] = [
+    0x6d, 0x5a, 0x56, 0xda, 0x25, 0x5b, 0x0e, 0xc2,
+    0x41, 0x67, 0x25, 0x3d, 0x43, 0xa3, 0x8f, 0xb0,
+    0xd0, 0xca, 0x2b, 0xcb, 0xae, 0x7b, 0x30, 0xb4,
+    0x77, 0xcb, 0x2d, 0xa3, 0x80, 0x30, 0xf2, 0x0c,
+    0x6a, 0x42, 0xb7, 0x3b, 0xbe, 0xac, 0x01, 0xfa,
+];
 const STRIP_RX_CRC: bool = false;
 
 // Descriptor bits
@@ -179,6 +208,21 @@ const RX_TCP_FAIL: u32 = 1 << 14;
 const RX_OPTS2_IPV4: u32 = 1 << 30;
 const RX_OPTS2_IPV6: u32 = 1 << 31;
 
+// RxDescV3 bits: framing/errors live in opts1, checksum/protocol flags live in opts2.
+const RX_V3_FS: u32 = 1 << 25;
+const RX_V3_LS: u32 = 1 << 24;
+const RX_V3_ERR_SUM: u32 = 1 << 20;
+const RX_V3_RUNT: u32 = 1 << 19;
+const RX_V3_RWT: u32 = 1 << 18;
+const RX_V3_CRC: u32 = 1 << 17;
+const RX_V3_OPTS2_IPV6: u32 = 1 << 31;
+const RX_V3_OPTS2_IPV4: u32 = 1 << 30;
+const RX_V3_OPTS2_UDPT: u32 = 1 << 29;
+const RX_V3_OPTS2_TCPT: u32 = 1 << 28;
+const RX_V3_OPTS2_IP_FAIL: u32 = 1 << 26;
+const RX_V3_OPTS2_UDP_FAIL: u32 = 1 << 25;
+const RX_V3_OPTS2_TCP_FAIL: u32 = 1 << 24;
+
 const TX_FS: u32 = 1 << 29;
 const TX_LS: u32 = 1 << 28;
 const TX_IPV6_CSUM: u32 = 1 << 28;
@@ -197,6 +241,10 @@ pub(crate) struct R8125OffloadStats {
     pub(crate) rx_csum_fail: u64,
     pub(crate) tx_doorbells: u64,
     pub(crate) tx_doorbells_saved: u64,
+    pub(crate) rx_q0: u64,
+    pub(crate) rx_q1: u64,
+    pub(crate) rss_hash_nonzero: u64,
+    pub(crate) isr_v2_seen: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,6 +369,45 @@ struct RxDesc {
     addr: u64,
 }
 
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct RxDescV3 {
+    rsv1: u32,
+    rsv2: u32,
+    rss_result: u32,
+    header_buf_len: u16,
+    header_info: u16,
+    addr: u64,
+    opts2: u32,
+    opts1: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<RxDescV3>() == 32);
+
+struct RxRingLegacy {
+    _desc_mem: DmaRegion,
+    desc_phys: u64,
+    desc: *mut RxDesc,
+    bufs: Vec<DmaRegion>,
+    idx: usize,
+}
+
+struct RxRingV3 {
+    _desc_mem: DmaRegion,
+    desc_phys: u64,
+    desc: *mut RxDescV3,
+    bufs: Vec<DmaRegion>,
+    idx: usize,
+}
+
+enum RxRings {
+    Legacy(RxRingLegacy),
+    MultiV3 {
+        queues: [RxRingV3; RSS_RX_QUEUES],
+        next_poll_q: usize,
+    },
+}
+
 #[repr(C, packed)]
 #[derive(Copy, Clone)]
 struct TxDesc {
@@ -411,11 +498,8 @@ pub struct R8125Adapter {
     irq_health_due_ms: u64,
     tx_stall_deadline: StallDeadline,
 
-    _rx_desc_mem: DmaRegion,
     rx_desc_phys: u64,
-    rx_desc: *mut RxDesc,
-    rx_bufs: Vec<DmaRegion>,
-    rx_idx: usize,
+    rx_rings: RxRings,
 
     _tx_desc_mem: DmaRegion,
     tx_desc_phys: u64,
@@ -460,6 +544,11 @@ pub struct R8125Adapter {
     dbg_tx_csum_udp: u64,
     dbg_rx_csum_ok: u64,
     dbg_rx_csum_fail: u64,
+    dbg_rx_q0: u64,
+    dbg_rx_q1: u64,
+    dbg_rss_hash_nonzero: u64,
+    dbg_isr_v2_seen: u32,
+    dbg_rx_v3_samples: u8,
     dbg_tx_quarantined: bool,
     dbg_datapath_recoveries: u64,
 
@@ -476,17 +565,8 @@ impl R8125Adapter {
         if self.snapshot.xid != 0x641 || self.snapshot.revision != 0x05 {
             return false;
         }
-        if !super::interrupts::configure_r8125(
-            index,
-            self.pci.bus,
-            self.pci.slot,
-            self.pci.function,
-            self.mmio.base.as_ptr() as usize,
-        ) {
-            return false;
-        }
-        // Linux v6.12 rtl_hw_start_8125b: ordinary MSI causes, no timer-based
-        // interrupt coalescing. The module keeps IMR masked until service arms.
+        // Linux v6.12 rtl_hw_start_8125b: clear timer-based coalescing and reset
+        // INT_CFG0 before configure_r8125 programs INT_CFG0_ENABLE_8125 for MSI-X v2.
         unsafe {
             self.mmio.write_u8(0x34, 0);
             for register in (0xa00..0xa80).step_by(4) {
@@ -494,13 +574,41 @@ impl R8125Adapter {
             }
             self.mmio.write_u16(0x7a, 0);
         }
+        if !super::interrupts::configure_r8125(
+            index,
+            self.pci.bus,
+            self.pci.slot,
+            self.pci.function,
+            self.mmio.base.as_ptr() as usize,
+            self.rx_is_v3_rss(),
+        ) {
+            return false;
+        }
         self.irq_device = Some(index);
         self.irq_health_due_ms = trueos_time::Instant::now().as_millis();
         true
     }
 
     pub(crate) fn irq_work_pending(&mut self) -> bool {
-        let rx = unsafe { read_volatile(self.rx_desc.add(self.rx_idx)).opts1 & DESC_OWN == 0 };
+        let q1_owned = self
+            .irq_device
+            .is_some_and(super::interrupts::q1_owner_active);
+        let rx = match &self.rx_rings {
+            RxRings::Legacy(ring) => unsafe { read_volatile(ring.desc.add(ring.idx)).opts1 & DESC_OWN == 0 },
+            RxRings::MultiV3 { queues, .. } => {
+                if q1_owned {
+                    unsafe {
+                        read_volatile(core::ptr::addr_of!((*queues[0].desc.add(queues[0].idx)).opts1))
+                            & DESC_OWN
+                            == 0
+                    }
+                } else {
+                    queues.iter().any(|ring| unsafe {
+                        read_volatile(core::ptr::addr_of!((*ring.desc.add(ring.idx)).opts1)) & DESC_OWN == 0
+                    })
+                }
+            }
+        };
         let tx = !self.dbg_tx_quarantined && self.tx_head != self.tx_tail && {
             let descriptor = unsafe { self.tx_desc.add(self.tx_head) };
             Self::maybe_clflush(
@@ -511,6 +619,16 @@ impl R8125Adapter {
             unsafe { read_volatile(descriptor).opts1 & DESC_OWN == 0 }
         };
         rx || tx
+    }
+
+    pub(crate) fn irq_q1_work_pending(&mut self) -> bool {
+        match &self.rx_rings {
+            RxRings::MultiV3 { queues, .. } => unsafe {
+                read_volatile(core::ptr::addr_of!((*queues[1].desc.add(queues[1].idx)).opts1)) & DESC_OWN
+                    == 0
+            },
+            RxRings::Legacy(_) => false,
+        }
     }
     unsafe fn read_mac_at(mmio: &Mmio, reg: u16) -> [u8; 6] {
         let mut mac = [0u8; 6];
@@ -667,6 +785,177 @@ impl R8125Adapter {
                 DESC_OWN | eor | (RX_BUF_SIZE as u32 & 0x3fff),
             );
         }
+    }
+
+    unsafe fn publish_rx_desc_v3(desc: *mut RxDescV3, buf_phys: u64, eor: u32) {
+        unsafe {
+            write_volatile(core::ptr::addr_of_mut!((*desc).rsv1), 0);
+            write_volatile(core::ptr::addr_of_mut!((*desc).rsv2), 0);
+            write_volatile(core::ptr::addr_of_mut!((*desc).rss_result), 0);
+            write_volatile(core::ptr::addr_of_mut!((*desc).header_buf_len), 0);
+            write_volatile(core::ptr::addr_of_mut!((*desc).header_info), 0);
+            write_volatile(core::ptr::addr_of_mut!((*desc).addr), buf_phys);
+            write_volatile(core::ptr::addr_of_mut!((*desc).opts2), 0);
+        }
+        compiler_fence(Ordering::Release);
+        fence(Ordering::Release);
+        unsafe {
+            write_volatile(
+                core::ptr::addr_of_mut!((*desc).opts1),
+                DESC_OWN | eor | ((RX_BUF_SIZE as u32) & 0x3FFF),
+            );
+        }
+        compiler_fence(Ordering::Release);
+    }
+
+    #[inline]
+    const fn rss_ctrl_value(num_queues: usize) -> u32 {
+        ((num_queues.trailing_zeros() & 0x7) << RSS_CPU_NUM_OFFSET)
+            | ((RSS_INDIR_ENTRIES.trailing_zeros() & 0x7) << RSS_MASK_BITS_OFFSET)
+            | RSS_CTRL_TCP_IPV4_SUPP
+            | RSS_CTRL_IPV4_SUPP
+            | RSS_CTRL_TCP_IPV6_SUPP
+            | RSS_CTRL_IPV6_SUPP
+            | RSS_CTRL_UDP_IPV4_SUPP
+            | RSS_CTRL_UDP_IPV6_SUPP
+    }
+
+    #[inline]
+    const fn rx_q_num_ctrl_bits(num_queues: usize) -> u16 {
+        ((num_queues.trailing_zeros() as u16) & 0x7) << 2
+    }
+
+    unsafe fn program_rss_2q(mmio: &Mmio, q1_phys: u64) {
+        unsafe {
+            mmio.write_u32(REG_RDSAR_Q1_LO, q1_phys as u32);
+            mmio.write_u32(REG_RDSAR_Q1_HI, (q1_phys >> 32) as u32);
+
+            let q_ctrl = mmio.read_u16(REG_Q_NUM_CTRL_8125) & !(0x7u16 << 2);
+            mmio.write_u16(
+                REG_Q_NUM_CTRL_8125,
+                q_ctrl | Self::rx_q_num_ctrl_bits(RSS_RX_QUEUES),
+            );
+
+            for i in (0..RSS_KEY_LEN).step_by(4) {
+                let key_val = u32::from_le_bytes([
+                    RSS_KEY_DEFAULT[i],
+                    RSS_KEY_DEFAULT[i + 1],
+                    RSS_KEY_DEFAULT[i + 2],
+                    RSS_KEY_DEFAULT[i + 3],
+                ]);
+                mmio.write_u32(REG_RSS_KEY_8125 + i as u16, key_val);
+            }
+
+            let reta_word = u32::from_le_bytes([0, 1, 0, 1]);
+            for i in (0..RSS_INDIR_ENTRIES).step_by(4) {
+                mmio.write_u32(REG_RSS_INDIR_TBL_8125_V2 + i as u16, reta_word);
+            }
+
+            mmio.write_u32(REG_RSS_CTRL_8125, Self::rss_ctrl_value(RSS_RX_QUEUES));
+        }
+    }
+
+    fn alloc_rx_ring_legacy() -> Result<RxRingLegacy, ()> {
+        let rx_desc_bytes = core::mem::size_of::<RxDesc>() * RX_DESC_COUNT;
+        if crate::log_os::flags::R8125_VERBOSE_LOGS {
+            crate::log!("net/r8125: alloc rx_desc bytes=0x{:x}\n", rx_desc_bytes);
+        }
+        let _desc_mem = DmaRegion::alloc(rx_desc_bytes, 256).ok_or(())?;
+        let desc_phys = _desc_mem.phys();
+        let desc = _desc_mem.virt() as *mut RxDesc;
+        if crate::log_os::flags::R8125_VERBOSE_LOGS {
+            crate::log!(
+                "net/r8125: rx_desc phys=0x{:x} align256_ok={}\n",
+                desc_phys,
+                ((desc_phys & 0xFF) == 0) as u8
+            );
+            crate::log!(
+                "net/r8125: alloc rx bufs count={} size=0x{:x}\n",
+                RX_DESC_COUNT,
+                RX_BUF_SIZE
+            );
+        }
+        let mut bufs: Vec<DmaRegion> = Vec::with_capacity(RX_DESC_COUNT);
+        for i in 0..RX_DESC_COUNT {
+            let buf = DmaRegion::alloc(RX_BUF_SIZE, 16).ok_or(())?;
+            let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
+            unsafe {
+                Self::publish_rx_descriptor(desc.add(i), buf.phys(), eor);
+            }
+            bufs.push(buf);
+        }
+        Ok(RxRingLegacy {
+            _desc_mem,
+            desc_phys,
+            desc,
+            bufs,
+            idx: 0,
+        })
+    }
+
+    fn alloc_rx_ring_v3(queue_idx: usize) -> Result<RxRingV3, ()> {
+        let rx_desc_bytes = core::mem::size_of::<RxDescV3>() * RX_DESC_COUNT;
+        if crate::log_os::flags::R8125_VERBOSE_LOGS {
+            crate::log!(
+                "net/r8125: alloc rx_desc_v3 q={} bytes=0x{:x}\n",
+                queue_idx,
+                rx_desc_bytes
+            );
+        }
+        let _desc_mem = DmaRegion::alloc(rx_desc_bytes, 256).ok_or(())?;
+        let desc_phys = _desc_mem.phys();
+        let desc = _desc_mem.virt() as *mut RxDescV3;
+        if crate::log_os::flags::R8125_VERBOSE_LOGS {
+            crate::log!(
+                "net/r8125: rx_desc_v3 q={} phys=0x{:x} align256_ok={}\n",
+                queue_idx,
+                desc_phys,
+                ((desc_phys & 0xFF) == 0) as u8
+            );
+        }
+        let mut bufs: Vec<DmaRegion> = Vec::with_capacity(RX_DESC_COUNT);
+        for i in 0..RX_DESC_COUNT {
+            let buf = DmaRegion::alloc(RX_BUF_SIZE, 16).ok_or(())?;
+            let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
+            unsafe {
+                Self::publish_rx_desc_v3(desc.add(i), buf.phys(), eor);
+            }
+            bufs.push(buf);
+        }
+        Ok(RxRingV3 {
+            _desc_mem,
+            desc_phys,
+            desc,
+            bufs,
+            idx: 0,
+        })
+    }
+
+    fn rx_q0_idx(&self) -> usize {
+        match &self.rx_rings {
+            RxRings::Legacy(ring) => ring.idx,
+            RxRings::MultiV3 { queues, .. } => queues[0].idx,
+        }
+    }
+
+    fn rx_q0_opts1(&self, idx: usize) -> u32 {
+        match &self.rx_rings {
+            RxRings::Legacy(ring) => unsafe { read_volatile(ring.desc.add(idx)).opts1 },
+            RxRings::MultiV3 { queues, .. } => unsafe {
+                read_volatile(core::ptr::addr_of!((*queues[0].desc.add(idx)).opts1))
+            },
+        }
+    }
+
+    fn rx_q1_phys(&self) -> Option<u64> {
+        match &self.rx_rings {
+            RxRings::Legacy(_) => None,
+            RxRings::MultiV3 { queues, .. } => Some(queues[1].desc_phys),
+        }
+    }
+
+    fn rx_is_v3_rss(&self) -> bool {
+        matches!(self.rx_rings, RxRings::MultiV3 { .. })
     }
 
     #[inline]
@@ -845,8 +1134,7 @@ impl R8125Adapter {
         let mut host_ready = 0usize;
         let mut zero_length = 0usize;
         for idx in 0..RX_DESC_COUNT {
-            let desc = unsafe { read_volatile(self.rx_desc.add(idx)) };
-            let opts1 = desc.opts1;
+            let opts1 = self.rx_q0_opts1(idx);
             if (opts1 & DESC_OWN) != 0 {
                 nic_owned += 1;
             } else {
@@ -860,12 +1148,10 @@ impl R8125Adapter {
     }
 
     fn log_poll_snapshot(&self, reason: &str, isr: u32) {
-        let idx = self.rx_idx;
+        let idx = self.rx_q0_idx();
         let next_idx = (idx + 1) % RX_DESC_COUNT;
-        let desc = unsafe { read_volatile(self.rx_desc.add(idx)) };
-        let next = unsafe { read_volatile(self.rx_desc.add(next_idx)) };
-        let opts1 = desc.opts1;
-        let next_opts1 = next.opts1;
+        let opts1 = self.rx_q0_opts1(idx);
+        let next_opts1 = self.rx_q0_opts1(next_idx);
         let (nic_owned, host_ready, zero_length) = self.rx_ring_ownership();
         let (cmd, imr, phy, rcr, rds_lo, rds_hi) = unsafe {
             (
@@ -919,9 +1205,21 @@ impl R8125Adapter {
             )
         };
         let expected_mar = self.snapshot.multicast_hash;
+        let q1_phys = self.rx_q1_phys();
+        let (q1_lo, q1_hi) = if q1_phys.is_some() {
+            unsafe {
+                (
+                    self.mmio.read_u32(REG_RDSAR_Q1_LO),
+                    self.mmio.read_u32(REG_RDSAR_Q1_HI),
+                )
+            }
+        } else {
+            (0, 0)
+        };
         let mac_bad = hw_mac != self.mac || Self::mac_is_invalid(hw_mac);
-        let rx_base_bad =
-            rds_lo != self.rx_desc_phys as u32 || rds_hi != (self.rx_desc_phys >> 32) as u32;
+        let rx_base_bad = rds_lo != self.rx_desc_phys as u32
+            || rds_hi != (self.rx_desc_phys >> 32) as u32
+            || q1_phys.is_some_and(|p| q1_lo != p as u32 || q1_hi != (p >> 32) as u32);
         let tx_base_bad =
             tnp_lo != self.tx_desc_phys as u32 || tnp_hi != (self.tx_desc_phys >> 32) as u32;
         let filter_bad = mar0 != expected_mar as u32
@@ -964,9 +1262,24 @@ impl R8125Adapter {
             self.mmio.write_u8(REG_CMD, 0);
             self.mmio.write_u32(REG_INTR_MASK_8125, 0);
 
-            for i in 0..RX_DESC_COUNT {
-                let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
-                Self::publish_rx_descriptor(self.rx_desc.add(i), self.rx_bufs[i].phys(), eor);
+            match &mut self.rx_rings {
+                RxRings::Legacy(ring) => {
+                    for i in 0..RX_DESC_COUNT {
+                        let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
+                        Self::publish_rx_descriptor(ring.desc.add(i), ring.bufs[i].phys(), eor);
+                    }
+                    ring.idx = 0;
+                }
+                RxRings::MultiV3 { queues, next_poll_q } => {
+                    for ring in queues.iter_mut() {
+                        for i in 0..RX_DESC_COUNT {
+                            let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
+                            Self::publish_rx_desc_v3(ring.desc.add(i), ring.bufs[i].phys(), eor);
+                        }
+                        ring.idx = 0;
+                    }
+                    *next_poll_q = 0;
+                }
             }
             for i in 0..TX_DESC_COUNT {
                 let eor = if i + 1 == TX_DESC_COUNT { DESC_EOR } else { 0 };
@@ -999,6 +1312,9 @@ impl R8125Adapter {
             self.mmio.write_u32(REG_RDSAR, self.rx_desc_phys as u32);
             self.mmio
                 .write_u32(REG_RDSAR_HI, (self.rx_desc_phys >> 32) as u32);
+            if let Some(q1_phys) = q1_phys {
+                Self::program_rss_2q(&self.mmio, q1_phys);
+            }
             self.mmio.write_u32(REG_TNPDS, self.tx_desc_phys as u32);
             self.mmio
                 .write_u32(REG_TNPDS_HI, (self.tx_desc_phys >> 32) as u32);
@@ -1013,7 +1329,10 @@ impl R8125Adapter {
             self.mmio.write_u8(REG_CMD, CMD_RX_EN | CMD_TX_EN);
         }
 
-        self.rx_idx = 0;
+        if let Some(dev) = self.irq_device.filter(|&d| super::interrupts::using_isr_v2(d)) {
+            super::interrupts::restore_int_cfg0_if_v2(dev);
+        }
+
         self.tx_head = Self::tx_start_index();
         self.tx_tail = Self::tx_start_index();
         self.tx_pending_doorbell = 0;
@@ -1048,15 +1367,14 @@ impl R8125Adapter {
 
         let head_idx = self.tx_head;
         let tail_idx = self.tx_tail;
-        let rx_idx = self.rx_idx;
+        let rx_idx = self.rx_q0_idx();
 
         let tx_head_desc = unsafe { read_volatile(self.tx_desc.add(head_idx)) };
         let tx_tail_desc = unsafe { read_volatile(self.tx_desc.add(tail_idx)) };
-        let rx_desc = unsafe { read_volatile(self.rx_desc.add(rx_idx)) };
 
         let tx_head_opts1 = tx_head_desc.opts1;
         let tx_tail_opts1 = tx_tail_desc.opts1;
-        let rx_opts1 = rx_desc.opts1;
+        let rx_opts1 = self.rx_q0_opts1(rx_idx);
 
         crate::log!(
             "net/r8125: state reason={} dumps={} poll={} cmd=0x{:02x} isr=0x{:08x} imr=0x{:08x} phy=0x{:02x} rcr=0x{:08x} tcr=0x{:08x} cplus=0x{:04x} rxmax=0x{:04x} rdsar=0x{:08x}{:08x} tnpds=0x{:08x}{:08x} tx_desc_phys=0x{:016x} tx_head={} tx_tail={} tx_head_opts1=0x{:08x} tx_tail_opts1=0x{:08x} rx_idx={} rx_opts1=0x{:08x} tx_sub={} tx_rec={} tx_full={} tx_checks={} kicks={} resets={} rx_ok={} rx_drop={} rx_bad={} rx_errsum={} rx_rwt={} rx_runt={} rx_crc={} rx_len_bad={}\n",
@@ -1332,19 +1650,34 @@ impl R8125Adapter {
             }
         }
 
+        let use_rss_2q = ENABLE_R8125_RSS_2Q && family == R8125Family::B && map_size >= 0x5000;
+
         // Allocate descriptor rings
-        let rx_desc_bytes = core::mem::size_of::<RxDesc>() * RX_DESC_COUNT;
+        let rx_rings = if use_rss_2q {
+            let q0 = Self::alloc_rx_ring_v3(0)?;
+            let q1 = Self::alloc_rx_ring_v3(1)?;
+            RxRings::MultiV3 {
+                queues: [q0, q1],
+                next_poll_q: 0,
+            }
+        } else {
+            RxRings::Legacy(Self::alloc_rx_ring_legacy()?)
+        };
+        let rx_desc_phys = match &rx_rings {
+            RxRings::Legacy(ring) => ring.desc_phys,
+            RxRings::MultiV3 { queues, .. } => queues[0].desc_phys,
+        };
+        let rx_q1_phys = match &rx_rings {
+            RxRings::Legacy(_) => None,
+            RxRings::MultiV3 { queues, .. } => Some(queues[1].desc_phys),
+        };
+
         let tx_desc_bytes = core::mem::size_of::<TxDesc>() * TX_DESC_COUNT;
-        if crate::log_os::flags::R8125_VERBOSE_LOGS {
-            crate::log!("net/r8125: alloc rx_desc bytes=0x{:x}\n", rx_desc_bytes);
-        }
-        let rx_desc_mem = DmaRegion::alloc(rx_desc_bytes, 256).ok_or(())?;
         if crate::log_os::flags::R8125_VERBOSE_LOGS {
             crate::log!("net/r8125: alloc tx_desc bytes=0x{:x}\n", tx_desc_bytes);
         }
         let tx_desc_mem = DmaRegion::alloc(tx_desc_bytes, 256).ok_or(())?;
 
-        let rx_desc_phys = rx_desc_mem.phys();
         let tx_desc_phys = tx_desc_mem.phys();
         if crate::log_os::flags::R8125_VERBOSE_LOGS {
             crate::log!(
@@ -1356,41 +1689,23 @@ impl R8125Adapter {
             );
         }
 
-        let rx_desc = rx_desc_mem.virt() as *mut RxDesc;
         let tx_desc = tx_desc_mem.virt() as *mut TxDesc;
 
-        // Allocate buffers and initialize descriptors
-        if crate::log_os::flags::R8125_VERBOSE_LOGS {
-            crate::log!(
-                "net/r8125: alloc rx bufs count={} size=0x{:x}\n",
-                RX_DESC_COUNT,
-                RX_BUF_SIZE
-            );
-        }
-        let mut rx_bufs: Vec<DmaRegion> = Vec::with_capacity(RX_DESC_COUNT);
-        for i in 0..RX_DESC_COUNT {
-            let buf = DmaRegion::alloc(RX_BUF_SIZE, 16).ok_or(())?;
-            let eor = if i + 1 == RX_DESC_COUNT { DESC_EOR } else { 0 };
-            unsafe {
-                Self::publish_rx_descriptor(rx_desc.add(i), buf.phys(), eor);
-            }
-            rx_bufs.push(buf);
-        }
         if crate::log_os::flags::R8125_VERBOSE_LOGS {
             for idx in [0, 1, RX_DESC_COUNT - 2, RX_DESC_COUNT - 1] {
-                let desc = unsafe { read_volatile(rx_desc.add(idx)) };
-                let opts1 = desc.opts1;
-                let opts2 = desc.opts2;
-                let addr = desc.addr;
+                let opts1 = match &rx_rings {
+                    RxRings::Legacy(ring) => unsafe { read_volatile(ring.desc.add(idx)).opts1 },
+                    RxRings::MultiV3 { queues, .. } => unsafe {
+                        read_volatile(core::ptr::addr_of!((*queues[0].desc.add(idx)).opts1))
+                    },
+                };
                 crate::log_trace!(
                     target: "net";
-                    "net/r8125: phase=rx-ring-published desc={} own={} eor={} opts1=0x{:08x} opts2=0x{:08x} addr=0x{:016x}\n",
+                    "net/r8125: phase=rx-ring-published desc={} own={} eor={} opts1=0x{:08x}\n",
                     idx,
                     ((opts1 & DESC_OWN) != 0) as u8,
                     ((opts1 & DESC_EOR) != 0) as u8,
-                    opts1,
-                    opts2,
-                    addr
+                    opts1
                 );
             }
         }
@@ -1422,7 +1737,9 @@ impl R8125Adapter {
         // Program descriptor bases + enable C+ mode.
         let mcu_before: u8;
         let mcu_after: u8;
-        let rcr_programmed = family.rcr_baseline() | RCR_ACCEPT_NORMAL;
+        let rcr_programmed = family.rcr_baseline()
+            | RCR_ACCEPT_NORMAL
+            | if use_rss_2q { RCR_ENABLE_RX_DESC_V3 } else { 0 };
         let multicast_hash_programmed = Self::bringup_multicast_hash(mac);
         if !USE_FAMILY_RCR_PROFILE {
             crate::log_warn!(
@@ -1492,6 +1809,9 @@ impl R8125Adapter {
             // Descriptor ring addresses
             mmio.write_u32(REG_RDSAR, rx_desc_phys as u32);
             mmio.write_u32(REG_RDSAR_HI, (rx_desc_phys >> 32) as u32);
+            if let Some(q1_phys) = rx_q1_phys {
+                Self::program_rss_2q(&mmio, q1_phys);
+            }
             mmio.write_u32(REG_TNPDS, tx_desc_phys as u32);
             mmio.write_u32(REG_TNPDS_HI, (tx_desc_phys >> 32) as u32);
             mmio.write_u32(REG_THPDS, tx_desc_phys as u32);
@@ -1667,6 +1987,31 @@ impl R8125Adapter {
             rss_ctrl,
             q_num_ctrl
         );
+        if use_rss_2q {
+            let (rss_ctrl_rb, q_num_ctrl_rb, rdsar0_rb, rdsar1_rb, key0_rb, reta0_rb) = unsafe {
+                (
+                    mmio.read_u32(REG_RSS_CTRL_8125),
+                    mmio.read_u16(REG_Q_NUM_CTRL_8125),
+                    ((mmio.read_u32(REG_RDSAR_HI) as u64) << 32) | mmio.read_u32(REG_RDSAR) as u64,
+                    ((mmio.read_u32(REG_RDSAR_Q1_HI) as u64) << 32)
+                        | mmio.read_u32(REG_RDSAR_Q1_LO) as u64,
+                    mmio.read_u32(REG_RSS_KEY_8125),
+                    mmio.read_u32(REG_RSS_INDIR_TBL_8125_V2),
+                )
+            };
+            crate::log_important!(
+                target: "net";
+                "net/r8125: rss-init q={} rcr=0x{:08x} rss_ctrl=0x{:08x} q_num_ctrl=0x{:04x} rdsar0=0x{:016x} rdsar1=0x{:016x} key0=0x{:08x} reta0=0x{:08x}\n",
+                RSS_RX_QUEUES,
+                rcr_rb,
+                rss_ctrl_rb,
+                q_num_ctrl_rb,
+                rdsar0_rb,
+                rdsar1_rb,
+                key0_rb,
+                reta0_rb
+            );
+        }
         crate::log_info!(
             target: "net";
             "net/r8125: hw bdf={:02x}:{:02x}.{} rev={:02x} subsys={:04x}:{:04x} xid={:03x} family={} fw_hint={} initial_tcr=0x{:08x} rcr=0x{:08x} accept_own={} accept_bcast={} accept_mcast={} promisc={} mar=0x{:016x} cplus=0x{:04x} mcu=0x{:02x}->0x{:02x} cfg3=0x{:02x} cfg5=0x{:02x}\n",
@@ -1702,11 +2047,8 @@ impl R8125Adapter {
             irq_device: None,
             irq_health_due_ms: 0,
             tx_stall_deadline: StallDeadline::new(),
-            _rx_desc_mem: rx_desc_mem,
             rx_desc_phys,
-            rx_desc,
-            rx_bufs,
-            rx_idx: 0,
+            rx_rings,
             _tx_desc_mem: tx_desc_mem,
             tx_desc_phys,
             tx_desc,
@@ -1749,6 +2091,11 @@ impl R8125Adapter {
             dbg_tx_csum_udp: 0,
             dbg_rx_csum_ok: 0,
             dbg_rx_csum_fail: 0,
+            dbg_rx_q0: 0,
+            dbg_rx_q1: 0,
+            dbg_rss_hash_nonzero: 0,
+            dbg_isr_v2_seen: 0,
+            dbg_rx_v3_samples: 0,
             dbg_tx_quarantined: false,
             dbg_datapath_recoveries: 0,
 
@@ -2088,7 +2435,7 @@ impl R8125Adapter {
                         self.dbg_isr_rx_desc_unavailable,
                         self.dbg_poll_ticks,
                         self.dbg_rx_ok,
-                        self.rx_idx,
+                        self.rx_q0_idx(),
                         self.dbg_rx_ring_full,
                         isr
                     );
@@ -2122,6 +2469,10 @@ impl R8125Adapter {
             }
         }
 
+        if self.rx_is_v3_rss() {
+            self.dbg_isr_v2_seen |= unsafe { self.mmio.read_u32(REG_ISR_V2_8125) };
+        }
+
         let Some(ring_ptr) = self.ring else {
             // Still reclaim TX even if not bound yet.
             self.reclaim_tx();
@@ -2129,204 +2480,229 @@ impl R8125Adapter {
         };
 
         let mut processed = 0usize;
-        loop {
-            if processed >= RX_POLL_BUDGET {
-                break;
-            }
-            let idx = self.rx_idx;
-            let desc = unsafe { read_volatile(self.rx_desc.add(idx)) };
-
-            let opts1 = desc.opts1;
-            let opts2 = desc.opts2;
-
-            if (opts1 & DESC_OWN) != 0 {
-                break;
-            }
-            // Once ownership clears, order subsequent reads of the DMA buffer
-            // after the device's descriptor completion write.
-            fence(Ordering::Acquire);
-
-            let had_errsum = (opts1 & RX_ERR_SUM) != 0;
-
-            if (opts1 & (RX_FS | RX_LS)) != (RX_FS | RX_LS) {
-                self.dbg_rx_bad_flags = self.dbg_rx_bad_flags.saturating_add(1);
-                if self.dbg_rx_bad_flags == 1
-                    || self.dbg_rx_bad_flags.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
-                {
-                    crate::log_trace!(
-                        target: "net";
-                        "net/r8125: rx flags missing fs/ls count={} opts1=0x{:08x} (continuing)\n",
-                        self.dbg_rx_bad_flags,
-                        opts1
-                    );
+        match &mut self.rx_rings {
+            RxRings::Legacy(ring) => loop {
+                if processed >= RX_POLL_BUDGET {
+                    break;
                 }
-            }
+                let idx = ring.idx;
+                let desc = unsafe { read_volatile(ring.desc.add(idx)) };
 
-            let raw_len = (opts1 & 0x3FFF) as usize;
+                let opts1 = desc.opts1;
+                let opts2 = desc.opts2;
 
-            if had_errsum {
-                self.dbg_rx_errsum = self.dbg_rx_errsum.saturating_add(1);
-                if (opts1 & RX_RWT) != 0 {
-                    self.dbg_rx_rwt = self.dbg_rx_rwt.saturating_add(1);
+                if (opts1 & DESC_OWN) != 0 {
+                    break;
                 }
-                if (opts1 & RX_RUNT) != 0 {
-                    self.dbg_rx_runt = self.dbg_rx_runt.saturating_add(1);
-                }
-                if (opts1 & RX_CRC) != 0 {
-                    self.dbg_rx_crc = self.dbg_rx_crc.saturating_add(1);
-                }
-                if self.dbg_rx_errsum == 1
-                    || self.dbg_rx_errsum.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
-                {
-                    crate::log_warn!(
-                        target: "net";
-                        "net/r8125: rx hardware error count={} opts1=0x{:08x} rwt={} runt={} crc={} (dropping)\n",
-                        self.dbg_rx_errsum,
-                        opts1,
-                        ((opts1 & RX_RWT) != 0) as u8,
-                        ((opts1 & RX_RUNT) != 0) as u8,
-                        ((opts1 & RX_CRC) != 0) as u8
-                    );
-                }
+                // Once ownership clears, order subsequent reads of the DMA buffer
+                // after the device's descriptor completion write.
+                fence(Ordering::Acquire);
 
-                let eor = if idx + 1 == RX_DESC_COUNT {
-                    DESC_EOR
-                } else {
-                    0
-                };
-                unsafe {
-                    Self::publish_rx_descriptor(
-                        self.rx_desc.add(idx),
-                        self.rx_bufs[idx].phys(),
-                        eor,
-                    );
-                }
-                self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
-                processed += 1;
-                continue;
-            }
+                let had_errsum = (opts1 & RX_ERR_SUM) != 0;
 
-            if raw_len == 0 || raw_len > RX_BUF_SIZE {
-                self.dbg_rx_len_bad = self.dbg_rx_len_bad.saturating_add(1);
-                if self.dbg_rx_len_bad == 1 {
-                    crate::log_trace!(
-                        target: "net";
-                        "net/r8125: rx bad len raw_len={} opts1=0x{:08x}\n",
-                        raw_len,
-                        opts1
-                    );
-                }
-                let eor = if idx + 1 == RX_DESC_COUNT {
-                    DESC_EOR
-                } else {
-                    0
-                };
-                unsafe {
-                    Self::publish_rx_descriptor(
-                        self.rx_desc.add(idx),
-                        self.rx_bufs[idx].phys(),
-                        eor,
-                    );
-                }
-                self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
-                processed += 1;
-                continue;
-            }
-            if ENABLE_RX_CHKSUM_OFFLOAD {
-                match Self::rx_csum_status(opts1, opts2) {
-                    RxCsumStatus::Failed => {
-                        self.dbg_rx_csum_fail = self.dbg_rx_csum_fail.saturating_add(1);
-                        if self.dbg_rx_csum_fail == 1
-                            || self.dbg_rx_csum_fail.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
-                        {
-                            crate::log_warn!(
-                                target: "net";
-                                "net/r8125: rx checksum failure count={} opts1=0x{:08x} opts2=0x{:08x} (dropping)\n",
-                                self.dbg_rx_csum_fail,
-                                opts1,
-                                opts2
-                            );
-                        }
-                        let eor = if idx + 1 == RX_DESC_COUNT {
-                            DESC_EOR
-                        } else {
-                            0
-                        };
-                        unsafe {
-                            Self::publish_rx_descriptor(
-                                self.rx_desc.add(idx),
-                                self.rx_bufs[idx].phys(),
-                                eor,
-                            );
-                        }
-                        self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
-                        processed += 1;
-                        continue;
-                    }
-                    RxCsumStatus::Verified => {
-                        self.dbg_rx_csum_ok = self.dbg_rx_csum_ok.saturating_add(1);
-                    }
-                    RxCsumStatus::None => {}
-                }
-            }
-            let mut len = raw_len;
-            if STRIP_RX_CRC && len >= 4 {
-                len -= 4;
-            }
-            len = min(len, RX_BUF_SIZE);
-
-            let buf_ptr = self.rx_bufs[idx].virt();
-            let data = unsafe { core::slice::from_raw_parts(buf_ptr as *const u8, len) };
-
-            if self.dbg_rx_ok < RX_TRACE_EARLY_FRAMES && len >= 14 {
-                crate::log_trace!(
-                    target: "net";
-                    "net/r8125: rx-l2 seq={} poll={} desc={} len={} opts1=0x{:08x} dst={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} src={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ethertype=0x{:02x}{:02x}\n",
-                    self.dbg_rx_ok + 1,
-                    self.dbg_poll_ticks,
-                    idx,
-                    len,
-                    opts1,
-                    data[0], data[1], data[2], data[3], data[4], data[5],
-                    data[6], data[7], data[8], data[9], data[10], data[11],
-                    data[12], data[13]
-                );
-            }
-
-            unsafe {
-                let ring = &mut *ring_ptr;
-                if ring.push_rx_packet(data).is_err() {
-                    self.dbg_rx_ring_full = self.dbg_rx_ring_full.saturating_add(1);
-                    if self.dbg_rx_ring_full == 1 {
-                        crate::log_trace!(target: "net"; "net/r8125: rx ring full (dropping)\n");
-                    }
-                } else {
-                    self.dbg_rx_ok = self.dbg_rx_ok.saturating_add(1);
-                    if !self.dbg_logged_first_rx {
-                        self.dbg_logged_first_rx = true;
+                if (opts1 & (RX_FS | RX_LS)) != (RX_FS | RX_LS) {
+                    self.dbg_rx_bad_flags = self.dbg_rx_bad_flags.saturating_add(1);
+                    if self.dbg_rx_bad_flags == 1
+                        || self.dbg_rx_bad_flags.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                    {
                         crate::log_trace!(
                             target: "net";
-                            "net/r8125: first rx len={} raw_len={} opts1=0x{:08x}\n",
-                            len,
-                            raw_len,
+                            "net/r8125: rx flags missing fs/ls count={} opts1=0x{:08x} (continuing)\n",
+                            self.dbg_rx_bad_flags,
                             opts1
                         );
                     }
                 }
-            }
 
-            // Re-arm descriptor
-            let eor = if idx + 1 == RX_DESC_COUNT {
-                DESC_EOR
-            } else {
-                0
-            };
-            unsafe {
-                Self::publish_rx_descriptor(self.rx_desc.add(idx), self.rx_bufs[idx].phys(), eor);
-            }
+                let raw_len = (opts1 & 0x3FFF) as usize;
 
-            self.rx_idx = (self.rx_idx + 1) % RX_DESC_COUNT;
-            processed += 1;
+                if had_errsum {
+                    self.dbg_rx_errsum = self.dbg_rx_errsum.saturating_add(1);
+                    if (opts1 & RX_RWT) != 0 {
+                        self.dbg_rx_rwt = self.dbg_rx_rwt.saturating_add(1);
+                    }
+                    if (opts1 & RX_RUNT) != 0 {
+                        self.dbg_rx_runt = self.dbg_rx_runt.saturating_add(1);
+                    }
+                    if (opts1 & RX_CRC) != 0 {
+                        self.dbg_rx_crc = self.dbg_rx_crc.saturating_add(1);
+                    }
+                    if self.dbg_rx_errsum == 1
+                        || self.dbg_rx_errsum.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                    {
+                        crate::log_warn!(
+                            target: "net";
+                            "net/r8125: rx hardware error count={} opts1=0x{:08x} rwt={} runt={} crc={} (dropping)\n",
+                            self.dbg_rx_errsum,
+                            opts1,
+                            ((opts1 & RX_RWT) != 0) as u8,
+                            ((opts1 & RX_RUNT) != 0) as u8,
+                            ((opts1 & RX_CRC) != 0) as u8
+                        );
+                    }
+
+                    let eor = if idx + 1 == RX_DESC_COUNT {
+                        DESC_EOR
+                    } else {
+                        0
+                    };
+                    unsafe {
+                        Self::publish_rx_descriptor(
+                            ring.desc.add(idx),
+                            ring.bufs[idx].phys(),
+                            eor,
+                        );
+                    }
+                    ring.idx = (ring.idx + 1) % RX_DESC_COUNT;
+                    processed += 1;
+                    continue;
+                }
+
+                if raw_len == 0 || raw_len > RX_BUF_SIZE {
+                    self.dbg_rx_len_bad = self.dbg_rx_len_bad.saturating_add(1);
+                    if self.dbg_rx_len_bad == 1 {
+                        crate::log_trace!(
+                            target: "net";
+                            "net/r8125: rx bad len raw_len={} opts1=0x{:08x}\n",
+                            raw_len,
+                            opts1
+                        );
+                    }
+                    let eor = if idx + 1 == RX_DESC_COUNT {
+                        DESC_EOR
+                    } else {
+                        0
+                    };
+                    unsafe {
+                        Self::publish_rx_descriptor(
+                            ring.desc.add(idx),
+                            ring.bufs[idx].phys(),
+                            eor,
+                        );
+                    }
+                    ring.idx = (ring.idx + 1) % RX_DESC_COUNT;
+                    processed += 1;
+                    continue;
+                }
+                if ENABLE_RX_CHKSUM_OFFLOAD {
+                    match Self::rx_csum_status(opts1, opts2) {
+                        RxCsumStatus::Failed => {
+                            self.dbg_rx_csum_fail = self.dbg_rx_csum_fail.saturating_add(1);
+                            if self.dbg_rx_csum_fail == 1
+                                || self.dbg_rx_csum_fail.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                            {
+                                crate::log_warn!(
+                                    target: "net";
+                                    "net/r8125: rx checksum failure count={} opts1=0x{:08x} opts2=0x{:08x} (dropping)\n",
+                                    self.dbg_rx_csum_fail,
+                                    opts1,
+                                    opts2
+                                );
+                            }
+                            let eor = if idx + 1 == RX_DESC_COUNT {
+                                DESC_EOR
+                            } else {
+                                0
+                            };
+                            unsafe {
+                                Self::publish_rx_descriptor(
+                                    ring.desc.add(idx),
+                                    ring.bufs[idx].phys(),
+                                    eor,
+                                );
+                            }
+                            ring.idx = (ring.idx + 1) % RX_DESC_COUNT;
+                            processed += 1;
+                            continue;
+                        }
+                        RxCsumStatus::Verified => {
+                            self.dbg_rx_csum_ok = self.dbg_rx_csum_ok.saturating_add(1);
+                        }
+                        RxCsumStatus::None => {}
+                    }
+                }
+                let mut len = raw_len;
+                if STRIP_RX_CRC && len >= 4 {
+                    len -= 4;
+                }
+                len = min(len, RX_BUF_SIZE);
+
+                let buf_ptr = ring.bufs[idx].virt();
+                let data = unsafe { core::slice::from_raw_parts(buf_ptr as *const u8, len) };
+
+                if self.dbg_rx_ok < RX_TRACE_EARLY_FRAMES && len >= 14 {
+                    crate::log_trace!(
+                        target: "net";
+                        "net/r8125: rx-l2 seq={} poll={} desc={} len={} opts1=0x{:08x} dst={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} src={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ethertype=0x{:02x}{:02x}\n",
+                        self.dbg_rx_ok + 1,
+                        self.dbg_poll_ticks,
+                        idx,
+                        len,
+                        opts1,
+                        data[0], data[1], data[2], data[3], data[4], data[5],
+                        data[6], data[7], data[8], data[9], data[10], data[11],
+                        data[12], data[13]
+                    );
+                }
+
+                unsafe {
+                    let net_ring = &mut *ring_ptr;
+                    if net_ring.push_rx_packet(data).is_err() {
+                        self.dbg_rx_ring_full = self.dbg_rx_ring_full.saturating_add(1);
+                        if self.dbg_rx_ring_full == 1 {
+                            crate::log_trace!(target: "net"; "net/r8125: rx ring full (dropping)\n");
+                        }
+                    } else {
+                        self.dbg_rx_ok = self.dbg_rx_ok.saturating_add(1);
+                        self.dbg_rx_q0 = self.dbg_rx_q0.saturating_add(1);
+                        if !self.dbg_logged_first_rx {
+                            self.dbg_logged_first_rx = true;
+                            crate::log_trace!(
+                                target: "net";
+                                "net/r8125: first rx len={} raw_len={} opts1=0x{:08x}\n",
+                                len,
+                                raw_len,
+                                opts1
+                            );
+                        }
+                    }
+                }
+
+                // Re-arm descriptor
+                let eor = if idx + 1 == RX_DESC_COUNT {
+                    DESC_EOR
+                } else {
+                    0
+                };
+                unsafe {
+                    Self::publish_rx_descriptor(ring.desc.add(idx), ring.bufs[idx].phys(), eor);
+                }
+
+                ring.idx = (ring.idx + 1) % RX_DESC_COUNT;
+                processed += 1;
+            },
+            RxRings::MultiV3 { .. } => {
+                if self
+                    .irq_device
+                    .is_some_and(super::interrupts::q1_owner_active)
+                {
+                    let (q_proc, _) = self.drain_v3_queue(0, ring_ptr);
+                    processed += q_proc;
+                } else {
+                    let start_q = if let RxRings::MultiV3 { next_poll_q, .. } = &mut self.rx_rings {
+                        let s = *next_poll_q;
+                        *next_poll_q ^= 1;
+                        s
+                    } else {
+                        0
+                    };
+                    for offset in 0..RSS_RX_QUEUES {
+                        let q = (start_q + offset) % RSS_RX_QUEUES;
+                        let (q_proc, _) = self.drain_v3_queue(q, ring_ptr);
+                        processed += q_proc;
+                    }
+                }
+            }
         }
 
         if (processed != 0 && trace_poll) || (isr & ISR_RX_DESC_UNAVAILABLE) != 0 {
@@ -2336,7 +2712,7 @@ impl R8125Adapter {
                 "net/r8125: rx-drain poll={} processed={} cursor={} isr_before=0x{:08x} isr_after=0x{:08x} rx_ok={} ring_full={}\n",
                 self.dbg_poll_ticks,
                 processed,
-                self.rx_idx,
+                self.rx_q0_idx(),
                 isr,
                 isr_after_drain,
                 self.dbg_rx_ok,
@@ -2346,6 +2722,219 @@ impl R8125Adapter {
         }
 
         self.reclaim_tx();
+    }
+
+    pub(crate) fn poll_rx_q1(&mut self) -> usize {
+        if !matches!(self.rx_rings, RxRings::MultiV3 { .. }) {
+            return 0;
+        }
+        let Some(ring_ptr) = self.ring else {
+            return 0;
+        };
+        let (_processed, pushed) = self.drain_v3_queue(1, ring_ptr);
+        pushed
+    }
+
+    /// Drain up to `RX_POLL_BUDGET` frames from one V3 RX queue, returning
+    /// `(descriptors_processed, frames_pushed_to_net_ring)`.
+    fn drain_v3_queue(&mut self, q: usize, ring_ptr: *mut NetRing) -> (usize, usize) {
+        let mut q_processed = 0usize;
+        let mut q_pushed = 0usize;
+        while q_processed < RX_POLL_BUDGET {
+            let (idx, desc_ptr, opts1, opts2, rss_hash, buf_virt, buf_phys) = {
+                let RxRings::MultiV3 { queues, .. } = &mut self.rx_rings else {
+                    break;
+                };
+                let ring = &mut queues[q];
+                let idx = ring.idx;
+                let desc_ptr = unsafe { ring.desc.add(idx) };
+                let opts1 = unsafe { read_volatile(core::ptr::addr_of!((*desc_ptr).opts1)) };
+                if (opts1 & DESC_OWN) != 0 {
+                    break;
+                }
+                fence(Ordering::Acquire);
+                let opts2 = unsafe { read_volatile(core::ptr::addr_of!((*desc_ptr).opts2)) };
+                let rss_hash =
+                    unsafe { read_volatile(core::ptr::addr_of!((*desc_ptr).rss_result)) };
+                (
+                    idx,
+                    desc_ptr,
+                    opts1,
+                    opts2,
+                    rss_hash,
+                    ring.bufs[idx].virt(),
+                    ring.bufs[idx].phys(),
+                )
+            };
+
+            let raw_len = (opts1 & 0x3FFF) as usize;
+            if self.dbg_rx_v3_samples < 4 {
+                self.dbg_rx_v3_samples += 1;
+                crate::log_important!(
+                    target: "net";
+                    "net/r8125: rx-v3-sample n={} q={} len={} opts1=0x{:08x} opts2=0x{:08x} rss=0x{:08x}\n",
+                    self.dbg_rx_v3_samples,
+                    q,
+                    raw_len,
+                    opts1,
+                    opts2,
+                    rss_hash
+                );
+            }
+
+            let eor = if idx + 1 == RX_DESC_COUNT {
+                DESC_EOR
+            } else {
+                0
+            };
+
+            if (opts1 & (RX_V3_FS | RX_V3_LS)) != (RX_V3_FS | RX_V3_LS) {
+                self.dbg_rx_bad_flags = self.dbg_rx_bad_flags.saturating_add(1);
+                if self.dbg_rx_bad_flags == 1
+                    || self.dbg_rx_bad_flags.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                {
+                    crate::log_trace!(
+                        target: "net";
+                        "net/r8125: rx-v3 flags missing fs/ls q={} count={} opts1=0x{:08x} (continuing)\n",
+                        q,
+                        self.dbg_rx_bad_flags,
+                        opts1
+                    );
+                }
+            }
+
+            let mut skip_frame = false;
+            if (opts1 & RX_V3_ERR_SUM) != 0 {
+                self.dbg_rx_errsum = self.dbg_rx_errsum.saturating_add(1);
+                if (opts1 & RX_V3_RWT) != 0 {
+                    self.dbg_rx_rwt = self.dbg_rx_rwt.saturating_add(1);
+                }
+                if (opts1 & RX_V3_RUNT) != 0 {
+                    self.dbg_rx_runt = self.dbg_rx_runt.saturating_add(1);
+                }
+                if (opts1 & RX_V3_CRC) != 0 {
+                    self.dbg_rx_crc = self.dbg_rx_crc.saturating_add(1);
+                }
+                if self.dbg_rx_errsum == 1
+                    || self.dbg_rx_errsum.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                {
+                    crate::log_warn!(
+                        target: "net";
+                        "net/r8125: rx-v3 hardware error q={} count={} opts1=0x{:08x} rwt={} runt={} crc={} (dropping)\n",
+                        q,
+                        self.dbg_rx_errsum,
+                        opts1,
+                        ((opts1 & RX_V3_RWT) != 0) as u8,
+                        ((opts1 & RX_V3_RUNT) != 0) as u8,
+                        ((opts1 & RX_V3_CRC) != 0) as u8
+                    );
+                }
+                skip_frame = true;
+            } else if raw_len == 0 || raw_len > RX_BUF_SIZE {
+                self.dbg_rx_len_bad = self.dbg_rx_len_bad.saturating_add(1);
+                if self.dbg_rx_len_bad == 1 {
+                    crate::log_trace!(
+                        target: "net";
+                        "net/r8125: rx-v3 bad len q={} raw_len={} opts1=0x{:08x}\n",
+                        q,
+                        raw_len,
+                        opts1
+                    );
+                }
+                skip_frame = true;
+            } else if ENABLE_RX_CHKSUM_OFFLOAD {
+                match Self::rx_csum_status_v3(opts2) {
+                    RxCsumStatus::Failed => {
+                        self.dbg_rx_csum_fail = self.dbg_rx_csum_fail.saturating_add(1);
+                        if self.dbg_rx_csum_fail == 1
+                            || self.dbg_rx_csum_fail.is_multiple_of(RX_BAD_FLAGS_LOG_EVERY)
+                        {
+                            crate::log_warn!(
+                                target: "net";
+                                "net/r8125: rx-v3 checksum failure q={} count={} opts1=0x{:08x} opts2=0x{:08x} (dropping)\n",
+                                q,
+                                self.dbg_rx_csum_fail,
+                                opts1,
+                                opts2
+                            );
+                        }
+                        skip_frame = true;
+                    }
+                    RxCsumStatus::Verified => {
+                        self.dbg_rx_csum_ok = self.dbg_rx_csum_ok.saturating_add(1);
+                    }
+                    RxCsumStatus::None => {}
+                }
+            }
+
+            if !skip_frame {
+                let mut len = raw_len;
+                if STRIP_RX_CRC && len >= 4 {
+                    len -= 4;
+                }
+                len = min(len, RX_BUF_SIZE);
+                let data = unsafe { core::slice::from_raw_parts(buf_virt as *const u8, len) };
+
+                if self.dbg_rx_ok < RX_TRACE_EARLY_FRAMES && len >= 14 {
+                    crate::log_trace!(
+                        target: "net";
+                        "net/r8125: rx-l2 seq={} q={} poll={} desc={} len={} opts1=0x{:08x} dst={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} src={:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x} ethertype=0x{:02x}{:02x}\n",
+                        self.dbg_rx_ok + 1,
+                        q,
+                        self.dbg_poll_ticks,
+                        idx,
+                        len,
+                        opts1,
+                        data[0], data[1], data[2], data[3], data[4], data[5],
+                        data[6], data[7], data[8], data[9], data[10], data[11],
+                        data[12], data[13]
+                    );
+                }
+
+                unsafe {
+                    let net_ring = &mut *ring_ptr;
+                    if net_ring.push_rx_packet(data).is_err() {
+                        self.dbg_rx_ring_full = self.dbg_rx_ring_full.saturating_add(1);
+                        if self.dbg_rx_ring_full == 1 {
+                            crate::log_trace!(target: "net"; "net/r8125: rx ring full (dropping)\n");
+                        }
+                    } else {
+                        q_pushed += 1;
+                        self.dbg_rx_ok = self.dbg_rx_ok.saturating_add(1);
+                        if q == 0 {
+                            self.dbg_rx_q0 = self.dbg_rx_q0.saturating_add(1);
+                        } else {
+                            self.dbg_rx_q1 = self.dbg_rx_q1.saturating_add(1);
+                        }
+                        if rss_hash != 0 {
+                            self.dbg_rss_hash_nonzero =
+                                self.dbg_rss_hash_nonzero.saturating_add(1);
+                        }
+                        if !self.dbg_logged_first_rx {
+                            self.dbg_logged_first_rx = true;
+                            crate::log_trace!(
+                                target: "net";
+                                "net/r8125: first rx q={} len={} raw_len={} opts1=0x{:08x} opts2=0x{:08x}\n",
+                                q,
+                                len,
+                                raw_len,
+                                opts1,
+                                opts2
+                            );
+                        }
+                    }
+                }
+            }
+
+            unsafe {
+                Self::publish_rx_desc_v3(desc_ptr, buf_phys, eor);
+            }
+            if let RxRings::MultiV3 { queues, .. } = &mut self.rx_rings {
+                queues[q].idx = (queues[q].idx + 1) % RX_DESC_COUNT;
+            }
+            q_processed += 1;
+        }
+        (q_processed, q_pushed)
     }
 
     fn transmit_ready_hw(&mut self) -> bool {
@@ -2382,6 +2971,10 @@ impl R8125Adapter {
             rx_csum_fail: self.dbg_rx_csum_fail,
             tx_doorbells: self.dbg_doorbells,
             tx_doorbells_saved: self.dbg_tx_doorbells_saved,
+            rx_q0: self.dbg_rx_q0,
+            rx_q1: self.dbg_rx_q1,
+            rss_hash_nonzero: self.dbg_rss_hash_nonzero,
+            isr_v2_seen: self.dbg_isr_v2_seen,
         }
     }
 
@@ -2458,6 +3051,26 @@ impl R8125Adapter {
         {
             RxCsumStatus::Failed
         } else if proto == RX_PROTO_TCP || proto == RX_PROTO_UDP || is_v4 {
+            RxCsumStatus::Verified
+        } else {
+            RxCsumStatus::None
+        }
+    }
+
+    fn rx_csum_status_v3(opts2: u32) -> RxCsumStatus {
+        let is_v4 = (opts2 & RX_V3_OPTS2_IPV4) != 0;
+        let is_v6 = (opts2 & RX_V3_OPTS2_IPV6) != 0;
+        let is_tcp = (opts2 & RX_V3_OPTS2_TCPT) != 0;
+        let is_udp = (opts2 & RX_V3_OPTS2_UDPT) != 0;
+        if !is_v4 && !is_v6 && !is_tcp && !is_udp {
+            return RxCsumStatus::None;
+        }
+        if (is_v4 && (opts2 & RX_V3_OPTS2_IP_FAIL) != 0)
+            || (is_tcp && (opts2 & RX_V3_OPTS2_TCP_FAIL) != 0)
+            || (is_udp && (opts2 & RX_V3_OPTS2_UDP_FAIL) != 0)
+        {
+            RxCsumStatus::Failed
+        } else if is_tcp || is_udp || is_v4 {
             RxCsumStatus::Verified
         } else {
             RxCsumStatus::None
@@ -2954,5 +3567,67 @@ mod tests {
             R8125Adapter::rx_csum_status(RX_PROTO_TCP | RX_IP_FAIL, RX_OPTS2_IPV4),
             RxCsumStatus::Failed
         );
+    }
+
+    #[test]
+    fn rx_desc_v3_layout_and_offsets() {
+        assert_eq!(core::mem::size_of::<RxDescV3>(), 32);
+        assert_eq!(core::mem::offset_of!(RxDescV3, rss_result), 8);
+        assert_eq!(core::mem::offset_of!(RxDescV3, addr), 16);
+        assert_eq!(core::mem::offset_of!(RxDescV3, opts2), 24);
+        assert_eq!(core::mem::offset_of!(RxDescV3, opts1), 28);
+    }
+
+    #[test]
+    fn rx_csum_status_v3_flags() {
+        assert_eq!(R8125Adapter::rx_csum_status_v3(0), RxCsumStatus::None);
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(RX_V3_OPTS2_IPV4 | RX_V3_OPTS2_TCPT),
+            RxCsumStatus::Verified
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(
+                RX_V3_OPTS2_IPV4 | RX_V3_OPTS2_TCPT | RX_V3_OPTS2_TCP_FAIL
+            ),
+            RxCsumStatus::Failed
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(
+                RX_V3_OPTS2_IPV4 | RX_V3_OPTS2_UDPT | RX_V3_OPTS2_UDP_FAIL
+            ),
+            RxCsumStatus::Failed
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(
+                RX_V3_OPTS2_IPV4 | RX_V3_OPTS2_TCPT | RX_V3_OPTS2_IP_FAIL
+            ),
+            RxCsumStatus::Failed
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(RX_V3_OPTS2_IPV6 | RX_V3_OPTS2_TCPT),
+            RxCsumStatus::Verified
+        );
+        assert_eq!(
+            R8125Adapter::rx_csum_status_v3(
+                RX_V3_OPTS2_IPV6 | RX_V3_OPTS2_UDPT | RX_V3_OPTS2_UDP_FAIL
+            ),
+            RxCsumStatus::Failed
+        );
+    }
+
+    #[test]
+    fn rss_registers_2q() {
+        assert_eq!(
+            R8125Adapter::rss_ctrl_value(2),
+            (1 << 16)
+                | (7 << 8)
+                | RSS_CTRL_TCP_IPV4_SUPP
+                | RSS_CTRL_IPV4_SUPP
+                | RSS_CTRL_TCP_IPV6_SUPP
+                | RSS_CTRL_IPV6_SUPP
+                | RSS_CTRL_UDP_IPV4_SUPP
+                | RSS_CTRL_UDP_IPV6_SUPP
+        );
+        assert_eq!(R8125Adapter::rx_q_num_ctrl_bits(2), 0x0004);
     }
 }

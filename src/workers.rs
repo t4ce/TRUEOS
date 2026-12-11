@@ -509,6 +509,26 @@ pub fn pick_eff_background_spawner_with_slot() -> Option<(u32, u8, WorkerSpawner
     pick_background_spawner_with_kind(CORE_KIND_EFF)
 }
 
+/// Pick up to `limit` distinct AP2+ workers, preferring E-cores (`CORE_KIND_EFF`)
+/// first and filling any remaining slots with distinct general background APs.
+pub fn pick_eff_background_spawners_with_slots(limit: usize) -> Vec<(u32, u8, WorkerSpawner)> {
+    let mut selected = Vec::with_capacity(limit);
+    while selected.len() < limit {
+        let next = pick_background_spawner_with_filter(|slot| {
+            core_kind_for_slot(slot) == CORE_KIND_EFF
+                && !selected.iter().any(|(s, _, _)| *s == slot)
+        })
+        .or_else(|| {
+            pick_background_spawner_with_filter(|slot| {
+                !selected.iter().any(|(s, _, _)| *s == slot)
+            })
+        });
+        let Some(worker) = next else { break };
+        selected.push(worker);
+    }
+    selected
+}
+
 pub(crate) fn pick_background_spawner_with_kind(kind: u8) -> Option<(u32, u8, WorkerSpawner)> {
     pick_background_spawner_with_filter(|slot| core_kind_for_slot(slot) == kind)
 }

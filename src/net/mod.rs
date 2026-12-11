@@ -616,6 +616,10 @@ pub(crate) fn mask_irq_at(index: usize) {
     interrupts::mask(index);
 }
 
+pub(crate) fn mask_and_ack_irq_at(index: usize) {
+    interrupts::mask_and_ack(index);
+}
+
 /// Drain/rearm handshake. Descriptor readiness closes the race where a DMA
 /// completion is visible before its interrupt status has reached the CPU.
 pub(crate) fn rearm_irq_at(index: usize) -> bool {
@@ -635,6 +639,36 @@ pub(crate) fn rearm_irq_at(index: usize) -> bool {
     }
     if descriptor_pending() {
         interrupts::mask(index);
+        return true;
+    }
+    false
+}
+
+pub(crate) fn poll_r8125_q1_at(index: usize) -> usize {
+    let mut devices = DEVICES.lock();
+    match devices.get_mut(index) {
+        Some(ActiveDevice::R8125(dev)) => dev.adapter_mut().poll_rx_q1(),
+        _ => 0,
+    }
+}
+
+pub(crate) fn rearm_irq_q1_at(index: usize) -> bool {
+    let descriptor_pending = || {
+        let mut devices = DEVICES.lock();
+        match devices.get_mut(index) {
+            Some(ActiveDevice::R8125(device)) => device.adapter_mut().irq_q1_work_pending(),
+            _ => false,
+        }
+    };
+    if descriptor_pending() {
+        interrupts::mask_q1(index);
+        return true;
+    }
+    if interrupts::rearm_q1(index) {
+        return true;
+    }
+    if descriptor_pending() {
+        interrupts::mask_q1(index);
         return true;
     }
     false
