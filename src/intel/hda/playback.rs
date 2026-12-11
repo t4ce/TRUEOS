@@ -334,11 +334,11 @@ impl Playback {
 
     fn set_ring_size(&self, register: usize) -> Result<u16, &'static str> {
         let capabilities = self.read::<u8>(register);
-        let (selector, entries) = [(2, 256), (1, 16), (0, 2)]
+        let (selector, entries): (u8, u16) = [(2u8, 256u16), (1, 16), (0, 2)]
             .into_iter()
-            .find(|&(selector, _)| capabilities & (0x10 << selector) != 0)
+            .find(|&(selector, _)| capabilities & (0x10u8 << selector) != 0)
             .ok_or("HDA codec ring reports no supported size")?;
-        self.write(register, selector);
+        self.write::<u8>(register, selector);
         Ok(entries)
     }
 

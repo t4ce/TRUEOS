@@ -20,6 +20,7 @@ static KERNEL_LEN: AtomicU64 = AtomicU64::new(0);
 
 const PAGE_SIZE: u64 = 4096;
 const MIN_USABLE_BASE: u64 = 0x0010_0000; // keep lower memory for firmware/BIOS data
+const HIGH_MEM_BASE: u64 = 0x1_0000_0000; // preserve <4 GiB memory for 32-bit DMA
 // NOTE: Some subsystems (virtio-net, USB/xHCI) currently allocate many small
 // DMA-backed buffers. A small region table can fill up during allocate/free
 // churn, causing frees to fail and eventually starving later DMA users.
@@ -181,7 +182,10 @@ pub fn reserve_heap_arena(size: usize, align: usize) -> Option<HeapArena> {
     }
 
     let align = align.max(PAGE_SIZE as usize);
-    let phys = alloc_phys_range(size, align, MIN_USABLE_BASE, None)?;
+    // Prefer memory above 4 GiB so large arenas (e.g. VMX guest heaps) do not
+    // starve sub-4 GiB DMA allocations such as display/compositor framebuffers.
+    let phys = alloc_phys_range(size, align, HIGH_MEM_BASE, None)
+        .or_else(|| alloc_phys_range(size, align, MIN_USABLE_BASE, None))?;
     let virt = phys_to_virt(phys as usize);
     Some(HeapArena {
         phys_start: phys,
