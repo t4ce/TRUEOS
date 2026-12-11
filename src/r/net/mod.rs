@@ -349,6 +349,40 @@ impl VNet {
         Err(())
     }
 
+    pub async fn submit_tcp_async(
+        &self,
+        handle: api::NetHandle,
+        data: api::ByteBuf<{ api::MAX_MSG }>,
+    ) -> Result<(), ()> {
+        let caller = wall::Caller::current().ok_or(())?;
+        if !caller.permits_socket(wall::Transport::Tcp) {
+            return Err(());
+        }
+        let mut cmd = NetCommand::SendTcp {
+            handle: NetHandle(handle.0),
+            data: Vec::from(data.as_slice()),
+        };
+        loop {
+            let observed = self.cmds.change_generation();
+            match self.cmds.try_push(cmd) {
+                Ok(()) => return Ok(()),
+                Err(returned) => cmd = returned,
+            }
+            self.cmds.wait_change_after(observed).await;
+        }
+    }
+
+    pub fn event_change_generation(&self) -> u32 {
+        self.events.change_generation()
+    }
+
+    pub async fn wait_event_change(&self, observed: u32) {
+        if !self.pending.lock().is_empty() {
+            return;
+        }
+        self.events.wait_change_after(observed).await;
+    }
+
     pub(super) fn open_udp_with_tx_buffer(
         &self,
         port: u16,

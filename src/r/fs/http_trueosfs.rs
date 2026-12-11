@@ -66,14 +66,12 @@ const MIB: usize = 1024 * 1024;
 const HTTP_TRUEOSFS_MAX_ENTRIES: usize = 1024;
 // Allow a 2 GiB upload plus room for the HTTP request line and headers.
 const HTTP_TRUEOSFS_MAX_REQUEST_BYTES: usize = 2 * 1024 * MIB + 64 * 1024;
-// Keep a streamed filesystem response below the r8125 hardware RX-ring burst
-// boundary. A 1 MiB window fills the TCP TX buffer in one turn and produces an
-// ACK burst that can exhaust the controller's RX descriptors before its
-// service task runs again. 64 KiB remains efficient for TRUEOSFS/UAS while
-// giving the network lane a chance to recycle descriptors between windows.
-const HTTP_TRUEOSFS_STREAM_MAX_BYTES: usize = 64 * 1024;
-const HTTP_TRUEOSFS_SEND_YIELD_COMMANDS: usize = 16;
-const HTTP_TRUEOSFS_STREAM_PACE_US: u64 = 250;
+// Keep a bounded TX backlog (~half of TCP_TX_BUF_BYTES = 1 MiB) paced by
+// smoltcp TCP Reno + TcpSent acceptance-credit events instead of fixed sleeps.
+const HTTP_TRUEOSFS_STREAM_MAX_BYTES: usize = 256 * 1024;
+const HTTP_TRUEOSFS_IN_FLIGHT_MAX_BYTES: usize = 512 * 1024;
+const HTTP_TRUEOSFS_SEND_YIELD_COMMANDS: usize = 32;
+const HTTP_TRUEOSFS_CREDIT_POLL_MS: u64 = 50;
 const HTTP_MULTIPART_BOUNDARY: &str = "trueosfs-boundary";
 const HTTP_MULTIPART_CONTENT_TYPE: &str = "multipart/byteranges; boundary=trueosfs-boundary";
 
@@ -300,6 +298,7 @@ fn http_stream_drain_events(
     vnet: &VNet,
     server: &mut vhttp_srv::HttpServer,
     active: api::NetHandle,
+    in_flight: &mut usize,
 ) -> bool {
     http_poll_listener(vnet, server);
     const MAX_DRAIN: usize = 64;
@@ -307,6 +306,11 @@ fn http_stream_drain_events(
         let Some(ev) = vnet.pop_event() else {
             return true;
         };
+        if let api::Event::TcpSent { handle, len } = ev
+            && handle == active
+        {
+            *in_flight = in_flight.saturating_sub(len as usize);
+        }
         if matches!(ev, api::Event::Closed { handle } if handle == active) {
             if let vhttp_srv::HttpServerEvent::Submit(cmd) = server.on_event(ev) {
                 http_submit_server_command(vnet, server, cmd);
@@ -367,22 +371,83 @@ fn http_wifi_observe_body(method: &str, path: &str) -> Option<String> {
         .then(crate::net::wifi::diagnostic_snapshot_text)
 }
 
-async fn http_submit_body_bytes(vnet: &VNet, handle: api::NetHandle, bytes: &[u8]) -> usize {
+async fn http_yield_once() {
+    let mut yielded = false;
+    core::future::poll_fn(|cx| {
+        if yielded {
+            core::task::Poll::Ready(())
+        } else {
+            yielded = true;
+            cx.waker().wake_by_ref();
+            core::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+async fn http_stream_wait_credit(
+    vnet: &VNet,
+    server: &mut vhttp_srv::HttpServer,
+    active: api::NetHandle,
+    in_flight: &mut usize,
+) -> bool {
+    loop {
+        if !http_stream_drain_events(vnet, server, active, in_flight) {
+            return false;
+        }
+        if *in_flight < HTTP_TRUEOSFS_IN_FLIGHT_MAX_BYTES {
+            return true;
+        }
+        let observed = vnet.event_change_generation();
+        if !http_stream_drain_events(vnet, server, active, in_flight) {
+            return false;
+        }
+        if *in_flight < HTTP_TRUEOSFS_IN_FLIGHT_MAX_BYTES {
+            return true;
+        }
+        let mut ev_wait = core::pin::pin!(vnet.wait_event_change(observed));
+        let mut fallback =
+            core::pin::pin!(Timer::after(EmbassyDuration::from_millis(HTTP_TRUEOSFS_CREDIT_POLL_MS)));
+        core::future::poll_fn(|cx| {
+            if ev_wait.as_mut().poll(cx).is_ready() {
+                return core::task::Poll::Ready(());
+            }
+            fallback.as_mut().poll(cx)
+        })
+        .await;
+    }
+}
+
+async fn http_submit_body_bytes(
+    vnet: &VNet,
+    server: &mut vhttp_srv::HttpServer,
+    handle: api::NetHandle,
+    bytes: &[u8],
+    in_flight: &mut usize,
+) -> usize {
     let mut submitted = 0usize;
     let mut commands = 0usize;
     for chunk in bytes.chunks(api::MAX_MSG) {
-        if vnet
-            .submit(api::Command::SendTcp {
-                handle,
-                data: api::ByteBuf::from_slice_trunc(chunk),
-            })
-            .is_ok()
+        if *in_flight >= HTTP_TRUEOSFS_IN_FLIGHT_MAX_BYTES
+            && !http_stream_wait_credit(vnet, server, handle, in_flight).await
         {
-            submitted = submitted.saturating_add(chunk.len());
+            return submitted;
         }
+        if vnet
+            .submit_tcp_async(handle, api::ByteBuf::from_slice_trunc(chunk))
+            .await
+            .is_err()
+        {
+            return submitted;
+        }
+        *in_flight = in_flight.saturating_add(chunk.len());
+        submitted = submitted.saturating_add(chunk.len());
         commands = commands.saturating_add(1);
-        if commands % HTTP_TRUEOSFS_SEND_YIELD_COMMANDS == 0 {
-            Timer::after(EmbassyDuration::from_micros(0)).await;
+        if commands.is_multiple_of(HTTP_TRUEOSFS_SEND_YIELD_COMMANDS) {
+            if !http_stream_drain_events(vnet, server, handle, in_flight) {
+                return submitted;
+            }
+            http_yield_once().await;
         }
     }
     submitted
@@ -393,32 +458,35 @@ async fn http_stream_memory_bytes(
     server: &mut vhttp_srv::HttpServer,
     handle: api::NetHandle,
     bytes: &[u8],
+    in_flight: &mut usize,
     perf: &mut HttpPerf,
 ) -> bool {
     let mut commands = 0usize;
     for chunk in bytes.chunks(api::MAX_MSG) {
-        if commands % HTTP_TRUEOSFS_SEND_YIELD_COMMANDS == 0
-            && !http_stream_drain_events(vnet, server, handle)
+        if *in_flight >= HTTP_TRUEOSFS_IN_FLIGHT_MAX_BYTES
+            && !http_stream_wait_credit(vnet, server, handle, in_flight).await
         {
             return false;
         }
 
         let t0 = tsc_now();
         let ok = vnet
-            .submit(api::Command::SendTcp {
-                handle,
-                data: api::ByteBuf::from_slice_trunc(chunk),
-            })
+            .submit_tcp_async(handle, api::ByteBuf::from_slice_trunc(chunk))
+            .await
             .is_ok();
         let t1 = tsc_now();
         if !ok {
             return false;
         }
+        *in_flight = in_flight.saturating_add(chunk.len());
         perf.record_submit(t1.wrapping_sub(t0), chunk.len());
 
         commands = commands.saturating_add(1);
-        if commands % HTTP_TRUEOSFS_SEND_YIELD_COMMANDS == 0 {
-            Timer::after(EmbassyDuration::from_micros(0)).await;
+        if commands.is_multiple_of(HTTP_TRUEOSFS_SEND_YIELD_COMMANDS) {
+            if !http_stream_drain_events(vnet, server, handle, in_flight) {
+                return false;
+            }
+            http_yield_once().await;
         }
     }
     true
@@ -432,6 +500,7 @@ async fn http_stream_file_range(
     path: &str,
     offset: u64,
     len: u64,
+    in_flight: &mut usize,
     perf: &mut HttpPerf,
 ) -> bool {
     let chunk_bytes = http_stream_chunk_bytes(disk);
@@ -441,7 +510,7 @@ async fn http_stream_file_range(
     let mut slot = 0usize;
 
     while remaining > 0 {
-        if !http_stream_drain_events(vnet, server, handle) {
+        if !http_stream_wait_credit(vnet, server, handle, in_flight).await {
             return false;
         }
 
@@ -460,12 +529,12 @@ async fn http_stream_file_range(
         if read == 0 {
             return false;
         }
-        if !http_stream_drain_events(vnet, server, handle) {
+        if !http_stream_drain_events(vnet, server, handle, in_flight) {
             return false;
         }
 
         let t2 = tsc_now();
-        let submitted = http_submit_body_bytes(vnet, handle, &buf[..read]).await;
+        let submitted = http_submit_body_bytes(vnet, server, handle, &buf[..read], in_flight).await;
         let t3 = tsc_now();
         perf.record_submit(t3.wrapping_sub(t2), submitted);
         if submitted < read {
@@ -475,9 +544,6 @@ async fn http_stream_file_range(
         off = off.saturating_add(read as u64);
         remaining = remaining.saturating_sub(read as u64);
         slot ^= 1;
-        if remaining != 0 {
-            Timer::after(EmbassyDuration::from_micros(HTTP_TRUEOSFS_STREAM_PACE_US)).await;
-        }
     }
     true
 }
@@ -1670,6 +1736,7 @@ pub async fn http_trueosfs_task() {
                         http_submit_commands(&endpoint.vnet, cmds);
 
                         let mut perf = HttpPerf::default();
+                        let mut in_flight = 0usize;
 
                         match body {
                             HttpBodyPlan::Bytes(bytes) => {
@@ -1678,6 +1745,7 @@ pub async fn http_trueosfs_task() {
                                     &mut endpoint.server,
                                     handle,
                                     bytes.as_slice(),
+                                    &mut in_flight,
                                     &mut perf,
                                 )
                                 .await;
@@ -1696,6 +1764,7 @@ pub async fn http_trueosfs_task() {
                                     path.as_str(),
                                     offset,
                                     len,
+                                    &mut in_flight,
                                     &mut perf,
                                 )
                                 .await;
@@ -1719,6 +1788,7 @@ pub async fn http_trueosfs_task() {
                                         path.as_str(),
                                         part.start,
                                         len,
+                                        &mut in_flight,
                                         &mut perf,
                                     )
                                     .await
