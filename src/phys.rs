@@ -226,6 +226,9 @@ where
     ];
 
     for &size in HEAP_CANDIDATES.iter() {
+        if size > crate::allcaps::memory::HOST_HEAP_SOFTCAP_BYTES {
+            continue;
+        }
         let Some(arena) = reserve_heap_arena(size, HEAP_ALIGN) else {
             continue;
         };

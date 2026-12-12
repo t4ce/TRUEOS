@@ -83,6 +83,12 @@ pub mod blueprint {
     pub const ASSET_WRITE_CHUNK_BYTES: usize = 256 * 1024;
 }
 
+pub mod memory {
+    /// Softcap for the host kernel heap arena so ~3 GiB stays available in PMM
+    /// for high-RAM (`universe-ram`) Blueprints while keeping ~700 MiB headroom.
+    pub const HOST_HEAP_SOFTCAP_BYTES: usize = 1024 * 1024 * 1024;
+}
+
 pub mod gfx {
     pub const SCREENSHOT_CAPTURE_ENABLED: bool = false;
 }
