@@ -99,6 +99,7 @@ const BLUEPRINT_CHILD_ERR_NOT_FOUND: i32 = -2;
 const BLUEPRINT_CHILD_ERR_QUEUE_FULL: i32 = -3;
 const BLUEPRINT_CHILD_ERR_UNAVAILABLE: i32 = -4;
 static CODEX_ADMISSION: codex_admission::Limit = codex_admission::Limit::new();
+static UNIVERSE_RAM_ADMISSION: codex_admission::Limit = codex_admission::Limit::new();
 
 
 // VMX tasks can be parked in host waits rather than executing VMRESUME. An IPI
@@ -630,6 +631,7 @@ pub enum StartError {
     UnsupportedVmId,
     AlreadyRunning,
     CodexAlreadyRunning,
+    UniverseRamAlreadyRunning,
     ConsoleUnsupported,
     VmxUnsupported,
     MissingGuestModule,
@@ -649,6 +651,7 @@ pub enum VmBootMode {
 #[derive(Copy, Clone)]
 enum BlueprintMemoryClass {
     RamAssets,
+    UniverseRam,
     TokioRuntime,
     NetworkClient,
     NetworkServer,
@@ -661,6 +664,7 @@ impl BlueprintMemoryClass {
     const fn label(self) -> &'static str {
         match self {
             Self::RamAssets => "ram-assets",
+            Self::UniverseRam => "universe-ram",
             Self::TokioRuntime => "tokio-runtime",
             Self::NetworkClient => "network-client",
             Self::NetworkServer => "network-server",
@@ -2131,7 +2135,17 @@ fn start_with_mode(
         Some(pending) => blueprint::uses_volatile_codex_files(&pending.archive),
         None => app_vm_archive(vm_id).as_deref().is_some_and(blueprint::uses_volatile_codex_files),
     };
+    let universe_ram_requested = match pending_blueprint.as_ref() {
+        Some(pending) => {
+            blueprint::requests_universe_ram_bytes(&pending.module_bytes)
+                || blueprint::is_universe_ram_archive(&pending.archive)
+        }
+        None => app_vm_archive(vm_id)
+            .as_deref()
+            .is_some_and(blueprint::is_universe_ram_archive),
+    };
     let codex_admission;
+    let universe_ram_admission;
     let mut matrix_admission = matrix::Admission::new(vm_id);
     {
         let _control = vm.lifecycle_control.lock();
@@ -2158,6 +2172,14 @@ fn start_with_mode(
             Some(CODEX_ADMISSION.claim(vm_id).map_err(|()| {
                 hvwarnf(format_args!("hv: vm{} launch rejected: Codex is already starting or running (limit=1)", vm_id));
                 StartError::CodexAlreadyRunning
+            })?)
+        } else {
+            None
+        };
+        universe_ram_admission = if universe_ram_requested {
+            Some(UNIVERSE_RAM_ADMISSION.claim(vm_id).map_err(|()| {
+                hvwarnf(format_args!("hv: vm{} launch rejected: universe-ram Blueprint is already starting or running (limit=1)", vm_id));
+                StartError::UniverseRamAlreadyRunning
             })?)
         } else {
             None
@@ -2424,6 +2446,7 @@ fn start_with_mode(
     }
     matrix_admission.commit();
     if let Some(admission) = codex_admission { admission.commit(); }
+    if let Some(admission) = universe_ram_admission { admission.commit(); }
     Ok(())
 }
 
@@ -3025,6 +3048,10 @@ fn estimate_blueprint_memory_profile(
     imports: &[crate::hv::blueprint::ElfImport<'_>],
 ) -> BlueprintVmMemoryProfile {
     let stats = crate::hv::blueprint::elf_alloc_stats(unpacked).unwrap_or_default();
+    if module.requests_universe_ram() {
+        let base_live_mib = ceil_mib(module.raw_payload_len).max(ceil_mib(stats.alloc_bytes));
+        return blueprint_memory_profile_for(BlueprintMemoryClass::UniverseRam, base_live_mib);
+    }
     blueprint_memory_profile_for_image(archive, module.raw_payload_len, stats, imports)
 }
 
@@ -3073,6 +3100,9 @@ fn blueprint_memory_profile_for(
             // and new backing buffers overlap during growth. Reserve room for
             // the full import; do not accept the former 1 GiB server budget.
             BlueprintMemoryClass::RamAssets => (3072, 3072, 3072, 16, 32, 128),
+            // Explicit 20 GiB softcap for single-instance universe-scale image
+            // generation on 24 GiB systems without arguing with per-op OS heuristics.
+            BlueprintMemoryClass::UniverseRam => (8192, 16384, 20480, 16, 64, 128),
             BlueprintMemoryClass::TokioRuntime => (
                 64,
                 round_pow2_mib(base_live_mib.saturating_mul(12).saturating_add(64)).max(128),
@@ -3128,7 +3158,10 @@ fn blueprint_memory_profile_for(
 }
 
 fn log_blueprint_memory_profile_info(profile: BlueprintVmMemoryProfile) {
-    let level = if matches!(profile.class, BlueprintMemoryClass::RamAssets) {
+    let level = if matches!(
+        profile.class,
+        BlueprintMemoryClass::RamAssets | BlueprintMemoryClass::UniverseRam
+    ) {
         log_os_core::LogLevel::Important
     } else {
         log_os_core::LogLevel::Info
@@ -3227,11 +3260,20 @@ fn prepare_blueprint_launch_on_lane(
     // embedded assets into the host filesystem. Toolchain Blueprints carry
     // hundreds of MiB of assets, and materializing those first can fragment the
     // PMM enough that even the profile's lower-bound arena becomes unavailable.
-    if !crate::allocators::prepare_hv_guest_heap_for_vm(
-        vm_id,
-        profile.heap_recommended_mib.saturating_mul(MIB),
-        profile.heap_lower_mib.saturating_mul(MIB),
-    ) {
+    let heap_prepared = if matches!(profile.class, BlueprintMemoryClass::UniverseRam) {
+        crate::allocators::prepare_hv_guest_heap_for_universe_vm(
+            vm_id,
+            profile.heap_recommended_mib.saturating_mul(MIB),
+            profile.heap_lower_mib.saturating_mul(MIB),
+        )
+    } else {
+        crate::allocators::prepare_hv_guest_heap_for_vm(
+            vm_id,
+            profile.heap_recommended_mib.saturating_mul(MIB),
+            profile.heap_lower_mib.saturating_mul(MIB),
+        )
+    };
+    if !heap_prepared {
         return Err(AllocString::from("app-vm heap profile allocation failed"));
     }
     if memory::prepare_guest_stack_mb_for_vm(vm_id, profile.stack_recommended_mib).is_err() {
@@ -4940,6 +4982,7 @@ fn publish_vm_offline(vm_id: u8, vm: &TrueosVmId) {
         }
     }
     CODEX_ADMISSION.release_vm(vm_id);
+    UNIVERSE_RAM_ADMISSION.release_vm(vm_id);
 }
 
 fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {

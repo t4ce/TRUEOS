@@ -150,6 +150,15 @@ fn large_images_do_not_reduce_larger_runtime_budgets() {
     assert_eq!((profile.stack_lower_mib, profile.stack_recommended_mib,
         profile.stack_upper_mib), (16, 64, 128));
 }
+
+#[test]
+fn universe_ram_profile_sets_explicit_20gib_softcap() {
+    let profile = blueprint_memory_profile_for(BlueprintMemoryClass::UniverseRam, 16);
+    assert_eq!(profile.class.label(), "universe-ram");
+    assert_eq!(heap_bounds(profile), (8192, 16384, 20480));
+    assert_eq!((profile.stack_lower_mib, profile.stack_recommended_mib,
+        profile.stack_upper_mib), (16, 64, 128));
+}
 '''.replace("@PRODUCTION@", "\n".join(bodies))
     with tempfile.TemporaryDirectory(prefix="trueos-blueprint-memory-") as work:
         root = Path(work)

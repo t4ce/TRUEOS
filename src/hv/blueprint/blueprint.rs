@@ -22,6 +22,8 @@ pub(crate) const BLUEPRINT_CAP_FILESYSTEM_INDEPENDENT: u16 = 1 << 10;
 pub(crate) const BLUEPRINT_CAP_TRUEOSFS_SCOPE: u16 = 1 << 11;
 /// Advisory VM carrier placement; never excludes otherwise eligible carriers.
 pub(crate) const BLUEPRINT_CAP_PREFER_PERFORMANCE_CORE: u16 = 1 << 12;
+/// Explicit 20 GiB softcap memory profile ("universe-ram") for single-instance image generation.
+pub(crate) const BLUEPRINT_CAP_UNIVERSE_RAM: u16 = 1 << 13;
 const ELF64_HEADER_LEN: usize = 64;
 const ELF64_RELA_LEN: usize = 24;
 const SHT_PROGBITS: u32 = 1;
@@ -66,6 +68,16 @@ impl BlueprintModule<'_> {
     pub(crate) const fn prefers_performance_core(&self) -> bool {
         self.flags & BLUEPRINT_CAP_PREFER_PERFORMANCE_CORE != 0
     }
+
+    pub(crate) const fn requests_universe_ram(&self) -> bool {
+        self.flags & BLUEPRINT_CAP_UNIVERSE_RAM != 0
+    }
+}
+
+pub(crate) fn requests_universe_ram_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= BLUEPRINT_HEADER_LEN
+        && bytes.get(0..4) == Some(b"TRBP")
+        && le_u16(bytes, 6).is_some_and(|flags| flags & BLUEPRINT_CAP_UNIVERSE_RAM != 0)
 }
 
 pub(crate) struct ElfImport<'a> {
@@ -1808,6 +1820,10 @@ fn safe_archive_stem(archive: &str) -> String {
 
 pub(crate) fn uses_volatile_codex_files(archive: &str) -> bool {
     matches!(safe_archive_stem(archive).as_str(), "codex" | "codex-check")
+}
+
+pub(crate) fn is_universe_ram_archive(archive: &str) -> bool {
+    safe_archive_stem(archive) == "flux"
 }
 
 pub(crate) fn uses_private_persistent_files(archive: &str) -> bool {

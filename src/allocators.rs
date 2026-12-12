@@ -14,6 +14,7 @@ mod watermark;
 const HV_GUEST_HEAP_ALIGN: usize = 2 * 1024 * 1024;
 pub const HV_GUEST_HEAP_MIN_ARENA_SIZE: usize = 16 * 1024 * 1024;
 pub const HV_GUEST_HEAP_MAX_ARENA_SIZE: usize = 4 * 1024 * 1024 * 1024;
+pub const HV_UNIVERSE_RAM_MAX_ARENA_SIZE: usize = 20 * 1024 * 1024 * 1024;
 const HV_GUEST_HEAP_LARGE_FALLBACK_ARENA_SIZE: usize = 3 * 1024 * 1024 * 1024;
 const HV_GUEST_HEAP_CANDIDATES: [usize; 9] = [
     HV_GUEST_HEAP_MAX_ARENA_SIZE,
@@ -25,6 +26,13 @@ const HV_GUEST_HEAP_CANDIDATES: [usize; 9] = [
     256 * 1024 * 1024,
     192 * 1024 * 1024,
     128 * 1024 * 1024,
+];
+const HV_UNIVERSE_RAM_CANDIDATES: [usize; 5] = [
+    HV_UNIVERSE_RAM_MAX_ARENA_SIZE,
+    16 * 1024 * 1024 * 1024,
+    12 * 1024 * 1024 * 1024,
+    10 * 1024 * 1024 * 1024,
+    8 * 1024 * 1024 * 1024,
 ];
 
 const ALLOC_TRACE_STAGE_ENTRY: u32 = 1;
@@ -1398,10 +1406,10 @@ pub fn ensure_hv_guest_heap_ready(vm_id: u8) -> bool {
     false
 }
 
-fn round_hv_guest_heap_request(size: usize) -> usize {
+fn round_hv_guest_heap_request(size: usize, max_arena_size: usize) -> usize {
     let clamped = size
         .max(HV_GUEST_HEAP_MIN_ARENA_SIZE)
-        .min(HV_GUEST_HEAP_MAX_ARENA_SIZE);
+        .min(max_arena_size);
     clamped.next_multiple_of(HV_GUEST_HEAP_ALIGN)
 }
 
@@ -1410,13 +1418,43 @@ pub fn prepare_hv_guest_heap_for_vm(
     requested_size: usize,
     minimum_acceptable_size: usize,
 ) -> bool {
+    prepare_hv_guest_heap_for_vm_with_policy(
+        vm_id,
+        requested_size,
+        minimum_acceptable_size,
+        HV_GUEST_HEAP_MAX_ARENA_SIZE,
+        &HV_GUEST_HEAP_CANDIDATES,
+    )
+}
+
+pub fn prepare_hv_guest_heap_for_universe_vm(
+    vm_id: u8,
+    requested_size: usize,
+    minimum_acceptable_size: usize,
+) -> bool {
+    prepare_hv_guest_heap_for_vm_with_policy(
+        vm_id,
+        requested_size,
+        minimum_acceptable_size,
+        HV_UNIVERSE_RAM_MAX_ARENA_SIZE,
+        &HV_UNIVERSE_RAM_CANDIDATES,
+    )
+}
+
+fn prepare_hv_guest_heap_for_vm_with_policy(
+    vm_id: u8,
+    requested_size: usize,
+    minimum_acceptable_size: usize,
+    max_arena_size: usize,
+    candidates: &[usize],
+) -> bool {
     if (vm_id as usize) >= crate::allcaps::hv::VM_ID_LIMIT {
         return false;
     }
 
-    let requested_size = round_hv_guest_heap_request(requested_size);
+    let requested_size = round_hv_guest_heap_request(requested_size, max_arena_size);
     let minimum_acceptable_size =
-        round_hv_guest_heap_request(minimum_acceptable_size).min(requested_size);
+        round_hv_guest_heap_request(minimum_acceptable_size, max_arena_size).min(requested_size);
     let page = &HV_GUEST_ALLOCATOR_SHARED_PAGES[vm_id as usize];
     let mut guard = page.allocator.lock();
     if guard.initialized {
@@ -1453,7 +1491,7 @@ pub fn prepare_hv_guest_heap_for_vm(
 
     let mut selected = None;
     let mut last_candidate = 0;
-    for &candidate in HV_GUEST_HEAP_CANDIDATES.iter() {
+    for &candidate in candidates.iter() {
         let candidate = candidate.min(requested_size);
         if candidate < minimum_acceptable_size || candidate == last_candidate {
             continue;

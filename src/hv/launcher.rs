@@ -204,6 +204,7 @@ async fn launch_task(
                     })
                     .map_err(|error| match error {
                         super::StartError::CodexAlreadyRunning => String::from("One Codex CLI is already running. Launching another is currently disabled."),
+                        super::StartError::UniverseRamAlreadyRunning => String::from("One high-RAM (universe-ram) Blueprint is already running. Launching another is disabled."),
                         _ => alloc::format!("{error:?}"),
                     })
             }
