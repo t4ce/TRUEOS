@@ -54,7 +54,9 @@ pub(crate) struct Ui4Nv12Tile64ToRgba8FrameParams {
     pub(crate) content_height: u32,
     pub(crate) source_x: u32,
     pub(crate) source_y: u32,
-    /// H.264 matrix_coefficients in bits 0..7; video_full_range_flag in bit 8.
+    /// H.264 matrix_coefficients in bits 0..7; video_full_range_flag in bit 8;
+    /// bit 9 clears letterbox pixels; zoom_mode in bits 12..14; sub_x in bits 16..18;
+    /// sub_y in bits 19..21.
     pub(crate) colorimetry: u32,
 }
 

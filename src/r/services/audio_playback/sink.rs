@@ -12,6 +12,7 @@ const MAX_SPEECH_STREAM_TEXT_BYTES: usize = 64 * 1024;
 const MAX_SPEECH_CHUNKS: usize = 512;
 const PCM_FRAME_BYTES: usize = 4;
 const VIDEO_PCM_CAPACITY: usize = 48_000 * PCM_FRAME_BYTES / 2;
+const MAX_VIDEO_CLOCK_SKEW_BYTES: usize = VIDEO_PCM_CAPACITY / 4;
 const PREBUFFER_BYTES: usize = 48_000 * PCM_FRAME_BYTES * 120 / 1000;
 const ANALOG_MONITOR_PREBUFFER_BYTES: usize = 48_000 * PCM_FRAME_BYTES * 32 / 1000;
 const PRODUCER_IDLE_MS: u64 = 5_000;
@@ -179,7 +180,7 @@ impl VideoQueue {
         if !self.started || self.paused {
             return &[];
         }
-        let start = cursor.offset.min(self.end());
+        let start = cursor.offset.max(self.first_byte).min(self.end());
         let count = bytes.min(self.end() - start);
         // Preserve media time when the demuxer is late. A short slice fills
         // the rest of this output block with silence.
@@ -307,6 +308,37 @@ impl Source {
     fn min_offset(&self) -> usize {
         let offset = self.cursors[0].offset.min(self.cursors[1].offset);
         if self.capturing { offset.min(self.cursors[2].offset) } else { offset }
+    }
+
+    fn clamp_video_skew(&mut self, http_active: bool, local_active: bool) {
+        if !matches!(&self.pcm, Pcm::Video(queue) if queue.started && !queue.paused && !queue.ended) {
+            return;
+        }
+        let mut leader = 0usize;
+        if http_active {
+            leader = leader.max(self.cursors[OutputBucket::Http as usize].offset);
+        }
+        if local_active {
+            leader = leader.max(self.cursors[OutputBucket::Analog as usize].offset);
+        }
+        if !http_active && !local_active {
+            leader = self.cursors[OutputBucket::Http as usize]
+                .offset
+                .max(self.cursors[OutputBucket::Analog as usize].offset);
+        }
+        let floor = leader.saturating_sub(MAX_VIDEO_CLOCK_SKEW_BYTES) & !(PCM_FRAME_BYTES - 1);
+        for (bucket, active) in [
+            (OutputBucket::Http, http_active),
+            (OutputBucket::Analog, local_active),
+            (OutputBucket::Capture, self.capturing),
+        ] {
+            if active {
+                let cursor = &mut self.cursors[bucket as usize];
+                if cursor.offset < floor {
+                    cursor.offset = floor;
+                }
+            }
+        }
     }
 
     fn drained(&self) -> bool {
@@ -556,11 +588,14 @@ impl Sink {
         if bytes.len() % PCM_FRAME_BYTES != 0 {
             return Err(-22);
         }
+        let http_active = self.http_rendering;
+        let local_active = self.local_enabled;
         let slot = self.video_slot(owner).ok_or(-2)?;
         let source = self.slots[slot]
             .as_mut()
             .filter(|source| source.id == id)
             .ok_or(-2)?;
+        source.clamp_video_skew(http_active, local_active);
         let consumed = source.min_offset();
         let Pcm::Video(queue) = &mut source.pcm else {
             unreachable!("owned video source");
@@ -971,7 +1006,16 @@ impl Sink {
                 (None, None) => [0; 2],
             });
         }
+        self.clamp_all_video_skew();
         self.release_drained();
+    }
+
+    fn clamp_all_video_skew(&mut self) {
+        let http_active = self.http_rendering;
+        let local_active = self.local_enabled;
+        for source in self.slots.iter_mut().flatten() {
+            source.clamp_video_skew(http_active, local_active);
+        }
     }
 
     fn follow_clock(&mut self, from: OutputBucket, to: OutputBucket) {
@@ -1007,6 +1051,7 @@ impl Sink {
         if !self.local_enabled {
             self.follow_clock(OutputBucket::Http, OutputBucket::Analog);
         } else {
+            self.clamp_all_video_skew();
             self.release_drained();
         }
         reports
@@ -1031,6 +1076,7 @@ impl Sink {
         if !self.http_rendering {
             self.follow_clock(OutputBucket::Analog, OutputBucket::Http);
         } else {
+            self.clamp_all_video_skew();
             self.release_drained();
         }
     }
@@ -1773,5 +1819,41 @@ mod tests {
         assert!(sink.toggle_route(next.id, OutputBucket::Analog, |_| None));
         sink.advance_headless(4, 2);
         assert!(!sink.busy());
+    }
+
+    #[test]
+    fn video_clock_skew_between_local_and_http_never_silences_leading_output() {
+        let mut sink = Sink::new();
+        sink.set_local_playback(true);
+        sink.set_http_rendering(true);
+        let owner = VideoAudioOwner {
+            slot: 0,
+            generation: 1,
+        };
+        let id = sink.begin_video(owner).unwrap();
+        let frame = [0x34, 0x12, 0x78, 0x56];
+        let chunk = frame.repeat(480 * 10); // 100 ms
+        assert_eq!(sink.write_video(owner, id, &chunk), Ok(chunk.len()));
+        sink.start_video(owner);
+
+        let mut http = [0u8; 480 * 4];
+        let mut local = [[0i16; 2]; 480];
+        // Advance HTTP 100 ms, local 700 ms (600 ms drift > 500 ms queue capacity).
+        for _ in 0..10 {
+            sink.render(&mut http);
+            assert_eq!(&http[..4], &frame);
+        }
+        for step in 0..70 {
+            if step % 10 == 0 {
+                let wrote = sink.write_video(owner, id, &chunk).unwrap();
+                assert!(wrote > 0, "writer must keep making progress at step {step}");
+            }
+            sink.render_local(&mut local, step as u64 * 10);
+            assert_ne!(local[0], [0, 0], "local output went silent at step {step}");
+        }
+        // Lagging HTTP clock stays bounded behind local and also receives audio.
+        assert_eq!(sink.write_video(owner, id, &chunk), Ok(chunk.len()));
+        sink.render(&mut http);
+        assert_eq!(&http[..4], &frame);
     }
 }

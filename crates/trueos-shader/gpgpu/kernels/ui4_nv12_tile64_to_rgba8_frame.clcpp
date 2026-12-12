@@ -78,16 +78,24 @@ __kernel void ui4_nv12_tile64_to_rgba8_frame(
     uint inside_y = y - content_dst_y;
     if (inside_x >= content_width || inside_y >= content_height) {
         // Preserve the proven three-binding SIMD16 ABI without importing a
-        // desktop surface. The Frame producer binds this exact destination as
-        // its own base, so every lane reads and rewrites only the same pixel.
-        // The alpha repair also makes a freshly zeroed lease opaque black.
+        // desktop surface. Bit 9 clears stale pixels in reused RGBA buffers
+        // when zoom/resize shrinks the content rectangle; bit 9 unset keeps
+        // the legacy base_xrgb pass-through with opaque alpha.
         uint base_pitch_pixels = base_pitch_bytes >> 2;
-        dst_rgba[dst_index] = base_xrgb[y * base_pitch_pixels + x] | 0xFF000000u;
+        uint base_pixel = base_xrgb[y * base_pitch_pixels + x];
+        uint keep_mask = ((colorimetry & 512u) != 0u) ? 0u : 0x00FFFFFFu;
+        dst_rgba[dst_index] = (base_pixel & keep_mask) | 0xFF000000u;
         return;
     }
 
-    uint sample_x = source_x + inside_x;
-    uint sample_y = source_y + inside_y;
+    uint zoom_mode = (colorimetry >> 12) & 7u;
+    uint sub_x = (zoom_mode >= 2u) ? ((colorimetry >> 16) & 7u) : 0u;
+    uint sub_y = (zoom_mode >= 2u) ? ((colorimetry >> 19) & 7u) : 0u;
+    uint shift = (zoom_mode >= 2u && zoom_mode <= 4u) ? (zoom_mode - 1u) : 0u;
+    uint step_x = (zoom_mode == 1u) ? (inside_x << 1) : ((inside_x + sub_x) >> shift);
+    uint step_y = (zoom_mode == 1u) ? (inside_y << 1) : ((inside_y + sub_y) >> shift);
+    uint sample_x = source_x + step_x;
+    uint sample_y = source_y + step_y;
     uint tiles_per_row = src_pitch_bytes >> 7;
     uint chroma_row = src_uv_offset / src_pitch_bytes;
     uint y_offset = ui4_media_ytile_8bpp_offset(sample_x, sample_y, tiles_per_row);

@@ -455,7 +455,10 @@ impl Decoder for AacDecoder {
 
         //print!("edata:"); for s in edata.iter() { print!(" {:02X}", *s);}println!("");
 
-        if (m4ainfo.otype != M4AType::Lc) || (m4ainfo.channels > 2) || (m4ainfo.samples != 1024) {
+        if (m4ainfo.otype != M4AType::Lc)
+            || map_channels(m4ainfo.channels as u32).is_none()
+            || (m4ainfo.samples != 1024)
+        {
             return unsupported_error("aac: aac too complex");
         }
 

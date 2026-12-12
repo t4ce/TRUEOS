@@ -165,6 +165,45 @@ pub(crate) fn queue_ui4_blueprint_alpha_rects(
 
 
 
+fn ui4_video_source_region_valid(
+    source_width: u32,
+    source_height: u32,
+    source_x: u32,
+    source_y: u32,
+    content_width: u32,
+    content_height: u32,
+    zoom_mode: u8,
+    sub_x: u8,
+    sub_y: u8,
+) -> bool {
+    if content_width == 0 || content_height == 0 {
+        return false;
+    }
+    let axis_valid = |origin: u32, content: u32, extent: u32, sub: u8| -> bool {
+        match zoom_mode {
+            0 => sub == 0 && origin.checked_add(content).is_some_and(|end| end <= extent),
+            1 => {
+                sub == 0
+                    && (content - 1)
+                        .checked_mul(2)
+                        .and_then(|span| origin.checked_add(span))
+                        .is_some_and(|max_sample| max_sample < extent)
+            }
+            2..=4 => {
+                let shift = u32::from(zoom_mode - 1);
+                u32::from(sub) < (1u32 << shift)
+                    && (content - 1)
+                        .checked_add(u32::from(sub))
+                        .and_then(|total| origin.checked_add(total >> shift))
+                        .is_some_and(|max_sample| max_sample < extent)
+            }
+            _ => false,
+        }
+    };
+    axis_valid(source_x, content_width, source_width, sub_x)
+        && axis_valid(source_y, content_height, source_height, sub_y)
+}
+
 /// Convert one decoder-retired media-Y-tiled NV12 picture directly into the
 /// exact leased UI4 RGBA allocation. The older `Tile64` symbol names are kept
 /// for artifact ABI compatibility. The accepted submission owns `dst` until
@@ -180,6 +219,9 @@ pub(crate) fn queue_ui4_video_frame_nv12_tile64_to_rgba8(
     source_y: u32,
     video_full_range: bool,
     matrix_coefficients: u8,
+    zoom_mode: u8,
+    sub_x: u8,
+    sub_y: u8,
 ) -> Result<Ui4CompositorSubmission, Ui4CompositorSubmitError> {
     let queue_started_tick = direct_rcs_now_tick();
     let mut probe = GpgpuSubmissionProbe::default();
@@ -191,12 +233,17 @@ pub(crate) fn queue_ui4_video_frame_nv12_tile64_to_rgba8(
         && content_dst_y
             .checked_add(content_height)
             .is_some_and(|bottom| bottom <= dst.height);
-    let source_valid = source_x
-        .checked_add(content_width)
-        .is_some_and(|right| right <= source.width)
-        && source_y
-            .checked_add(content_height)
-            .is_some_and(|bottom| bottom <= source.height);
+    let source_valid = ui4_video_source_region_valid(
+        source.width,
+        source.height,
+        source_x,
+        source_y,
+        content_width,
+        content_height,
+        zoom_mode,
+        sub_x,
+        sub_y,
+    );
     let layouts_valid = dst.is_valid() && source.is_valid();
     if !destination_valid
         || !source_valid
@@ -227,11 +274,17 @@ pub(crate) fn queue_ui4_video_frame_nv12_tile64_to_rgba8(
     if gpu_ranges_overlap(source_gpu, source.bytes, dst.gpu, dst.bytes) {
         return Err(Ui4CompositorSubmitError::InvalidWorklist);
     }
+    let colorimetry = u32::from(matrix_coefficients)
+        | (u32::from(video_full_range) << 8)
+        | (1u32 << 9)
+        | (u32::from(zoom_mode & 7) << 12)
+        | (u32::from(sub_x & 7) << 16)
+        | (u32::from(sub_y & 7) << 19);
     let params = Ui4Nv12Tile64ToRgba8FrameParams {
         nv12_gpu: source_gpu,
         // Keep the known-good three-binding video ABI, but do not revive the
         // full-primary desktop copy. Outside the native viewport each work
-        // item reads and rewrites only its own pixel in this exact lease.
+        // item clears its own pixel to opaque black.
         base_gpu: dst.gpu,
         dst_gpu: dst.gpu,
         src_pitch_bytes: source.pitch_bytes,
@@ -246,7 +299,7 @@ pub(crate) fn queue_ui4_video_frame_nv12_tile64_to_rgba8(
         content_height,
         source_x,
         source_y,
-        colorimetry: u32::from(matrix_coefficients) | (u32::from(video_full_range) << 8),
+        colorimetry,
     };
     let dev = super::claimed_device().ok_or(Ui4CompositorSubmitError::Unavailable)?;
     let upload = upload_ui4_nv12_tile64_to_rgba8_frame_kernel()

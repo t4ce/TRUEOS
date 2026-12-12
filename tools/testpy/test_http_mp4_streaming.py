@@ -40,6 +40,20 @@ symphonia-core = {{ path = {core}, default-features = false }}
             "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-threads", "1",
             "-c:a", "aac", "-movflags", "+faststart", "soundtrack.mp4",
         ], cwd=path, check=True)
+        subprocess.run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:size=32x32:rate=25:duration=0.4",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=0.4",
+            "-map", "0:v", "-map", "1:a", "-ac", "6", "-c:v", "libx264", "-threads", "1",
+            "-c:a", "aac", "-movflags", "+faststart", "soundtrack_51.mp4",
+        ], cwd=path, check=True)
+        subprocess.run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "color=c=black:size=32x32:rate=25:duration=0.4",
+            "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=0.4",
+            "-map", "0:v", "-map", "1:a", "-ac", "2", "-c:v", "libx264", "-threads", "1",
+            "-c:a", "aac", "-movflags", "+frag_keyframe+empty_moov", "soundtrack_frag.mp4",
+        ], cwd=path, check=True)
     (path / "test.rs").write_text(rust)
     subprocess.run([
         "cargo", f"+{channel}", "test", "--offline", "--lib", "--",
@@ -382,6 +396,103 @@ mod soundtrack_tests {
         assert!(output.chunks_exact(4).all(|frame| frame[..2] == frame[2..]));
         assert!(output[..480 * 4].iter().any(|&byte| byte != 0),
             "track starts at the video origin without spurious silence");
+        let peak = output
+            .chunks_exact(2)
+            .map(|c| i32::from(i16::from_le_bytes([c[0], c[1]])).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(peak > 1_000, "expected audible PCM amplitude, got peak={peak}");
+    }
+
+    #[test]
+    fn elst_with_zero_duration_is_treated_as_open_ended() {
+        let mut bytes = include_bytes!("soundtrack.mp4").to_vec();
+        // Locate the audio track's elst box and zero its v0 segment_duration.
+        let moov = mp4_find_child(&bytes, 0, bytes.len(), *b"moov").unwrap();
+        let traks = mp4_collect_children(&bytes, moov.payload_start, moov.end, *b"trak");
+        let mut patched = false;
+        for trak in traks {
+            let Some(mdia) = mp4_find_child(&bytes, trak.payload_start, trak.end, *b"mdia") else { continue };
+            let Some(hdlr) = mp4_find_child(&bytes, mdia.payload_start, mdia.end, *b"hdlr") else { continue };
+            if bytes.get(hdlr.payload_start + 8..hdlr.payload_start + 12) != Some(b"soun".as_slice()) {
+                continue;
+            }
+            if let Some(edts) = mp4_find_child(&bytes, trak.payload_start, trak.end, *b"edts")
+                && let Some(elst) = mp4_find_child(&bytes, edts.payload_start, edts.end, *b"elst")
+                && bytes[elst.payload_start] == 0
+            {
+                let count = u32::from_be_bytes(bytes[elst.payload_start + 4..elst.payload_start + 8].try_into().unwrap());
+                let last_row = elst.payload_start + 8 + (count as usize - 1) * 12;
+                bytes[last_row..last_row + 4].fill(0);
+                patched = true;
+            }
+        }
+        assert!(patched, "fixture should have audio elst");
+        let mut audio = soundtrack(&bytes).expect("open-ended elst should keep soundtrack");
+        let mut writer = PcmWriter::default();
+        let mut output = Vec::new();
+        while let Some(sample) = audio.next_sample() {
+            if let Some(decoded) = audio.decode_sample(bytes[sample.offset..sample.offset + sample.size].to_vec()).unwrap() {
+                while !writer.write(&decoded, |pcm| { output.extend_from_slice(pcm); Ok(pcm.len()) }).unwrap() {}
+            }
+        }
+        let peak = output
+            .chunks_exact(2)
+            .map(|c| i32::from(i16::from_le_bytes([c[0], c[1]])).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(output.len() > 0 && peak > 1_000, "zero-duration elst must not silence soundtrack");
+    }
+
+    #[test]
+    fn multichannel_51_aac_downmixes_to_audible_stereo_pcm() {
+        let bytes = include_bytes!("soundtrack_51.mp4");
+        let mut audio = soundtrack(bytes).expect("5.1 AAC-LC track should be admitted");
+        let mut writer = PcmWriter::default();
+        let mut output = Vec::new();
+        while let Some(sample) = audio.next_sample() {
+            let Some(decoded) = audio.decode_sample(bytes[sample.offset..sample.offset + sample.size].to_vec()).unwrap()
+            else { continue };
+            while !writer.write(&decoded, |pcm| { output.extend_from_slice(pcm); Ok(pcm.len()) }).unwrap() {}
+        }
+        let peak = output
+            .chunks_exact(2)
+            .map(|c| i32::from(i16::from_le_bytes([c[0], c[1]])).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(output.len() / 4 > 4_800 && peak > 500, "5.1 downmix produced len={} peak={peak}", output.len());
+    }
+
+    #[test]
+    fn fragmented_mp4_audio_decodes_to_audible_pcm() {
+        let bytes = include_bytes!("soundtrack_frag.mp4");
+        let moov = mp4_find_child(bytes, 0, bytes.len(), *b"moov").unwrap();
+        let traks = mp4_collect_children(bytes, moov.payload_start, moov.end, *b"trak");
+        let mut vtrack = None;
+        for trak in traks {
+            if let Some(info) = mp4_parse_avc_track_info(bytes, trak).unwrap() {
+                let samples = mp4_parse_fragmented_samples(bytes, info.track_id, mp4_parse_trex_defaults(bytes, moov, info.track_id)).unwrap();
+                vtrack = Some(Mp4AvcTrack {
+                    track_id: info.track_id, timescale: info.timescale, length_size: info.length_size,
+                    colour: info.colour, sps: info.sps, pps: info.pps, samples,
+                });
+                break;
+            }
+        }
+        let mut audio = Mp4Audio::open_fragmented(bytes, moov, &vtrack.unwrap()).unwrap().expect("fragmented audio");
+        let mut writer = PcmWriter::default();
+        let mut output = Vec::new();
+        while let Some(sample) = audio.next_sample() {
+            let Some(decoded) = audio.decode_sample(bytes[sample.offset..sample.offset + sample.size].to_vec()).unwrap()
+            else { continue };
+            while !writer.write(&decoded, |pcm| { output.extend_from_slice(pcm); Ok(pcm.len()) }).unwrap() {}
+        }
+        let peak = output
+            .chunks_exact(2)
+            .map(|c| i32::from(i16::from_le_bytes([c[0], c[1]])).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(output.len() / 4 > 4_800 && peak > 1_000, "fragmented audio produced len={} peak={peak}", output.len());
     }
 
     #[test]

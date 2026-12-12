@@ -251,6 +251,10 @@ impl AvcDpbState {
     }
 
     fn insert_decoded_ref(&mut self, entry: AvcDpbEntry, max_refs: usize, max_frame_num: i32) {
+        let limit = max_refs.min(self.entries.len());
+        if limit == 0 {
+            return;
+        }
         for existing in &mut self.entries {
             if existing
                 .map(|old| old.frame_store_id == entry.frame_store_id)
@@ -260,42 +264,33 @@ impl AvcDpbState {
                 return;
             }
         }
-        if self.live_count() < max_refs.min(self.entries.len()) {
-            let Some(empty) = self.entries.iter_mut().find(|slot| slot.is_none()) else {
-                return;
+        // Evict only occupied slots; empty tail slots must never outrank live refs.
+        while self.live_count() >= limit {
+            let Some(oldest_idx) = self.oldest_occupied_slot(entry.frame_num, max_frame_num)
+            else {
+                break;
             };
-            *empty = Some(entry);
-            return;
+            self.entries[oldest_idx] = None;
         }
-        let mut oldest_idx = 0usize;
-        for idx in 1..self.entries.len() {
-            if avc_dpb_entry_older(
-                self.entries[idx],
-                self.entries[oldest_idx],
-                entry.frame_num,
-                max_frame_num,
-            ) {
-                oldest_idx = idx;
+        if let Some(empty) = self.entries.iter_mut().find(|slot| slot.is_none()) {
+            *empty = Some(entry);
+        }
+    }
+
+    fn oldest_occupied_slot(&self, current_frame_num: u16, max_frame_num: i32) -> Option<usize> {
+        let mut oldest_idx = None;
+        let mut oldest_wrap = 0i32;
+        for (idx, candidate) in self.entries.iter().enumerate() {
+            let Some(candidate) = candidate else {
+                continue;
+            };
+            let wrap = avc_frame_num_wrap(*candidate, current_frame_num, max_frame_num);
+            if oldest_idx.is_none() || wrap < oldest_wrap {
+                oldest_idx = Some(idx);
+                oldest_wrap = wrap;
             }
         }
-        self.entries[oldest_idx] = Some(entry);
-    }
-}
-
-fn avc_dpb_entry_older(
-    lhs: Option<AvcDpbEntry>,
-    rhs: Option<AvcDpbEntry>,
-    current_frame_num: u16,
-    max_frame_num: i32,
-) -> bool {
-    match (lhs, rhs) {
-        (Some(lhs), Some(rhs)) => {
-            avc_frame_num_wrap(lhs, current_frame_num, max_frame_num)
-                < avc_frame_num_wrap(rhs, current_frame_num, max_frame_num)
-        }
-        (Some(_), None) => false,
-        (None, Some(_)) => true,
-        (None, None) => false,
+        oldest_idx
     }
 }
 
@@ -745,20 +740,22 @@ fn avc_prepare_reference_state(
         return Err(-30);
     }
 
-    let presentation_holds = AVC_PRESENTATION_HOLDS[decoder_session_slot].load(Ordering::Acquire);
+    let free_slot = |holds: u16| {
+        (0..layout.slot_count.min(16))
+            .find(|&slot| !dpb.contains_slot(slot) && holds & (1u16 << slot) == 0)
+    };
+    let mut presentation_holds =
+        AVC_PRESENTATION_HOLDS[decoder_session_slot].load(Ordering::Acquire);
     let current_slot = if plan.picture.idr_pic && presentation_holds == 0 {
         0
+    } else if let Some(slot) = free_slot(presentation_holds) {
+        slot
+    } else if crate::ui4::release_reclaimable_video_source(decoder_session_slot) {
+        presentation_holds =
+            AVC_PRESENTATION_HOLDS[decoder_session_slot].load(Ordering::Acquire);
+        free_slot(presentation_holds).ok_or(-31)?
     } else {
-        let mut free = None;
-        let mut slot = 0usize;
-        while slot < layout.slot_count.min(16) {
-            if !dpb.contains_slot(slot) && presentation_holds & (1u16 << slot) == 0 {
-                free = Some(slot);
-                break;
-            }
-            slot += 1;
-        }
-        free.ok_or(-31)?
+        return Err(-31);
     };
 
     let dummy = AvcGpuResourceRange {

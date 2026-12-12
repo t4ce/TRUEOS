@@ -33,6 +33,7 @@ mod ui4{
   pub fn cancel(self){crate::CANCELLED.fetch_or(1<<self.0,crate::Ordering::SeqCst);}
   pub fn is_cancelled(self)->bool{crate::CANCELLED.load(crate::Ordering::SeqCst)&(1<<self.0)!=0}
   pub fn finish(self,_:&str)->bool{self.cancel();true}
+  pub fn reset_audio_published(self){}
  }
  pub fn reserve_shell_decoded_video_player()->Option<VideoPlaybackSession>{None}
  pub fn open_shell_decoded_video_player(_:VideoPlaybackSession,_:u32,_:u32)->bool{true}

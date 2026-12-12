@@ -5,10 +5,10 @@
       "class": 64,
       "endianness": "little",
       "machine": 205,
-      "sha256": "4e1bd61f292059592b4dc50e79d27c4f099f28c8d6823ab95fdead81c0a418e1",
-      "size_bytes": 23936,
+      "sha256": "b2a85b7bc4e0f6b3cca0ddc58e5e780373af7b7492a6b55f16e4c5a2e1eed3d9",
+      "size_bytes": 27336,
       "type": "relocatable",
-      "ze_info_section_offset": 16088,
+      "ze_info_section_offset": 19488,
       "ze_info_section_size": 7002
     },
     "kernels": [
@@ -377,13 +377,13 @@
         ],
         "text": {
           "entry_offset": 64,
-          "entry_size": 2504,
+          "entry_size": 3336,
           "section_alignment": 0,
           "section_name": ".text.ui4_nv12_tile64_to_rgba8_frame",
           "section_offset": 64,
-          "section_size": 2688,
-          "sha256": "89fbc29bb43aec3cf0c3ec8b2dfc998018e7cc928bde8c68fc3dd3ec4d62926a",
-          "symbol_size": 2504,
+          "section_size": 3520,
+          "sha256": "ba7c7a397e261219059e4007d6d1fcda47073742a9ac877427126149941ef162",
+          "symbol_size": 3336,
           "symbol_value": 0
         },
         "user_attributes": {
@@ -399,10 +399,10 @@
       }
     ],
     "spirv": {
-      "embedded_section_offset": 2824,
-      "embedded_section_size": 13188,
-      "sha256": "eb73ea0d416e3bdc8642802952e385c351ea1d8245b399d40b7637896e1a5604",
-      "size_bytes": 13188
+      "embedded_section_offset": 3656,
+      "embedded_section_size": 15756,
+      "sha256": "2f6e67cf9bfb348ef8ce44489cdc22d7d27bf7d69a73a21e5aec9f51e6a44a88",
+      "size_bytes": 15756
     }
   },
   "provenance": {
@@ -601,13 +601,13 @@
   "source": {
     "inputs": [
       {
-        "path": "crates/trueos-shader/gpgpu/kernels/ui4_nv12_tile64_to_rgba8_frame.clcpp",
-        "sha256": "a9d6362c59637369cf933126e048668505291a5d50c79098e6452ffe95d2a9d5",
-        "size_bytes": 4160
+        "path": "TRUEOS/crates/trueos-shader/gpgpu/kernels/ui4_nv12_tile64_to_rgba8_frame.clcpp",
+        "sha256": "6597edae942dd91a5f3278eae95b1d67084563d8891bb894711c4a4ec959e65d",
+        "size_bytes": 4706
       }
     ],
     "language": "C++ for OpenCL",
-    "path": "crates/trueos-shader/gpgpu/kernels/ui4_nv12_tile64_to_rgba8_frame.clcpp"
+    "path": "TRUEOS/crates/trueos-shader/gpgpu/kernels/ui4_nv12_tile64_to_rgba8_frame.clcpp"
   },
   "target": {
     "label": "adls",

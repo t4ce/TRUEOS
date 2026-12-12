@@ -484,13 +484,16 @@ pub(crate) async fn run_prepared_trueosfs_ui4_video(
     let media_session_generation = media_session.generation();
     let decode_engine_name = media_session.engine_name();
     let _diagnostics = H264PlaybackGuard::begin();
-    let audio = if let H264NalReader::File(reader) = &mut prepared.reader {
-        reader
+    let audio = match &mut prepared.reader {
+        H264NalReader::File(reader) => reader
             .soundtrack
             .take()
-            .and_then(|track| LocalVideoAudio::start(session, reader.file, track))
-    } else {
-        None
+            .and_then(|track| LocalVideoAudio::start_file(session, reader.file, track)),
+        H264NalReader::Memory(reader) => reader
+            .soundtrack
+            .take()
+            .and_then(|(track, bytes)| LocalVideoAudio::start_memory(session, bytes, track)),
+        _ => None,
     };
     if let Some(audio) = &audio {
         audio.wait_for_preroll(session).await;
@@ -1979,6 +1982,7 @@ struct H264MemoryNalReader {
     emitted_nals: usize,
     source: &'static str,
     buffer: Vec<u8>,
+    soundtrack: Option<(http_mp4::audio::Mp4Audio, alloc::sync::Arc<Vec<u8>>)>,
 }
 
 impl H264MemoryNalReader {
@@ -1988,6 +1992,7 @@ impl H264MemoryNalReader {
             emitted_nals: 0,
             source,
             buffer,
+            soundtrack: None,
         }
     }
 
@@ -2649,7 +2654,7 @@ async fn h264_open_fs_reader(
                 match http_mp4::audio::Mp4Audio::open(&data, moov, len, &track) {
                     Ok(soundtrack) => soundtrack,
                     Err(reason) => {
-                        crate::log_warn!(target: "intel-media";
+                        crate::log_warn!(target: "global";
                             "video/audio: local soundtrack unavailable reason={}\n", reason);
                         None
                     }
@@ -2673,11 +2678,15 @@ async fn h264_open_fs_reader(
         asset.resize(len, 0);
         h264_fs_read_exact(session, file, 0, &mut asset).await?;
         let demuxed = mp4_avc1_to_annexb(&asset)?;
+        let soundtrack = h264_open_buffered_mp4_audio(&asset)
+            .map(|track| (track, alloc::sync::Arc::new(asset)));
+        let mut memory = H264MemoryNalReader::new(
+            demuxed.annexb,
+            "trueosfs-fragmented-mp4",
+        );
+        memory.soundtrack = soundtrack;
         return Ok((
-            H264NalReader::Memory(H264MemoryNalReader::new(
-                demuxed.annexb,
-                "trueosfs-fragmented-mp4",
-            )),
+            H264NalReader::Memory(memory),
             demuxed.timing,
             "trueosfs-fragmented-mp4-buffered",
         ));
@@ -2685,9 +2694,63 @@ async fn h264_open_fs_reader(
     Err("mp4 has no supported AVC sample table")
 }
 
+fn h264_open_buffered_mp4_audio(data: &[u8]) -> Option<http_mp4::audio::Mp4Audio> {
+    let moov = mp4_find_child(data, 0, data.len(), *b"moov")?;
+    let traks = mp4_collect_children(data, moov.payload_start, moov.end, *b"trak");
+    for trak in traks.as_slice() {
+        if let Ok(Some(track)) = mp4_parse_avc_track(data, *trak) {
+            return match http_mp4::audio::Mp4Audio::open(data, moov, data.len(), &track) {
+                Ok(audio) => audio,
+                Err(reason) => {
+                    crate::log_warn!(target: "global";
+                        "video/audio: buffered soundtrack unavailable reason={}\n", reason);
+                    None
+                }
+            };
+        }
+    }
+    if mp4_find_child(data, 0, data.len(), *b"moof").is_some() {
+        for trak in traks {
+            let Ok(Some(info)) = mp4_parse_avc_track_info(data, trak) else {
+                continue;
+            };
+            let Ok(samples) = mp4_parse_fragmented_samples(
+                data,
+                info.track_id,
+                mp4_parse_trex_defaults(data, moov, info.track_id),
+            ) else {
+                continue;
+            };
+            let track = Mp4AvcTrack {
+                track_id: info.track_id,
+                timescale: info.timescale,
+                length_size: info.length_size,
+                colour: info.colour,
+                sps: info.sps,
+                pps: info.pps,
+                samples,
+            };
+            return match http_mp4::audio::Mp4Audio::open_fragmented(data, moov, &track) {
+                Ok(audio) => audio,
+                Err(reason) => {
+                    crate::log_warn!(target: "global";
+                        "video/audio: fragmented soundtrack unavailable reason={}\n", reason);
+                    None
+                }
+            };
+        }
+    }
+    None
+}
+
 struct LocalVideoAudio {
     pcm: crate::r::services::audio_playback::VideoPcm,
     progress: Arc<LocalVideoAudioProgress>,
+}
+
+enum LocalAudioSource {
+    File(crate::r::fs::trueosfs::FileReadHandle),
+    Memory(Arc<Vec<u8>>),
 }
 
 #[derive(Default)]
@@ -2697,16 +2760,33 @@ struct LocalVideoAudioProgress {
 }
 
 impl LocalVideoAudio {
-    fn start(
+    fn start_file(
         session: crate::ui4::VideoPlaybackSession,
         file: crate::r::fs::trueosfs::FileReadHandle,
         soundtrack: http_mp4::audio::Mp4Audio,
     ) -> Option<Self> {
+        Self::start(session, LocalAudioSource::File(file), soundtrack)
+    }
+
+    fn start_memory(
+        session: crate::ui4::VideoPlaybackSession,
+        bytes: Arc<Vec<u8>>,
+        soundtrack: http_mp4::audio::Mp4Audio,
+    ) -> Option<Self> {
+        Self::start(session, LocalAudioSource::Memory(bytes), soundtrack)
+    }
+
+    fn start(
+        session: crate::ui4::VideoPlaybackSession,
+        source: LocalAudioSource,
+        soundtrack: http_mp4::audio::Mp4Audio,
+    ) -> Option<Self> {
         let worker = crate::workers::pick_background_spawner()?;
+        let (rate, packets) = soundtrack.summary();
         let pcm = session
             .begin_audio()
             .inspect_err(|error| {
-                crate::log_warn!(target: "intel-media";
+                crate::log_warn!(target: "global";
                     "video/audio: local PCM admission failed code={}\n", error);
             })
             .ok()?;
@@ -2714,14 +2794,16 @@ impl LocalVideoAudio {
             pcm,
             progress: Arc::new(LocalVideoAudioProgress::default()),
         };
-        let task = match local_video_audio_task(session, file, soundtrack, pcm, audio.progress.clone()) {
+        let task = match local_video_audio_task(session, source, soundtrack, pcm, audio.progress.clone()) {
             Ok(task) => task,
             Err(_) => {
-                crate::log_warn!(target: "intel-media";
+                crate::log_warn!(target: "global";
                     "video/audio: local audio worker unavailable\n");
                 return None;
             }
         };
+        crate::log_info!(target: "global";
+            "video/audio: local soundtrack attached aac_rate={} packets={}\n", rate, packets);
         worker.spawn(task);
         Some(audio)
     }
@@ -2754,17 +2836,36 @@ impl Drop for LocalVideoAudio {
 #[trueos_executor::task(pool_size = 3)]
 async fn local_video_audio_task(
     session: crate::ui4::VideoPlaybackSession,
-    file: crate::r::fs::trueosfs::FileReadHandle,
+    source: LocalAudioSource,
     mut soundtrack: http_mp4::audio::Mp4Audio,
     pcm: crate::r::services::audio_playback::VideoPcm,
     progress: Arc<LocalVideoAudioProgress>,
 ) {
     let result = async {
-        let mut read_ahead = H264FsReadAhead::new(MP4_AUDIO_READ_AHEAD_BYTES);
+        let mut read_ahead = matches!(source, LocalAudioSource::File(_))
+            .then(|| H264FsReadAhead::new(MP4_AUDIO_READ_AHEAD_BYTES));
         let mut writer = http_mp4::audio::PcmWriter::default();
         while let Some(sample) = soundtrack.next_sample() {
-            let mut compressed = alloc::vec![0; sample.size];
-            read_ahead.read(session, file, sample.offset as u64, &mut compressed).await?;
+            let compressed = match &source {
+                LocalAudioSource::File(file) => {
+                    let mut buf = alloc::vec![0; sample.size];
+                    read_ahead
+                        .as_mut()
+                        .expect("file audio reader")
+                        .read(session, *file, sample.offset as u64, &mut buf)
+                        .await?;
+                    buf
+                }
+                LocalAudioSource::Memory(bytes) => {
+                    if session.is_cancelled() {
+                        return Err("playback cancelled");
+                    }
+                    bytes
+                        .get(sample.offset..sample.offset + sample.size)
+                        .ok_or("MP4 AAC sample outside asset")?
+                        .to_vec()
+                }
+            };
             let Some(packet) = soundtrack.decode_sample(compressed)? else {
                 continue;
             };
@@ -2786,7 +2887,7 @@ async fn local_video_audio_task(
     if let Err(reason) = result {
         pcm.abort();
         if !session.is_cancelled() {
-            crate::log_warn!(target: "intel-media";
+            crate::log_warn!(target: "global";
                 "video/audio: local soundtrack stopped reason={}\n", reason);
         }
     } else {
@@ -4362,8 +4463,24 @@ pub(crate) async fn run_memory_texture_video_playback(
     if !crate::intel::has_media_decode_engine() {
         return Err("media decode engine unavailable");
     }
-    let (annexb, timing, _, _) = h264_prepare_trueosfs_asset(asset)?;
+    let (annexb, timing, soundtrack, audio_bytes) = if h264_is_mp4_container(asset.as_slice()) {
+        let demuxed = mp4_avc1_to_annexb(asset.as_slice())?;
+        if demuxed.annexb.is_empty() || demuxed.annexb.len() > H264_BUFFERED_VIDEO_CAP_BYTES {
+            return Err("demuxed TRUEOSFS H.264 size outside playback limit");
+        }
+        let soundtrack = h264_open_buffered_mp4_audio(asset.as_slice());
+        let audio_bytes = soundtrack.is_some().then(|| Arc::new(asset));
+        (demuxed.annexb, demuxed.timing, soundtrack, audio_bytes)
+    } else {
+        let (annexb, timing, _, _) = h264_prepare_trueosfs_asset(asset)?;
+        (annexb, timing, None, None)
+    };
     let media_session = h264_reserve_decode_session(session).await?;
+    let audio = soundtrack.zip(audio_bytes)
+        .and_then(|(track, bytes)| LocalVideoAudio::start_memory(session, bytes, track));
+    if let Some(audio) = &audio {
+        audio.wait_for_preroll(session).await;
+    }
     let report = h264_i_p_playback_probe_annexb_bytes(
         session,
         annexb,
@@ -4374,6 +4491,13 @@ pub(crate) async fn run_memory_texture_video_playback(
         media_session.generation(),
     )
     .await;
+    drop(media_session);
+    if let Some(audio) = audio
+        && report.presented != 0
+        && report.first_failure_error == 0
+    {
+        audio.drain(session).await;
+    }
     if report.first_failure_frame != 0 || report.presented == 0 || report.skipped_unsupported != 0 {
         Err("video decode or texture publication failed")
     } else {

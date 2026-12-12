@@ -189,10 +189,15 @@ struct Soundtrack {
 
 impl Soundtrack {
     fn begin(track: audio::Mp4Audio, session: crate::ui4::VideoPlaybackSession) -> Option<Self> {
+        let (rate, packets) = track.summary();
         match session.begin_audio() {
-            Ok(pcm) => Some(Self { track, pcm, writer: audio::PcmWriter::default(), pending: None }),
+            Ok(pcm) => {
+                crate::log_info!(target: "global";
+                    "video/http: soundtrack attached aac_rate={} packets={}\n", rate, packets);
+                Some(Self { track, pcm, writer: audio::PcmWriter::default(), pending: None })
+            }
             Err(error) => {
-                crate::log_warn!(target: "intel-media";
+                crate::log_warn!(target: "global";
                     "video/http: soundtrack admission failed error={}\n", error);
                 None
             }
@@ -284,7 +289,7 @@ async fn run_prefetch(mut reader: HttpMp4Reader, shared: Arc<PrefetchShared>) {
                         soundtrack.pcm.abort();
                         audio = None;
                         if !reader.source.stopped() {
-                            crate::log_warn!(target: "intel-media";
+                            crate::log_warn!(target: "global";
                                 "video/http: soundtrack stopped reason={}\n", reason);
                         }
                     }

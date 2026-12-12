@@ -165,9 +165,9 @@ pub(crate) use video_frame::{
     DecodedNv12Source, DecodedVideoConversionReport, VIDEO_RGBA_BUFFER_COUNT, VideoPlaybackSession,
     begin_decoded_nv12_conversion_batch, begin_texture_video_player,
     enqueue_decoded_nv12_stream_frame, open_shell_decoded_video_player,
-    reserve_shell_decoded_video_player, stop_decoded_nv12_stream,
-    ui4_video_conversion_service_task, ui4_video_presentation_service_task,
-    wait_decoded_nv12_conversion_idle,
+    release_reclaimable_video_source, reserve_shell_decoded_video_player,
+    stop_decoded_nv12_stream, ui4_video_conversion_service_task,
+    ui4_video_presentation_service_task, wait_decoded_nv12_conversion_idle,
 };
 pub(crate) use video_presentation_timing::pts_ticks as decoded_video_pts_ticks;
 

@@ -290,7 +290,7 @@ impl HttpMp4Reader {
                 match audio::Mp4Audio::open(&data, moov, source.len, &track) {
                     Ok(audio) => audio,
                     Err(reason) => {
-                        crate::log_warn!(target: "intel-media";
+                        crate::log_warn!(target: "global";
                             "video/http: soundtrack unavailable reason={}\n", reason);
                         None
                     }

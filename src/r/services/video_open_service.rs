@@ -327,7 +327,12 @@ async fn play(source: Source, session: VideoPlaybackSession, actor: crate::r::fs
     if !crate::ui4::open_shell_decoded_video_player(session, extent.0, extent.1) {
         return Err("UI4 video window unavailable");
     }
+    let mut first_lap = true;
     while !session.is_cancelled() {
+        if !first_lap {
+            session.reset_audio_published();
+        }
+        first_lap = false;
         match &source {
             Source::File(path) => {
                 let asset = match prepared.take() {

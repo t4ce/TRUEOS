@@ -676,6 +676,9 @@ struct DecodedVideoConversionState {
     clock: super::video_presentation_timing::PresentationClock,
     awaiting_latch: Option<PendingVideoPublication>,
     last_latched: Option<VideoPublication>,
+    displayed_source: Option<DecodedNv12Source>,
+    repaint_needed: bool,
+    repaint_active: bool,
     queued: usize,
     completed: usize,
     published: usize,
@@ -708,6 +711,9 @@ impl DecodedVideoConversionState {
             clock: super::video_presentation_timing::PresentationClock::new(),
             awaiting_latch: None,
             last_latched: None,
+            displayed_source: None,
+            repaint_needed: false,
+            repaint_active: false,
             queued: 0,
             completed: 0,
             published: 0,
@@ -736,12 +742,14 @@ impl DecodedVideoConversionState {
 
     fn reset_batch(&mut self) -> bool {
         if self.active != 0
+            || self.repaint_active
             || !self.queue.is_empty()
             || !self.ready.is_empty()
             || self.outstanding() != 0
         {
             return false;
         }
+        self.repaint_needed = false;
         self.generation = self.generation.wrapping_add(1).max(1);
         self.queued = 0;
         self.completed = 0;
@@ -835,6 +843,17 @@ impl DecodedVideoFrameSpec {
     }
 }
 
+const VIDEO_ZOOM_DEFAULT_STEP: u8 = 1;
+const VIDEO_ZOOM_MAX_STEP: u8 = 4;
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+struct ZoomedViewportLayout {
+    native: NativeViewportLayout,
+    zoom_mode: u8,
+    sub_x: u8,
+    sub_y: u8,
+}
+
 #[derive(Copy, Clone)]
 struct VideoStream {
     session: WindowSessionId,
@@ -848,6 +867,7 @@ struct VideoStream {
     frame_height: u32,
     pan_x: u32,
     pan_y: u32,
+    zoom_step: u8,
     active_pan_source: Option<super::Ui4CursorSource>,
 }
 
@@ -913,9 +933,6 @@ impl VideoPlaybackSession {
         if self.is_cancelled() {
             return Err(-125);
         }
-        if state.texture_target.load(Ordering::Acquire) != 0 {
-            return Err(-95);
-        }
         let owner = self.audio_owner();
         let stream = audio_playback::begin_video_pcm(owner)?;
         audio_playback::pause_video(owner, state.paused.load(Ordering::Acquire));
@@ -923,6 +940,13 @@ impl VideoPlaybackSession {
             audio_playback::start_video(owner);
         }
         Ok(stream)
+    }
+
+    pub(crate) fn reset_audio_published(self) {
+        let mut published = self.state().audio_published.lock();
+        if !self.is_cancelled() {
+            *published = false;
+        }
     }
 
     pub(crate) fn has_published(self) -> bool {
@@ -1029,9 +1053,42 @@ pub(super) fn decoded_video_window_closed(owner: WindowOwner, window: WindowId) 
 fn decoded_video_conversion_idle(session: VideoPlaybackSession) -> bool {
     let state = session.state().conversion.lock();
     state.active == 0
+        && !state.repaint_active
         && state.queue.is_empty()
         && state.ready.is_empty()
         && state.outstanding() == 0
+}
+
+fn release_displayed_source(source: DecodedNv12Source) {
+    crate::intel::hw_pic::release_h264_output_surface_slot(
+        source.decoder_session_slot,
+        source.decoder_surface_slot,
+    );
+}
+
+/// Release a pinned displayed decoder surface only while playback is active and
+/// not repainting, preventing DPB slot starvation on high-reference streams
+/// while keeping paused pictures pinned for resize, zoom, and pan.
+pub(crate) fn release_reclaimable_video_source(decoder_session_slot: usize) -> bool {
+    for state in &VIDEO_SESSIONS {
+        if state.paused.load(Ordering::Acquire) {
+            continue;
+        }
+        let mut conversion = state.conversion.lock();
+        if conversion.repaint_active {
+            continue;
+        }
+        if conversion
+            .displayed_source
+            .is_some_and(|source| source.decoder_session_slot == decoder_session_slot)
+        {
+            if let Some(source) = conversion.displayed_source.take() {
+                release_displayed_source(source);
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn video_conversion_ticks_to_micros(ticks: u64) -> u64 {
@@ -1090,17 +1147,31 @@ fn log_video_conversion_backpressure(
 /// Start a fresh accounting batch without changing the broker Frame/window.
 /// Loop playback calls this only after the prior batch drained completely.
 pub(crate) fn begin_decoded_nv12_conversion_batch(session: VideoPlaybackSession) -> bool {
-    let mut state = session.state().conversion.lock();
-    let reset = state.reset_batch();
-    if reset {
-        state.clock.set_paused(session.state().paused.load(Ordering::Acquire), Instant::now().as_ticks());
-        crate::log_info!(
-            target: "ui4";
-            "ui4 video-conversion batch generation={} worker=independent-rcs presenter=independent-pts ordered=1 outstanding_cap={} no_drop=1 decoder_surface_release=publication-after-rcs-completion worker_online={}\n",
-            state.generation,
-            VIDEO_CONVERSION_OUTSTANDING_CAP,
-            state.online as u8,
-        );
+    let (reset, stale_source) = {
+        let mut state = session.state().conversion.lock();
+        let reset = state.reset_batch();
+        let stale_source = if reset {
+            state.displayed_source.take()
+        } else {
+            None
+        };
+        if reset {
+            state.clock.set_paused(
+                session.state().paused.load(Ordering::Acquire),
+                Instant::now().as_ticks(),
+            );
+            crate::log_info!(
+                target: "ui4";
+                "ui4 video-conversion batch generation={} worker=independent-rcs presenter=independent-pts ordered=1 outstanding_cap={} no_drop=1 decoder_surface_release=publication-after-rcs-completion worker_online={}\n",
+                state.generation,
+                VIDEO_CONVERSION_OUTSTANDING_CAP,
+                state.online as u8,
+            );
+        }
+        (reset, stale_source)
+    };
+    if let Some(source) = stale_source {
+        release_displayed_source(source);
     }
     reset
 }
@@ -1162,16 +1233,20 @@ pub(crate) async fn wait_decoded_nv12_conversion_idle(
     session: VideoPlaybackSession,
 ) -> DecodedVideoConversionReport {
     loop {
-        let (idle, report, worker_online) = {
-            let state = session.state().conversion.lock();
-            (
-                state.active == 0 && state.queue.is_empty() && state.ready.is_empty()
-                    && state.outstanding() == 0
-                    && (session.is_cancelled() || state.awaiting_latch.is_none()),
-                state.report(),
-                state.online,
-            )
+        let (idle, report, worker_online, stale_source) = {
+            let mut state = session.state().conversion.lock();
+            let idle = state.active == 0
+                && !state.repaint_active
+                && state.queue.is_empty()
+                && state.ready.is_empty()
+                && state.outstanding() == 0
+                && (session.is_cancelled() || state.awaiting_latch.is_none());
+            let stale_source = if idle { state.displayed_source.take() } else { None };
+            (idle, state.report(), state.online, stale_source)
         };
+        if let Some(source) = stale_source {
+            release_displayed_source(source);
+        }
         if idle {
             return report;
         }
@@ -1243,6 +1318,10 @@ pub(crate) async fn ui4_video_conversion_service_task(worker_slot: u32, lane: u8
     );
     loop {
         poll_decoded_video_player_input();
+        if let Some((session, source)) = take_paused_video_repaint_request() {
+            repaint_displayed_video_frame(session, source).await;
+            continue;
+        }
         let Some(request) = take_decoded_video_conversion_request() else {
             // Both cooperative lanes poll the bounded queue. A single-waker
             // signal would let one lane replace the other's waiter.
@@ -1281,6 +1360,103 @@ pub(crate) async fn ui4_video_conversion_service_task(worker_slot: u32, lane: u8
             presentation_deadline: None,
         });
         VIDEO_PRESENTATION_WAKE.signal(());
+    }
+}
+
+fn take_paused_video_repaint_request() -> Option<(VideoPlaybackSession, DecodedNv12Source)> {
+    for (slot, state) in VIDEO_SESSIONS.iter().enumerate() {
+        if state.cancelled.load(Ordering::Acquire)
+            || !state.occupied.load(Ordering::Acquire)
+            || state.texture_target.load(Ordering::Acquire) != 0
+        {
+            continue;
+        }
+        let generation = state.generation.load(Ordering::Acquire);
+        let mut conversion = state.conversion.lock();
+        if conversion.repaint_needed
+            && !conversion.repaint_active
+            && (state.paused.load(Ordering::Acquire)
+                || (conversion.queue.is_empty() && conversion.active == 0))
+            && let Some(source) = conversion.displayed_source
+        {
+            conversion.repaint_needed = false;
+            conversion.repaint_active = true;
+            return Some((VideoPlaybackSession { slot, generation }, source));
+        }
+    }
+    None
+}
+
+async fn repaint_displayed_video_frame(session: VideoPlaybackSession, source: DecodedNv12Source) {
+    let request = DecodedVideoConversionRequest {
+        session,
+        generation: 0,
+        order: 0,
+        playback_frame: 0,
+        enqueued_tick: Instant::now().as_ticks(),
+        presentation_ticks: 0,
+        source,
+    };
+    let mut published_frame = None;
+    loop {
+        if session.is_cancelled() {
+            break;
+        }
+        let mut outcome = convert_prepare_decoded_nv12_stream_frame(request).await;
+        if outcome.retry_resize {
+            continue;
+        }
+        let Some(prepared) = outcome.ready.take() else {
+            break;
+        };
+        let still_current = !session.is_cancelled()
+            && session
+                .state()
+                .conversion
+                .lock()
+                .displayed_source
+                .is_some_and(|cur| cur.decode_sequence == source.decode_sequence);
+        if !still_current {
+            discard_prepared_video_frame(prepared);
+            break;
+        }
+        match prepared {
+            PreparedVideoFrame::Window(window) => {
+                let frame = window.stream.frame;
+                let retry = publish_prepared_video_window(request, window, outcome.probe);
+                if retry.retry_resize {
+                    continue;
+                }
+                if retry.published {
+                    published_frame = Some(frame);
+                }
+                break;
+            }
+            PreparedVideoFrame::Texture(texture) => {
+                let _ = crate::r::services::video_service::finish_conversion(texture, false);
+                break;
+            }
+        }
+    }
+    let stale_source = {
+        let state = session.state();
+        let mut conversion = state.conversion.lock();
+        conversion.repaint_active = false;
+        if let Some(frame) = published_frame
+            && conversion
+                .awaiting_latch
+                .is_some_and(|pending| pending.publication.frame != frame)
+        {
+            conversion.awaiting_latch = None;
+        }
+        if session.is_cancelled() {
+            conversion.displayed_source.take()
+        } else {
+            None
+        }
+    };
+    if let Some(source) = stale_source {
+        release_displayed_source(source);
     }
 }
 
@@ -1427,9 +1603,13 @@ fn present_ready_video_conversion(mut ready: ReadyVideoConversion) {
                     });
                     publish_prepared_video_window(request, window, ready.outcome.probe)
                 }
-                PreparedVideoFrame::Texture(texture) => ready.outcome.probe.finish(
-                    crate::r::services::video_service::finish_conversion(texture, true),
-                ),
+                PreparedVideoFrame::Texture(texture) => {
+                    let published = crate::r::services::video_service::finish_conversion(texture, true);
+                    if published {
+                        session.did_publish();
+                    }
+                    ready.outcome.probe.finish(published)
+                }
             };
         }
     }
@@ -1439,7 +1619,7 @@ fn present_ready_video_conversion(mut ready: ReadyVideoConversion) {
         session.state().conversion.lock().queue.push_front(request);
         return;
     }
-    if ready.outcome.published
+    let release_source = if ready.outcome.published
         && let Some(publication) = publication
     {
         let mut conversion = session.state().conversion.lock();
@@ -1463,11 +1643,17 @@ fn present_ready_video_conversion(mut ready: ReadyVideoConversion) {
                     .unwrap_or(Instant::now().as_ticks()),
             });
         }
+        if !session.is_cancelled() {
+            conversion.displayed_source.replace(request.source)
+        } else {
+            Some(request.source)
+        }
+    } else {
+        Some(request.source)
+    };
+    if let Some(source) = release_source {
+        release_displayed_source(source);
     }
-    crate::intel::hw_pic::release_h264_output_surface_slot(
-        request.source.decoder_session_slot,
-        request.source.decoder_surface_slot,
-    );
     ready.outcome.probe.end_to_end_us = video_conversion_ticks_to_micros(
         Instant::now()
             .as_ticks()
@@ -1575,6 +1761,9 @@ fn poll_decoded_video_player_input() {
     for event in take_owner_input_events(VIDEO_OWNER) {
         match event {
             Ui4InputEvent::Pan(event) => pan_video_viewport(event),
+            Ui4InputEvent::Pointer(event) if event.wheel != 0 => {
+                zoom_video_viewport(event.window, event.wheel);
+            }
             Ui4InputEvent::Keyboard(event)
                 if event.event.kind == crate::r::keyboard::KEYBOARD_OUTPUT_KIND_KEY
                     && event.event.key_code == crate::r::keyboard::KEYBOARD_KEY_SPACE
@@ -1582,10 +1771,68 @@ fn poll_decoded_video_player_input() {
             {
                 toggle_video_playback_pause(event.window);
             }
-            // The conversion worker reads the broker's latest placement and
-            // epoch together; coalesced events never stage obsolete extents.
-            Ui4InputEvent::Resize(_) => {}
+            // Queue an immediate repaint for paused sessions; active playback
+            // already converts the next picture against the live placement.
+            Ui4InputEvent::Resize(event) => request_video_resize_repaint(event.window),
             _ => {}
+        }
+    }
+}
+
+fn request_video_resize_repaint(window: WindowId) {
+    for state in &VIDEO_SESSIONS {
+        let matches_window = state
+            .stream
+            .lock()
+            .as_ref()
+            .is_some_and(|stream| stream.window == window);
+        if matches_window {
+            state.conversion.lock().repaint_needed = true;
+            return;
+        }
+    }
+}
+
+fn zoom_video_viewport(window: WindowId, wheel: i16) {
+    let delta = i32::from(wheel.signum());
+    if delta == 0 {
+        return;
+    }
+    for state in &VIDEO_SESSIONS {
+        let changed = {
+            let mut slot = state.stream.lock();
+            let Some(stream) = slot.as_mut() else {
+                continue;
+            };
+            if stream.window != window {
+                continue;
+            }
+            let old_step = stream.zoom_step;
+            let new_step =
+                (i32::from(old_step) + delta).clamp(0, i32::from(VIDEO_ZOOM_MAX_STEP)) as u8;
+            if new_step == old_step {
+                return;
+            }
+            stream.pan_x = zoom_axis_pan(
+                stream.visible_width,
+                stream.frame_width,
+                stream.pan_x,
+                old_step,
+                new_step,
+            );
+            stream.pan_y = zoom_axis_pan(
+                stream.visible_height,
+                stream.frame_height,
+                stream.pan_y,
+                old_step,
+                new_step,
+            );
+            stream.zoom_step = new_step;
+            true
+        };
+        if changed {
+            state.conversion.lock().repaint_needed = true;
+            return;
         }
     }
 }
@@ -1616,42 +1863,56 @@ fn toggle_video_playback_pause(window: WindowId) {
 
 fn pan_video_viewport(event: super::Ui4PanEvent) {
     for state in &VIDEO_SESSIONS {
-        let mut slot = state.stream.lock();
-        let Some(stream) = slot.as_mut() else {
-            continue;
+        let (matched, moved) = {
+            let mut slot = state.stream.lock();
+            let Some(stream) = slot.as_mut() else {
+                continue;
+            };
+            if event.window != stream.window {
+                continue;
+            }
+            let moved = match event.phase {
+                super::Ui4PanPhase::Begin => {
+                    stream.active_pan_source = Some(event.source);
+                    false
+                }
+                super::Ui4PanPhase::Update if stream.active_pan_source == Some(event.source) => {
+                    let max_x = video_zoom_scaled_extent(stream.visible_width, stream.zoom_step)
+                        .saturating_sub(stream.frame_width);
+                    let max_y = video_zoom_scaled_extent(stream.visible_height, stream.zoom_step)
+                        .saturating_sub(stream.frame_height);
+                    let next_x = move_crop_origin(stream.pan_x, event.dx, max_x);
+                    let next_y = move_crop_origin(stream.pan_y, event.dy, max_y);
+                    let changed = next_x != stream.pan_x || next_y != stream.pan_y;
+                    stream.pan_x = next_x;
+                    stream.pan_y = next_y;
+                    changed
+                }
+                super::Ui4PanPhase::End if stream.active_pan_source == Some(event.source) => {
+                    stream.active_pan_source = None;
+                    crate::log_info!(
+                        target: "ui4";
+                        "ui4 video-player pan ended window={} native={}x{} viewport={}x{} crop_origin={},{} zoom_step={}\n",
+                        stream.window.raw(),
+                        stream.visible_width,
+                        stream.visible_height,
+                        stream.frame_width,
+                        stream.frame_height,
+                        stream.pan_x,
+                        stream.pan_y,
+                        stream.zoom_step,
+                    );
+                    false
+                }
+                _ => false,
+            };
+            (true, moved)
         };
-        if event.window != stream.window {
-            continue;
+        if moved {
+            state.conversion.lock().repaint_needed = true;
         }
-        match event.phase {
-            super::Ui4PanPhase::Begin => stream.active_pan_source = Some(event.source),
-            super::Ui4PanPhase::Update if stream.active_pan_source == Some(event.source) => {
-                stream.pan_x = move_crop_origin(
-                    stream.pan_x,
-                    event.dx,
-                    stream.visible_width.saturating_sub(stream.frame_width),
-                );
-                stream.pan_y = move_crop_origin(
-                    stream.pan_y,
-                    event.dy,
-                    stream.visible_height.saturating_sub(stream.frame_height),
-                );
-            }
-            super::Ui4PanPhase::End if stream.active_pan_source == Some(event.source) => {
-                stream.active_pan_source = None;
-                crate::log_info!(
-                    target: "ui4";
-                    "ui4 video-player pan ended window={} native={}x{} viewport={}x{} crop_origin={},{} scaling=none-1to1\n",
-                    stream.window.raw(),
-                    stream.visible_width,
-                    stream.visible_height,
-                    stream.frame_width,
-                    stream.frame_height,
-                    stream.pan_x,
-                    stream.pan_y,
-                );
-            }
-            _ => {}
+        if matched {
+            return;
         }
     }
 }
@@ -1675,12 +1936,14 @@ fn stage_video_resize(
         stream.frame = frame;
         stream.frame_width = placement.width;
         stream.frame_height = placement.height;
-        stream.pan_x = stream
-            .pan_x
-            .min(stream.visible_width.saturating_sub(stream.frame_width));
-        stream.pan_y = stream
-            .pan_y
-            .min(stream.visible_height.saturating_sub(stream.frame_height));
+        stream.pan_x = stream.pan_x.min(
+            video_zoom_scaled_extent(stream.visible_width, stream.zoom_step)
+                .saturating_sub(stream.frame_width),
+        );
+        stream.pan_y = stream.pan_y.min(
+            video_zoom_scaled_extent(stream.visible_height, stream.zoom_step)
+                .saturating_sub(stream.frame_height),
+        );
     }
     Ok((replacement, placement, epoch))
 }
@@ -1702,21 +1965,23 @@ fn publish_video_conversion(
             DamageRect::FULL,
         )?;
         // Retirement waits for any other conversion lease and SURFLIVE.
-        // Preserve pan input that arrived while the GPU was converting.
+        // Preserve pan and zoom input that arrived while the GPU was converting.
         replacement.0 = Some(live.frame);
         live.frame = rendered.frame;
         live.frame_width = rendered.frame_width;
         live.frame_height = rendered.frame_height;
-        live.pan_x = live
-            .pan_x
-            .min(live.visible_width.saturating_sub(live.frame_width));
-        live.pan_y = live
-            .pan_y
-            .min(live.visible_height.saturating_sub(live.frame_height));
+        live.pan_x = live.pan_x.min(
+            video_zoom_scaled_extent(live.visible_width, live.zoom_step)
+                .saturating_sub(live.frame_width),
+        );
+        live.pan_y = live.pan_y.min(
+            video_zoom_scaled_extent(live.visible_height, live.zoom_step)
+                .saturating_sub(live.frame_height),
+        );
         Ok(serial)
-    } else if live.frame != rendered.frame {
-        // The preceding lane committed a replacement while this lane
-        // rendered. Reconvert this same pinned picture into the live frame.
+    } else if live.frame != rendered.frame || live.zoom_step != rendered.zoom_step {
+        // The preceding lane committed a replacement or zoom changed while this
+        // lane rendered. Reconvert this exact pinned picture against live state.
         Err(super::WindowBrokerError::StaleResize)
     } else {
         publish_window_frame(VIDEO_OWNER, rendered.window, DamageRect::FULL)
@@ -1802,18 +2067,20 @@ async fn convert_prepare_decoded_nv12_stream_frame(
         Ok(staged) => staged,
         Err(_) => return probe.finish(false),
     };
-    let Some(layout) = native_viewport_layout(
+    let Some(zoom_layout) = zoomed_viewport_layout(
         stream.visible_width,
         stream.visible_height,
         stream.frame_width,
         stream.frame_height,
         stream.pan_x,
         stream.pan_y,
+        stream.zoom_step,
     ) else {
         probe.bind_layout_us =
             video_conversion_ticks_to_micros(bind_layout_started.elapsed().as_ticks());
         return probe.finish(false);
     };
+    let layout = zoom_layout.native;
     probe.bind_layout_us =
         video_conversion_ticks_to_micros(bind_layout_started.elapsed().as_ticks());
 
@@ -1984,6 +2251,9 @@ async fn convert_prepare_decoded_nv12_stream_frame(
             layout.source_y,
             source.video_full_range,
             source.matrix_coefficients,
+            zoom_layout.zoom_mode,
+            zoom_layout.sub_x,
+            zoom_layout.sub_y,
         ) {
             Ok(submission) => break submission,
             Err(crate::intel::gpgpu::Ui4CompositorSubmitError::Busy)
@@ -2202,6 +2472,7 @@ fn bind_decoded_source_stream(
             stream.visible_width = spec.visible_width;
             stream.visible_height = spec.visible_height;
             if source_changed {
+                stream.zoom_step = VIDEO_ZOOM_DEFAULT_STEP;
                 stream.pan_x = centered_crop_origin(spec.visible_width, stream.frame_width);
                 stream.pan_y = centered_crop_origin(spec.visible_height, stream.frame_height);
                 let layout = native_viewport_layout(
@@ -2244,6 +2515,14 @@ pub(crate) fn stop_decoded_nv12_stream(session: VideoPlaybackSession, reason: &s
     let Some(reserved) = session.cancel_current() else {
         return false;
     };
+    let stale_source = {
+        let mut conversion = session.state().conversion.lock();
+        conversion.repaint_needed = false;
+        conversion.displayed_source.take()
+    };
+    if let Some(source) = stale_source {
+        release_displayed_source(source);
+    }
     let stream = {
         let state = session.state();
         let mut stream = state.stream.lock();
@@ -2383,6 +2662,7 @@ fn create_stream(
         frame_height,
         pan_x,
         pan_y,
+        zoom_step: VIDEO_ZOOM_DEFAULT_STEP,
         active_pan_source: None,
     })
 }
@@ -2406,6 +2686,120 @@ const fn centered_crop_origin(source_extent: u32, viewport_extent: u32) -> u32 {
     source_extent.saturating_sub(viewport_extent) / 2
 }
 
+const fn video_zoom_scaled_extent(visible_extent: u32, zoom_step: u8) -> u32 {
+    match zoom_step {
+        0 => {
+            let half = visible_extent / 2;
+            if half == 0 { 1 } else { half }
+        }
+        1 => visible_extent,
+        2 => visible_extent.saturating_mul(2),
+        3 => visible_extent.saturating_mul(4),
+        _ => visible_extent.saturating_mul(8),
+    }
+}
+
+const fn video_zoom_ratio(zoom_step: u8) -> (u64, u64) {
+    match zoom_step {
+        0 => (1, 2),
+        1 => (1, 1),
+        2 => (2, 1),
+        3 => (4, 1),
+        _ => (8, 1),
+    }
+}
+
+const fn video_zoom_shader_mode(zoom_step: u8) -> u8 {
+    match zoom_step {
+        0 => 1,
+        1 => 0,
+        2..=4 => zoom_step,
+        _ => 0,
+    }
+}
+
+fn zoom_axis_pan(
+    visible_extent: u32,
+    viewport_extent: u32,
+    old_pan: u32,
+    old_step: u8,
+    new_step: u8,
+) -> u32 {
+    let old_scaled = video_zoom_scaled_extent(visible_extent, old_step);
+    let new_scaled = video_zoom_scaled_extent(visible_extent, new_step);
+    let old_clamped = old_pan.min(old_scaled.saturating_sub(viewport_extent));
+    let old_center = if old_scaled > viewport_extent {
+        u64::from(old_clamped) + u64::from(viewport_extent) / 2
+    } else {
+        u64::from(old_scaled) / 2
+    };
+    let (old_num, old_den) = video_zoom_ratio(old_step);
+    let (new_num, new_den) = video_zoom_ratio(new_step);
+    let new_center = old_center
+        .saturating_mul(new_num)
+        .saturating_mul(old_den)
+        / (old_num * new_den);
+    new_center
+        .saturating_sub(u64::from(viewport_extent) / 2)
+        .min(u64::from(new_scaled.saturating_sub(viewport_extent))) as u32
+}
+
+fn zoomed_viewport_layout(
+    source_width: u32,
+    source_height: u32,
+    destination_width: u32,
+    destination_height: u32,
+    pan_x: u32,
+    pan_y: u32,
+    zoom_step: u8,
+) -> Option<ZoomedViewportLayout> {
+    if source_width == 0 || source_height == 0 || destination_width == 0 || destination_height == 0
+    {
+        return None;
+    }
+    let scaled_width = video_zoom_scaled_extent(source_width, zoom_step);
+    let scaled_height = video_zoom_scaled_extent(source_height, zoom_step);
+    let clamped_pan_x = pan_x.min(scaled_width.saturating_sub(destination_width));
+    let clamped_pan_y = pan_y.min(scaled_height.saturating_sub(destination_height));
+    let (src_x, sub_x) = match zoom_step {
+        0 => (clamped_pan_x << 1, 0),
+        1 => (clamped_pan_x, 0),
+        2..=4 => {
+            let shift = u32::from(zoom_step - 1);
+            (
+                clamped_pan_x >> shift,
+                (clamped_pan_x & ((1u32 << shift) - 1)) as u8,
+            )
+        }
+        _ => (clamped_pan_x, 0),
+    };
+    let (src_y, sub_y) = match zoom_step {
+        0 => (clamped_pan_y << 1, 0),
+        1 => (clamped_pan_y, 0),
+        2..=4 => {
+            let shift = u32::from(zoom_step - 1);
+            (
+                clamped_pan_y >> shift,
+                (clamped_pan_y & ((1u32 << shift) - 1)) as u8,
+            )
+        }
+        _ => (clamped_pan_y, 0),
+    };
+    Some(ZoomedViewportLayout {
+        native: NativeViewportLayout {
+            source_x: src_x,
+            source_y: src_y,
+            destination_x: destination_width.saturating_sub(scaled_width) / 2,
+            destination_y: destination_height.saturating_sub(scaled_height) / 2,
+            width: scaled_width.min(destination_width),
+            height: scaled_height.min(destination_height),
+        },
+        zoom_mode: video_zoom_shader_mode(zoom_step),
+        sub_x,
+        sub_y,
+    })
+}
+
 /// Map native pixels into an equally-sized destination rectangle. A smaller
 /// viewport selects a movable source crop; a larger viewport centers the whole
 /// native picture and leaves the surrounding initialized pixels as letterbox.
@@ -2417,18 +2811,16 @@ fn native_viewport_layout(
     pan_x: u32,
     pan_y: u32,
 ) -> Option<NativeViewportLayout> {
-    if source_width == 0 || source_height == 0 || destination_width == 0 || destination_height == 0
-    {
-        return None;
-    }
-    Some(NativeViewportLayout {
-        source_x: pan_x.min(source_width.saturating_sub(destination_width)),
-        source_y: pan_y.min(source_height.saturating_sub(destination_height)),
-        destination_x: destination_width.saturating_sub(source_width) / 2,
-        destination_y: destination_height.saturating_sub(source_height) / 2,
-        width: source_width.min(destination_width),
-        height: source_height.min(destination_height),
-    })
+    zoomed_viewport_layout(
+        source_width,
+        source_height,
+        destination_width,
+        destination_height,
+        pan_x,
+        pan_y,
+        VIDEO_ZOOM_DEFAULT_STEP,
+    )
+    .map(|layout| layout.native)
 }
 
 fn valid_source(source: DecodedNv12Source) -> bool {

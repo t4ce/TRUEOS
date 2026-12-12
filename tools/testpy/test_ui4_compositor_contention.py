@@ -73,6 +73,7 @@ fn direct_rcs_now_tick()->u64{0}
 '''
 production = '\n'.join([
     function('gpu_ranges_overlap'),
+    function('ui4_video_source_region_valid'),
     admission('queue_ui4_blueprint_alpha_rects', '    let dev ='),
     admission('queue_ui4_video_frame_nv12_tile64_to_rgba8', '    let source_gpu ='),
     admission('poll_ui4_compositor_submission', '    let Some(shared_state) ='),
@@ -102,7 +103,7 @@ fn held_by_peer<T:Send+'static>(call:impl FnOnce()->T+Send+'static)->T {
  assert!(UI4_COMPOSITOR_RUNTIME.lock().pending.is_empty());
 }
 #[test]fn video_queue_returns_busy_without_waiting_for_peer_preparation(){
- reset();assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,128,128,0,0,false,1)),Err(Ui4CompositorSubmitError::Busy));
+ reset();assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,128,128,0,0,false,1,0,0,0)),Err(Ui4CompositorSubmitError::Busy));
  assert!(UI4_COMPOSITOR_RUNTIME.lock().pending.is_empty());
 }
 #[test]fn contention_preserves_exact_pending_submission_and_mints_no_release(){
@@ -126,7 +127,9 @@ fn held_by_peer<T:Send+'static>(call:impl FnOnce()->T+Send+'static)->T {
 }
 #[test]fn invalid_inputs_are_rejected_without_runtime_admission(){
  reset();assert_eq!(held_by_peer(||queue_ui4_blueprint_alpha_rects(rgba(0x100000),rgba(0x200000),&[])),Err(Ui4CompositorSubmitError::InvalidWorklist));
- assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,129,128,0,0,false,1)),Err(Ui4CompositorSubmitError::InvalidWorklist));
+ assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,129,128,0,0,false,1,0,0,0)),Err(Ui4CompositorSubmitError::InvalidWorklist));
+ assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,128,128,0,0,false,1,5,0,0)),Err(Ui4CompositorSubmitError::InvalidWorklist));
+ assert_eq!(held_by_peer(||queue_ui4_video_frame_nv12_tile64_to_rgba8(nv12(),rgba(0x200000),0,0,128,128,0,0,false,1,2,2,0)),Err(Ui4CompositorSubmitError::InvalidWorklist));
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ui4-contention-') as directory:

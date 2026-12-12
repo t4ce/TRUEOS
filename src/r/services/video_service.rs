@@ -424,6 +424,9 @@ async fn convert_into(
             0,
             source.video_full_range,
             source.matrix_coefficients,
+            0,
+            0,
+            0,
         ) {
             Ok(submission) => break submission,
             Err(crate::intel::gpgpu::Ui4CompositorSubmitError::Busy) => pause().await,
@@ -503,6 +506,7 @@ pub async fn worker_task() {
             if session.is_cancelled() {
                 break;
             }
+            session.reset_audio_published();
             let result = if let Some((url, caller)) = url.as_ref() {
                 // The session's texture target routes the existing URL decoder
                 // into this owner's texture ring instead of a Shell2 window.
