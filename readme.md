@@ -25,6 +25,8 @@ TRUEOS is a research and engineering tool for developers and hobbyists. Tech ent
 >
 > This tool is built for constructive work. Please use it with care and for the benefit of others.
 
+Most of the Time if there is any questions i am just available for a chat at https://discord.gg/cAAUVRuu
+
 ### Codex sign-in and workspace protection
 
 Codex sign-in is available in the current build with a specific protection already active: TRUEOSFS access keys. When Codex's private workspace is first provisioned, TRUEOS creates a unique key and saves its ownership relation persistently. That key protects the workspace across launches, including Codex's internal session files.
