@@ -9,11 +9,12 @@ use v::vhttp_srv;
 use v::vnet as api;
 
 use crate::disc::block::DeviceHandle;
+use crate::r::fs::content_type_boundary::{mime_or_octet_stream, verify_named_bytes};
 use crate::r::fs::trueosfs::authorized::{self as public_fs, Actor};
-use crate::r::fs::content_type_boundary::{
-    IngressTypeError, mime_or_octet_stream, verify_named_bytes,
-};
 use crate::r::net::{VNet, ports};
+
+#[path = "http_trueosfs_upload.rs"]
+mod upload;
 
 #[inline]
 fn tsc_now() -> u64 {
@@ -62,10 +63,9 @@ impl HttpPerf {
     }
 }
 
-const MIB: usize = 1024 * 1024;
 const HTTP_TRUEOSFS_MAX_ENTRIES: usize = 1024;
-// Allow a 2 GiB upload plus room for the HTTP request line and headers.
-const HTTP_TRUEOSFS_MAX_REQUEST_BYTES: usize = 2 * 1024 * MIB + 64 * 1024;
+const HTTP_TRUEOSFS_MAX_HEADER_BYTES: usize = 64 * 1024;
+const HTTP_TRUEOSFS_UPLOAD_IDLE_TIMEOUT_MS: u64 = 60_000;
 // Keep a bounded TX backlog (~half of TCP_TX_BUF_BYTES = 1 MiB) paced by
 // smoltcp TCP Reno + TcpSent acceptance-credit events instead of fixed sleeps.
 const HTTP_TRUEOSFS_STREAM_MAX_BYTES: usize = 256 * 1024;
@@ -130,9 +130,12 @@ fn http_trueosfs_open_endpoint(dev_idx: usize) -> Option<HttpTrueosfsEndpoint> {
     }
     Some(HttpTrueosfsEndpoint {
         vnet,
-        server: vhttp_srv::HttpServer::new(
+        server: vhttp_srv::HttpServer::with_streaming_limits(
             ports::HTTP_TRUEOSFS_TCP_PORT,
-            HTTP_TRUEOSFS_MAX_REQUEST_BYTES,
+            HTTP_TRUEOSFS_MAX_HEADER_BYTES,
+            upload::HTTP_UPLOAD_SEGMENT_BYTES,
+            upload::HTTP_UPLOAD_SOFTCAP_BYTES,
+            upload::HTTP_UPLOAD_RAM_BUDGET_BYTES,
         ),
         listener_ready: false,
         dev_idx,
@@ -344,9 +347,16 @@ fn http_stream_drain_events(
                     b"bad request\n",
                 );
             }
-            vhttp_srv::HttpServerEvent::RequestReady { handle, .. } => {
+            vhttp_srv::HttpServerEvent::ServerBusy { handle }
+            | vhttp_srv::HttpServerEvent::RequestReady { handle, .. } => {
                 http_submit_busy_response(vnet, server, handle);
             }
+            vhttp_srv::HttpServerEvent::StreamStart { handle, .. }
+            | vhttp_srv::HttpServerEvent::StreamData { handle, .. } => {
+                server.abort_stream(handle);
+                http_submit_busy_response(vnet, server, handle);
+            }
+            vhttp_srv::HttpServerEvent::StreamAborted { .. } => {}
         }
     }
     true
@@ -580,57 +590,6 @@ struct HttpResponsePlan {
     body: HttpBodyPlan,
 }
 
-struct PendingBlobUpload {
-    token: u64,
-    disk: DeviceHandle,
-    path: String,
-    request: vhttp_srv::HttpRequest,
-}
-
-impl PendingBlobUpload {
-    fn body_bytes(&self) -> &[u8] {
-        self.request.body_bytes()
-    }
-}
-
-fn http_next_blob_token(next: &mut u64) -> u64 {
-    let token = (*next).max(1);
-    *next = token.wrapping_add(1).max(1);
-    token
-}
-
-fn http_stage_blob_upload(pending: &mut Vec<PendingBlobUpload>, upload: PendingBlobUpload) {
-    let upload_bytes = upload.body_bytes().len();
-    let mut retained_bytes = pending
-        .iter()
-        .fold(0usize, |total, item| total.saturating_add(item.body_bytes().len()));
-
-    // Never retain more rejected bodies than one maximum-sized HTTP request.
-    // Old offers are discarded first, keeping memory bounded even if a browser
-    // is closed while its confirmation dialog is open.
-    while !pending.is_empty()
-        && (pending.len() >= 8
-            || retained_bytes.saturating_add(upload_bytes) > HTTP_TRUEOSFS_MAX_REQUEST_BYTES)
-    {
-        let evicted = pending.remove(0);
-        retained_bytes = retained_bytes.saturating_sub(evicted.body_bytes().len());
-        crate::log!(
-            "http-trueosfs: discarded pending blob token={} path={} bytes={} reason=capacity\n",
-            evicted.token,
-            evicted.path,
-            evicted.body_bytes().len(),
-        );
-    }
-    pending.push(upload);
-}
-
-fn http_blob_offer_response(mut response: HttpResponsePlan, token: u64) -> HttpResponsePlan {
-    response
-        .extra_headers
-        .push_str(format!("X-TRUEOSFS-Blob-Token: {}\r\n", token).as_str());
-    response
-}
-
 fn http_plain_response(status: &'static str, msg: &'static str) -> HttpResponsePlan {
     let body = msg.as_bytes().to_vec();
     HttpResponsePlan {
@@ -700,21 +659,21 @@ async fn http_heal_request(body: &[u8]) -> HttpResponsePlan {
     }
 }
 
-fn http_upload_content_type(
+fn http_parse_explicit_blob_override(
     target: &str,
     name: &str,
-    bytes: &[u8],
-) -> Result<(infer::ContentTypeId, bool), HttpResponsePlan> {
+    byte_len: u64,
+) -> Result<bool, HttpResponsePlan> {
     if let Some(raw) = vhttp_srv::query_param(target, "content") {
         if raw.eq_ignore_ascii_case("blob") {
             crate::log_important!(
                 target: "storage";
                 "http-trueosfs: content-admission decision=explicit-blob name={} bytes={} type={}\n",
                 name,
-                bytes.len(),
+                byte_len,
                 infer::ContentTypeId::BLOB.raw(),
             );
-            return Ok((infer::ContentTypeId::BLOB, true));
+            return Ok(true);
         }
         crate::r::fs::trueosfs::record_type_reject(
             crate::r::fs::trueosfs::ContentIdentityRejectReason::Other,
@@ -724,49 +683,805 @@ fn http_upload_content_type(
             "unsupported content override\n",
         ));
     }
+    Ok(false)
+}
+
+fn http_upload_content_type(
+    target: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<infer::ContentTypeId, HttpResponsePlan> {
+    if http_parse_explicit_blob_override(target, name, bytes.len() as u64)? {
+        return Ok(infer::ContentTypeId::BLOB);
+    }
 
     match verify_named_bytes(name, bytes) {
-        Ok(content_type) => Ok((content_type, false)),
-        Err(IngressTypeError::MissingExtension | IngressTypeError::UnsupportedExtension) => {
-            crate::r::fs::trueosfs::record_type_reject(
-                crate::r::fs::trueosfs::ContentIdentityRejectReason::UnsupportedIngress,
-            );
+        Ok(content_type) => Ok(content_type),
+        Err(_) => {
             crate::log_important!(
                 target: "storage";
-                "http-trueosfs: content-admission decision=reject-unsupported name={} bytes={}\n",
+                "http-trueosfs: content-admission decision=default-blob name={} bytes={} type={}\n",
                 name,
                 bytes.len(),
+                infer::ContentTypeId::BLOB.raw(),
             );
-            Err(http_plain_response(
-                "HTTP/1.1 415 Unsupported Media Type\r\n",
-                "unsupported or missing file type; choose Store as Blob to preserve opaque bytes\n",
-            ))
-        }
-        Err(IngressTypeError::Mismatch { expected, observed }) => {
-            crate::r::fs::trueosfs::record_type_reject(
-                crate::r::fs::trueosfs::ContentIdentityRejectReason::EvidenceMismatch,
-            );
-            let observed_raw = observed.map(infer::ContentTypeId::raw);
-            crate::log_important!(
-                target: "storage";
-                "http-trueosfs: content-admission decision=reject-mismatch name={} bytes={} expected={} observed={:?}\n",
-                name,
-                bytes.len(),
-                expected.raw(),
-                observed_raw,
-            );
-            Err(http_owned_plain_response(
-                "HTTP/1.1 409 Conflict\r\n",
-                format!(
-                    "content type mismatch: expected={} observed={}\n",
-                    expected.raw(),
-                    observed_raw
-                        .map(|raw| raw.to_string())
-                        .unwrap_or_else(|| "none".to_string()),
-                ),
-            ))
+            Ok(infer::ContentTypeId::BLOB)
         }
     }
+}
+
+async fn http_post_commit_bookkeeping(
+    disk: DeviceHandle,
+    full_path: &str,
+    content_type: infer::ContentTypeId,
+) {
+    if content_type == infer::ContentTypeId::BLOB {
+        crate::r::fs::trueosfs::record_explicit_blob_import();
+    }
+    if http_is_runnable_root_artifact(full_path) {
+        let stamp_path = http_root_artifact_timestamp_path(full_path);
+        let mut stamp = http_current_timestamp_label();
+        stamp.push('\n');
+        let _ = public_fs::write(
+            Actor::Public,
+            disk,
+            stamp_path.as_str(),
+            stamp.as_bytes(),
+            infer::ContentTypeId::UTF8_TEXT,
+            false,
+        )
+        .await;
+    }
+}
+
+async fn http_remove_parts_on_disk(disk: DeviceHandle, part_paths: &[String]) {
+    for part in part_paths {
+        let _ = public_fs::remove(
+            Actor::Public,
+            disk,
+            part.as_str(),
+            Some(crate::r::fs::trueosfs::NodeKind::File),
+        )
+        .await;
+    }
+}
+
+async fn http_remove_stale_parts(
+    roots: &[crate::r::fs::trueosfs::RootInfo],
+    stale_parts: &[(u32, String)],
+) {
+    for (root_raw, part_path) in stale_parts {
+        if let Some(root) = roots.iter().find(|r| r.disk_id.raw() == *root_raw)
+            && let Some(disk) = crate::disc::block::device_handle(root.disk_id)
+        {
+            let _ = public_fs::remove(
+                Actor::Public,
+                disk,
+                part_path.as_str(),
+                Some(crate::r::fs::trueosfs::NodeKind::File),
+            )
+            .await;
+        }
+    }
+}
+
+async fn http_validate_resume_request(
+    target: &str,
+    body_len: u64,
+    roots: &[crate::r::fs::trueosfs::RootInfo],
+    upload_mgr: &mut upload::UploadManager,
+) -> Result<(DeviceHandle, upload::ResumePlan), HttpResponsePlan> {
+    let Some(id) = vhttp_srv::query_param(target, "id").and_then(|v| v.parse::<u64>().ok()) else {
+        return Err(http_plain_response("HTTP/1.1 400 Bad Request\r\n", "missing upload id\n"));
+    };
+    let Some(offset) = vhttp_srv::query_param(target, "offset").and_then(|v| v.parse::<u64>().ok()) else {
+        return Err(http_plain_response("HTTP/1.1 400 Bad Request\r\n", "missing resume offset\n"));
+    };
+    let Some(total) = vhttp_srv::query_param(target, "total").and_then(|v| v.parse::<u64>().ok()) else {
+        return Err(http_plain_response("HTTP/1.1 400 Bad Request\r\n", "missing total length\n"));
+    };
+    let Some(sha_hex) = vhttp_srv::query_param(target, "sha256") else {
+        return Err(http_plain_response("HTTP/1.1 400 Bad Request\r\n", "missing resume sha256\n"));
+    };
+
+    let plan = match upload_mgr.prepare_resume(id, offset, total, sha_hex) {
+        Ok(plan) => plan,
+        Err(upload::ResumeError::Busy) => {
+            return Err(http_plain_response("HTTP/1.1 503 Service Unavailable\r\n", "upload busy\n"));
+        }
+        Err(upload::ResumeError::NotFound) => {
+            return Err(http_plain_response("HTTP/1.1 404 Not Found\r\n", "unknown partial upload\n"));
+        }
+        Err(upload::ResumeError::AlreadyActive) => {
+            return Err(http_plain_response("HTTP/1.1 409 Conflict\r\n", "upload already active\n"));
+        }
+        Err(upload::ResumeError::OffsetOrSizeMismatch) => {
+            return Err(http_plain_response(
+                "HTTP/1.1 409 Conflict\r\n",
+                "resume offset or total size mismatch\n",
+            ));
+        }
+        Err(upload::ResumeError::BadHashFormat) => {
+            return Err(http_plain_response("HTTP/1.1 400 Bad Request\r\n", "invalid sha256 hex\n"));
+        }
+        Err(upload::ResumeError::HashMismatch) => {
+            return Err(http_plain_response(
+                "HTTP/1.1 409 Conflict\r\n",
+                "resume sha256 mismatch: selected file does not match partial upload\n",
+            ));
+        }
+    };
+
+    if body_len != plan.remaining_bytes {
+        upload_mgr.interrupt_upload(plan.id, http_current_timestamp_label());
+        return Err(http_plain_response(
+            "HTTP/1.1 400 Bad Request\r\n",
+            "resume body length mismatch\n",
+        ));
+    }
+
+    let Some(root) = roots.iter().find(|r| r.disk_id.raw() == plan.root_raw) else {
+        upload_mgr.interrupt_upload(plan.id, http_current_timestamp_label());
+        return Err(http_plain_response("HTTP/1.1 404 Not Found\r\n", "unknown root\n"));
+    };
+    let Some(disk) = crate::disc::block::device_handle(root.disk_id) else {
+        upload_mgr.interrupt_upload(plan.id, http_current_timestamp_label());
+        return Err(http_plain_response(
+            "HTTP/1.1 503 Service Unavailable\r\n",
+            "root unavailable\n",
+        ));
+    };
+
+    for part_path in plan.part_paths.iter() {
+        match public_fs::node_info(Actor::Public, disk, part_path.as_str()).await {
+            Ok(Some(info))
+                if info.kind == crate::r::fs::trueosfs::NodeKind::File
+                    && info.data_len == upload::HTTP_UPLOAD_SEGMENT_BYTES as u64 => {}
+            _ => {
+                upload_mgr.interrupt_upload(plan.id, http_current_timestamp_label());
+                return Err(http_plain_response(
+                    "HTTP/1.1 409 Conflict\r\n",
+                    "partial upload segment missing on disk; forget and re-upload\n",
+                ));
+            }
+        }
+    }
+
+    crate::log_important!(
+        target: "storage";
+        "http-trueosfs: resuming partial upload id={} path={} completed_parts={} remaining={} total={}\n",
+        plan.id,
+        plan.path,
+        plan.completed_segments,
+        plan.remaining_bytes,
+        plan.total_bytes,
+    );
+    Ok((disk, plan))
+}
+
+async fn http_assemble_segmented_file(
+    disk: DeviceHandle,
+    upload_id: u64,
+    tail_bytes: &[u8],
+    upload_mgr: &mut upload::UploadManager,
+) -> HttpResponsePlan {
+    let Some((full_path, total_bytes, content_type, part_paths)) =
+        upload_mgr.inspect_final_assembly(upload_id, tail_bytes)
+    else {
+        return http_plain_response("HTTP/1.1 500 Internal Server Error\r\n", "missing upload record\n");
+    };
+
+    // Pin immutable read handles for every committed 256 MiB part file BEFORE
+    // acquiring the root write lease via `write_begin`, avoiding lease recursion.
+    let mut part_handles = Vec::with_capacity(part_paths.len());
+    for part_path in part_paths.iter() {
+        match public_fs::open_read(Actor::Public, disk, part_path.as_str()).await {
+            Ok(Some(read_handle))
+                if read_handle.data_len() == upload::HTTP_UPLOAD_SEGMENT_BYTES as u64 =>
+            {
+                part_handles.push(read_handle);
+            }
+            Ok(_) => {
+                upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                return http_plain_response(
+                    "HTTP/1.1 409 Conflict\r\n",
+                    "partial upload segment missing during assembly\n",
+                );
+            }
+            Err(crate::disc::block::Error::PermissionDenied) => {
+                upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                return http_plain_response("HTTP/1.1 403 Forbidden\r\n", "access denied\n");
+            }
+            Err(_) => {
+                upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                return http_plain_response("HTTP/1.1 500 Internal Server Error\r\n", "part read error\n");
+            }
+        }
+    }
+
+    let stream_handle = match public_fs::write_begin(
+        Actor::Public,
+        disk,
+        full_path.as_str(),
+        total_bytes,
+        content_type,
+        false,
+    )
+    .await
+    {
+        Ok(Some(handle)) => handle,
+        Ok(None) => {
+            upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            return http_plain_response("HTTP/1.1 507 Insufficient Storage\r\n", "upload failed\n");
+        }
+        Err(crate::disc::block::Error::PermissionDenied) => {
+            upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            return http_plain_response("HTTP/1.1 403 Forbidden\r\n", "access denied\n");
+        }
+        Err(_) => {
+            upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            return http_plain_response("HTTP/1.1 500 Internal Server Error\r\n", "upload error\n");
+        }
+    };
+
+    let copy_chunk_bytes = http_stream_chunk_bytes(disk);
+    let mut copy_buf = vec![0u8; copy_chunk_bytes];
+    for read_handle in part_handles {
+        let part_len = read_handle.data_len();
+        let mut off = 0u64;
+        while off < part_len {
+            let want = core::cmp::min(copy_buf.len() as u64, part_len - off) as usize;
+            let got = match crate::r::fs::trueosfs::file_read_handle_range_async(
+                read_handle,
+                off,
+                &mut copy_buf[..want],
+            )
+            .await
+            {
+                Ok(Some(n)) if n > 0 => n,
+                _ => {
+                    let _ = crate::r::fs::trueosfs::file_write_abort_async(stream_handle).await;
+                    upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                    return http_plain_response(
+                        "HTTP/1.1 500 Internal Server Error\r\n",
+                        "segment read error\n",
+                    );
+                }
+            };
+            if crate::r::fs::trueosfs::file_write_chunk_async(stream_handle, &copy_buf[..got])
+                .await
+                .is_err()
+            {
+                let _ = crate::r::fs::trueosfs::file_write_abort_async(stream_handle).await;
+                upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                return http_plain_response(
+                    "HTTP/1.1 500 Internal Server Error\r\n",
+                    "assembly write error\n",
+                );
+            }
+            off = off.saturating_add(got as u64);
+        }
+    }
+    drop(copy_buf);
+
+    for chunk in tail_bytes.chunks(64 * 1024) {
+        if crate::r::fs::trueosfs::file_write_chunk_async(stream_handle, chunk)
+            .await
+            .is_err()
+        {
+            let _ = crate::r::fs::trueosfs::file_write_abort_async(stream_handle).await;
+            upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            return http_plain_response("HTTP/1.1 500 Internal Server Error\r\n", "tail write error\n");
+        }
+    }
+
+    if crate::r::fs::trueosfs::file_write_finish_async(stream_handle)
+        .await
+        .is_err()
+    {
+        let _ = crate::r::fs::trueosfs::file_write_abort_async(stream_handle).await;
+        upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+        return http_plain_response("HTTP/1.1 500 Internal Server Error\r\n", "upload finish error\n");
+    }
+
+    if let Some(parts_to_remove) = upload_mgr.complete_upload(upload_id) {
+        http_remove_parts_on_disk(disk, &parts_to_remove).await;
+    }
+    http_post_commit_bookkeeping(disk, full_path.as_str(), content_type).await;
+    crate::log_important!(
+        target: "storage";
+        "http-trueosfs: segmented-upload assembled id={} path={} bytes={} parts={} type={}\n",
+        upload_id,
+        full_path,
+        total_bytes,
+        part_paths.len(),
+        content_type.raw(),
+    );
+    http_plain_response("HTTP/1.1 200 OK\r\n", "upload ok\n")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn http_drain_upload_events(
+    endpoint: &mut HttpTrueosfsEndpoint,
+    active: api::NetHandle,
+    recv_buf: &mut Vec<u8>,
+    target_cap: usize,
+    spill: &mut Vec<u8>,
+    total_received: &mut u64,
+    stream_done: &mut bool,
+    stream_aborted: &mut bool,
+    closed_by_peer: &mut bool,
+) -> bool {
+    http_poll_listener(&endpoint.vnet, &mut endpoint.server);
+    if !spill.is_empty() && recv_buf.len() < target_cap {
+        let room = target_cap - recv_buf.len();
+        let take = room.min(spill.len());
+        recv_buf.extend_from_slice(&spill[..take]);
+        spill.drain(..take);
+    }
+    if recv_buf.len() >= target_cap || *stream_done || *stream_aborted {
+        return false;
+    }
+
+    let mut progressed = false;
+    const MAX_DRAIN: usize = 128;
+    for _ in 0..MAX_DRAIN {
+        if recv_buf.len() >= target_cap || *stream_done || *stream_aborted {
+            break;
+        }
+        let Some(ev) = endpoint.vnet.pop_event() else {
+            break;
+        };
+        progressed = true;
+        if !endpoint.listener_ready
+            && let api::Event::Opened {
+                kind: api::SocketKind::Tcp,
+                ..
+            } = ev
+        {
+            endpoint.listener_ready = true;
+            crate::r::readiness::set(crate::r::readiness::HTTP_TRUEOSFS_LISTENING);
+        }
+        let active_closed = matches!(ev, api::Event::Closed { handle } if handle == active);
+        let active_eof = matches!(ev, api::Event::TcpReadClosed { handle } if handle == active);
+
+        match endpoint.server.on_event(ev) {
+            vhttp_srv::HttpServerEvent::None => {}
+            vhttp_srv::HttpServerEvent::Submit(cmd) => {
+                http_submit_server_command(&endpoint.vnet, &mut endpoint.server, cmd);
+            }
+            vhttp_srv::HttpServerEvent::Error(msg) => {
+                crate::log!("http-trueosfs: error {}\n", msg);
+            }
+            vhttp_srv::HttpServerEvent::StreamData { handle, data, done } if handle == active => {
+                let slice = data.as_slice();
+                *total_received = total_received.saturating_add(slice.len() as u64);
+                let room = target_cap.saturating_sub(recv_buf.len());
+                let take = room.min(slice.len());
+                if take > 0 {
+                    recv_buf.extend_from_slice(&slice[..take]);
+                }
+                if take < slice.len() {
+                    spill.extend_from_slice(&slice[take..]);
+                }
+                if done {
+                    *stream_done = true;
+                }
+            }
+            vhttp_srv::HttpServerEvent::StreamAborted { handle } if handle == active => {
+                *stream_aborted = true;
+            }
+            vhttp_srv::HttpServerEvent::RequestTooLarge { handle } => {
+                http_submit_error_response(
+                    &endpoint.vnet,
+                    &mut endpoint.server,
+                    handle,
+                    "HTTP/1.1 413 Payload Too Large\r\n",
+                    b"request too large\n",
+                );
+            }
+            vhttp_srv::HttpServerEvent::BadRequest { handle } => {
+                http_submit_error_response(
+                    &endpoint.vnet,
+                    &mut endpoint.server,
+                    handle,
+                    "HTTP/1.1 400 Bad Request\r\n",
+                    b"bad request\n",
+                );
+            }
+            vhttp_srv::HttpServerEvent::ServerBusy { handle }
+            | vhttp_srv::HttpServerEvent::RequestReady { handle, .. } => {
+                http_submit_busy_response(&endpoint.vnet, &mut endpoint.server, handle);
+            }
+            vhttp_srv::HttpServerEvent::StreamStart { handle, .. }
+            | vhttp_srv::HttpServerEvent::StreamData { handle, .. } => {
+                endpoint.server.abort_stream(handle);
+                http_submit_busy_response(&endpoint.vnet, &mut endpoint.server, handle);
+            }
+            vhttp_srv::HttpServerEvent::StreamAborted { .. } => {}
+        }
+
+        if active_closed {
+            *closed_by_peer = true;
+            if !*stream_done {
+                *stream_aborted = true;
+            }
+        } else if active_eof && !*stream_done {
+            *stream_aborted = true;
+        }
+    }
+    progressed
+}
+
+/// Receive a `> 256 MiB` upload stream using at most two 256 MiB RAM buffers
+/// (`512 MiB` ceiling), writing full 256 MiB segments to disk concurrently while
+/// receiving the next segment, then assembling the final file.
+#[allow(clippy::too_many_arguments)]
+async fn http_receive_and_commit_segmented_upload(
+    endpoint: &mut HttpTrueosfsEndpoint,
+    handle: api::NetHandle,
+    keep_alive: bool,
+    disk: DeviceHandle,
+    upload_id: u64,
+    expected_stream_bytes: u64,
+    initial_body: Vec<u8>,
+    upload_mgr: &mut upload::UploadManager,
+) -> Option<(HttpResponsePlan, bool)> {
+    let first_cap =
+        core::cmp::min(expected_stream_bytes, upload::HTTP_UPLOAD_SEGMENT_BYTES as u64) as usize;
+    let mut recv_buf: Vec<u8> = Vec::new();
+    if recv_buf.try_reserve_exact(first_cap).is_err() {
+        upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+        endpoint.server.abort_stream(handle);
+        return Some((
+            http_plain_response(
+                "HTTP/1.1 503 Service Unavailable\r\n",
+                "cant upload currently: insufficient RAM\n",
+            ),
+            false,
+        ));
+    }
+
+    let mut flush_buf: Vec<u8> = Vec::new();
+    let mut spill: Vec<u8> = Vec::new();
+    let mut total_received = initial_body.len() as u64;
+    let mut flushed_in_this_stream = 0u64;
+    let mut stream_done = total_received >= expected_stream_bytes;
+    let mut stream_aborted = false;
+    let mut closed_by_peer = false;
+
+    let init_take = first_cap.min(initial_body.len());
+    recv_buf.extend_from_slice(&initial_body[..init_take]);
+    if init_take < initial_body.len() {
+        spill.extend_from_slice(&initial_body[init_take..]);
+    }
+    drop(initial_body);
+
+    loop {
+        let unflushed_remaining = expected_stream_bytes.saturating_sub(flushed_in_this_stream);
+        let current_target =
+            core::cmp::min(unflushed_remaining, upload::HTTP_UPLOAD_SEGMENT_BYTES as u64) as usize;
+
+        if !spill.is_empty() && recv_buf.len() < current_target {
+            let room = current_target - recv_buf.len();
+            let take = room.min(spill.len());
+            recv_buf.extend_from_slice(&spill[..take]);
+            spill.drain(..take);
+        }
+
+        // Flush a full 256 MiB segment to disk whenever additional bytes follow it.
+        if recv_buf.len() == upload::HTTP_UPLOAD_SEGMENT_BYTES
+            && unflushed_remaining > upload::HTTP_UPLOAD_SEGMENT_BYTES as u64
+        {
+            let Some((segment_idx, part_path)) = upload_mgr.next_segment_part_path(upload_id) else {
+                endpoint.server.abort_stream(handle);
+                return Some((
+                    http_plain_response(
+                        "HTTP/1.1 500 Internal Server Error\r\n",
+                        "upload state lost\n",
+                    ),
+                    false,
+                ));
+            };
+
+            flush_buf.clear();
+            core::mem::swap(&mut flush_buf, &mut recv_buf);
+
+            let after_this_flush =
+                unflushed_remaining.saturating_sub(upload::HTTP_UPLOAD_SEGMENT_BYTES as u64);
+            let next_cap =
+                core::cmp::min(after_this_flush, upload::HTTP_UPLOAD_SEGMENT_BYTES as u64) as usize;
+            let can_overlap_rx = recv_buf.capacity() >= next_cap
+                || recv_buf
+                    .try_reserve_exact(next_cap.saturating_sub(recv_buf.capacity()))
+                    .is_ok();
+
+            if can_overlap_rx && !spill.is_empty() && recv_buf.len() < next_cap {
+                let room = next_cap - recv_buf.len();
+                let take = room.min(spill.len());
+                recv_buf.extend_from_slice(&spill[..take]);
+                spill.drain(..take);
+            }
+
+            let write_res = {
+                let mut write_fut = core::pin::pin!(public_fs::write(
+                    Actor::Public,
+                    disk,
+                    part_path.as_str(),
+                    flush_buf.as_slice(),
+                    infer::ContentTypeId::BLOB,
+                    false,
+                ));
+                let mut rx_fut = core::pin::pin!(async {
+                    if !can_overlap_rx {
+                        return;
+                    }
+                    while recv_buf.len() < next_cap && !stream_done && !stream_aborted {
+                        let observed = endpoint.vnet.event_change_generation();
+                        if http_drain_upload_events(
+                            endpoint,
+                            handle,
+                            &mut recv_buf,
+                            next_cap,
+                            &mut spill,
+                            &mut total_received,
+                            &mut stream_done,
+                            &mut stream_aborted,
+                            &mut closed_by_peer,
+                        ) {
+                            continue;
+                        }
+                        if recv_buf.len() >= next_cap || stream_done || stream_aborted {
+                            break;
+                        }
+                        endpoint.vnet.wait_event_change(observed).await;
+                    }
+                });
+                let mut rx_finished = false;
+                core::future::poll_fn(|cx| {
+                    if !rx_finished && rx_fut.as_mut().poll(cx).is_ready() {
+                        rx_finished = true;
+                    }
+                    write_fut.as_mut().poll(cx)
+                })
+                .await
+            };
+
+            match write_res {
+                Ok(true) => {
+                    upload_mgr.record_segment_committed(
+                        upload_id,
+                        segment_idx,
+                        flush_buf.as_slice(),
+                        http_current_timestamp_label(),
+                    );
+                    flushed_in_this_stream = flushed_in_this_stream
+                        .saturating_add(upload::HTTP_UPLOAD_SEGMENT_BYTES as u64);
+                    flush_buf.clear();
+                    crate::log_important!(
+                        target: "storage";
+                        "http-trueosfs: segment committed id={} part={} seg={} total_flushed={}\n",
+                        upload_id,
+                        part_path,
+                        segment_idx + 1,
+                        flushed_in_this_stream,
+                    );
+                    // If the second buffer could not be reserved under memory pressure,
+                    // recycle the existing 256 MiB buffer for the next segment.
+                    if !can_overlap_rx && recv_buf.capacity() == 0 {
+                        core::mem::swap(&mut recv_buf, &mut flush_buf);
+                    }
+                    continue;
+                }
+                Ok(false) => {
+                    upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                    endpoint.server.abort_stream(handle);
+                    return (!closed_by_peer).then_some((
+                        http_plain_response(
+                            "HTTP/1.1 507 Insufficient Storage\r\n",
+                            "upload failed: insufficient disk space\n",
+                        ),
+                        false,
+                    ));
+                }
+                Err(crate::disc::block::Error::PermissionDenied) => {
+                    upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                    endpoint.server.abort_stream(handle);
+                    return (!closed_by_peer).then_some((
+                        http_plain_response("HTTP/1.1 403 Forbidden\r\n", "access denied\n"),
+                        false,
+                    ));
+                }
+                Err(_) => {
+                    upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+                    endpoint.server.abort_stream(handle);
+                    return (!closed_by_peer).then_some((
+                        http_plain_response(
+                            "HTTP/1.1 500 Internal Server Error\r\n",
+                            "segment write error\n",
+                        ),
+                        false,
+                    ));
+                }
+            }
+        }
+
+        if stream_done && spill.is_empty() && recv_buf.len() == current_target {
+            break;
+        }
+
+        if stream_aborted {
+            let retained = upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            crate::log_important!(
+                target: "storage";
+                "http-trueosfs: segmented-upload interrupted id={} retained_partial={}\n",
+                upload_id,
+                retained,
+            );
+            endpoint.server.abort_stream(handle);
+            return (!closed_by_peer).then_some((
+                http_plain_response(
+                    "HTTP/1.1 400 Bad Request\r\n",
+                    "upload interrupted; committed segments retained for resume\n",
+                ),
+                false,
+            ));
+        }
+
+        let before = total_received;
+        let observed = endpoint.vnet.event_change_generation();
+        if http_drain_upload_events(
+            endpoint,
+            handle,
+            &mut recv_buf,
+            current_target,
+            &mut spill,
+            &mut total_received,
+            &mut stream_done,
+            &mut stream_aborted,
+            &mut closed_by_peer,
+        ) {
+            continue;
+        }
+        if recv_buf.len() >= current_target || stream_done || stream_aborted {
+            continue;
+        }
+
+        let mut ev_wait = core::pin::pin!(endpoint.vnet.wait_event_change(observed));
+        let mut idle_timeout = core::pin::pin!(Timer::after(EmbassyDuration::from_millis(
+            HTTP_TRUEOSFS_UPLOAD_IDLE_TIMEOUT_MS,
+        )));
+        let timed_out = core::future::poll_fn(|cx| {
+            if ev_wait.as_mut().poll(cx).is_ready() {
+                return core::task::Poll::Ready(false);
+            }
+            if idle_timeout.as_mut().poll(cx).is_ready() {
+                return core::task::Poll::Ready(true);
+            }
+            core::task::Poll::Pending
+        })
+        .await;
+
+        if timed_out && total_received == before {
+            let retained = upload_mgr.interrupt_upload(upload_id, http_current_timestamp_label());
+            crate::log_warn!(
+                target: "storage";
+                "http-trueosfs: segmented-upload idle timeout id={} retained_partial={}\n",
+                upload_id,
+                retained,
+            );
+            endpoint.server.abort_stream(handle);
+            let _ = endpoint.vnet.submit(api::Command::Close { handle });
+            return None;
+        }
+    }
+
+    drop(flush_buf);
+    let response =
+        http_assemble_segmented_file(disk, upload_id, recv_buf.as_slice(), upload_mgr).await;
+    let ok = response.status.starts_with("HTTP/1.1 200 ");
+    Some((response, keep_alive && ok && !closed_by_peer))
+}
+
+async fn http_send_response_plan(
+    endpoint: &mut HttpTrueosfsEndpoint,
+    handle: api::NetHandle,
+    keep_alive: bool,
+    response: HttpResponsePlan,
+) {
+    let HttpResponsePlan {
+        status,
+        content_type,
+        extra_headers,
+        body_len,
+        body,
+    } = response;
+    let mut cmds = Vec::new();
+    let pending = vhttp_srv::queue_response_head(
+        &mut cmds,
+        handle,
+        status,
+        content_type,
+        extra_headers.as_str(),
+        body_len,
+        keep_alive,
+    );
+    endpoint.server.mark_response(handle, pending, keep_alive);
+    http_submit_commands(&endpoint.vnet, cmds);
+
+    let mut perf = HttpPerf::default();
+    let mut in_flight = 0usize;
+
+    match body {
+        HttpBodyPlan::Bytes(bytes) => {
+            let _ = http_stream_memory_bytes(
+                &endpoint.vnet,
+                &mut endpoint.server,
+                handle,
+                bytes.as_slice(),
+                &mut in_flight,
+                &mut perf,
+            )
+            .await;
+        }
+        HttpBodyPlan::File {
+            disk,
+            path,
+            offset,
+            len,
+        } => {
+            http_stream_file_range(
+                &endpoint.vnet,
+                &mut endpoint.server,
+                handle,
+                disk,
+                path.as_str(),
+                offset,
+                len,
+                &mut in_flight,
+                &mut perf,
+            )
+            .await;
+        }
+        HttpBodyPlan::Multipart {
+            disk,
+            path,
+            parts,
+            boundary,
+        } => {
+            for part in parts {
+                let mut cmds = Vec::new();
+                vhttp_srv::queue_send_bytes(&mut cmds, handle, part.header.as_bytes());
+                http_submit_commands(&endpoint.vnet, cmds);
+                let len = part.end.saturating_sub(part.start).saturating_add(1);
+                if !http_stream_file_range(
+                    &endpoint.vnet,
+                    &mut endpoint.server,
+                    handle,
+                    disk,
+                    path.as_str(),
+                    part.start,
+                    len,
+                    &mut in_flight,
+                    &mut perf,
+                )
+                .await
+                {
+                    break;
+                }
+                let mut cmds = Vec::new();
+                vhttp_srv::queue_send_bytes(&mut cmds, handle, b"\r\n");
+                http_submit_commands(&endpoint.vnet, cmds);
+            }
+            let closing = format!("--{}--\r\n", boundary);
+            let mut cmds = Vec::new();
+            vhttp_srv::queue_send_bytes(&mut cmds, handle, closing.as_bytes());
+            http_submit_commands(&endpoint.vnet, cmds);
+        }
+        HttpBodyPlan::None => {}
+    }
+
+    perf.log();
 }
 
 fn http_normalize_rel_path(raw: &str, max_len: usize) -> Option<String> {
@@ -1042,12 +1757,21 @@ function pathFor(li){if(li.hasAttribute("data-path")){return li.getAttribute("da
 function encodePath(path){if(!path){return "";}return path.split("/").filter(Boolean).map(function(seg){return encodeURIComponent(seg);}).join("/");}
 function dlHref(root,path){var enc=encodePath(path);return enc?"/dl/"+root+"/"+enc:"#";}
 function rmHref(root,path){var enc=encodePath(path);return enc?"/rm/"+root+"/"+enc:"#";}
-function upHref(root,dir,name){var base="/up/"+root;var enc=encodePath(dir);if(enc){base+="/"+enc;}return base+="?name="+encodeURIComponent(name);}
-function blobDecisionHref(action,token){return "/up-"+action+"?token="+encodeURIComponent(token);}
+function upHref(root,dir,name){var base="/up/"+root;var enc=encodePath(dir);if(enc){base+="/"+enc;}return base+"?name="+encodeURIComponent(name);}
+function resumeHref(id,offset,total,sha256){return "/up-resume?id="+encodeURIComponent(id)+"&offset="+encodeURIComponent(offset)+"&total="+encodeURIComponent(total)+"&sha256="+encodeURIComponent(sha256);}
+function forgetHref(id){return "/up-forget?id="+encodeURIComponent(id);}
 function mkdirHref(root,dir,name){var base="/mkdir/"+root;var enc=encodePath(dir);if(enc){base+="/"+enc;}return base+"?name="+encodeURIComponent(name);}
 function setStatus(target,msg){if(target){target.textContent=msg;}}
-function decideBlobUpload(token,file,status,accept){var action=accept?"confirm":"discard";setStatus(status,accept?"storing "+file.name+" as Blob ...":"upload cancelled");fetch(blobDecisionHref(action,token),{method:"POST"}).then(function(resp){if(!resp.ok){throw new Error(String(resp.status));}if(accept){setStatus(status,"uploaded "+file.name+" as Blob");window.setTimeout(function(){window.location.reload();},250);}}).catch(function(err){setStatus(status,(accept?"blob commit failed: ":"discard failed: ")+err.message);});}
-function uploadFile(root,dir,file,status){if(!file){return;}var started=Date.now();var xhr=new XMLHttpRequest();xhr.open("POST",upHref(root,dir,file.name));xhr.setRequestHeader("Content-Type","application/octet-stream");xhr.upload.onprogress=function(ev){if(!ev.lengthComputable){setStatus(status,"uploading "+file.name+" ...");return;}var elapsed=Math.max((Date.now()-started)/1000,0.001);var rate=ev.loaded/elapsed;setStatus(status,"uploading "+file.name+" "+ev.loaded+"/"+ev.total+" bytes @ "+Math.round(rate/1024)+" KiB/s");};xhr.onload=function(){if(xhr.status>=200&&xhr.status<300){setStatus(status,"uploaded "+file.name);window.setTimeout(function(){window.location.reload();},250);}else if(xhr.status===409||xhr.status===415){var token=xhr.getResponseHeader("X-TRUEOSFS-Blob-Token");if(token){decideBlobUpload(token,file,status,window.confirm("TRUEOS could not prove the named type. Store this file explicitly as Blob?"));}else{setStatus(status,"upload failed: server did not retain the rejected upload");}}else{setStatus(status,"upload failed: HTTP "+xhr.status+" "+(xhr.responseText||""));}};xhr.onerror=function(){setStatus(status,"upload failed");};xhr.send(file);}
+var SHA256_K=new Int32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+function createSha256(){var h=new Int32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);var buf=new Uint8Array(64);var bufLen=0;var total=0;var w=new Int32Array(64);function compress(b,off){for(var i=0;i<16;i++){var j=off+i*4;w[i]=(b[j]<<24)|(b[j+1]<<16)|(b[j+2]<<8)|b[j+3];}for(var i=16;i<64;i++){var x=w[i-15],y=w[i-2];var s0=((x>>>7)|(x<<25))^((x>>>18)|(x<<14))^(x>>>3);var s1=((y>>>17)|(y<<15))^((y>>>19)|(y<<13))^(y>>>10);w[i]=(w[i-16]+s0+w[i-7]+s1)|0;}var a=h[0],bb=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];for(var i=0;i<64;i++){var S1=((e>>>6)|(e<<26))^((e>>>11)|(e<<21))^((e>>>25)|(e<<7));var ch=(e&f)^((~e)&g);var t1=(hh+S1+ch+SHA256_K[i]+w[i])|0;var S0=((a>>>2)|(a<<30))^((a>>>13)|(a<<19))^((a>>>22)|(a<<10));var maj=(a&bb)^(a&c)^(bb&c);var t2=(S0+maj)|0;hh=g;g=f;f=e;e=(d+t1)|0;d=c;c=bb;bb=a;a=(t1+t2)|0;}h[0]=(h[0]+a)|0;h[1]=(h[1]+bb)|0;h[2]=(h[2]+c)|0;h[3]=(h[3]+d)|0;h[4]=(h[4]+e)|0;h[5]=(h[5]+f)|0;h[6]=(h[6]+g)|0;h[7]=(h[7]+hh)|0;}return{update:function(u8){total+=u8.length;var off=0;if(bufLen>0){var need=64-bufLen;var take=Math.min(need,u8.length);buf.set(u8.subarray(0,take),bufLen);bufLen+=take;off+=take;if(bufLen===64){compress(buf,0);bufLen=0;}}while(off+64<=u8.length){compress(u8,off);off+=64;}if(off<u8.length){buf.set(u8.subarray(off),0);bufLen=u8.length-off;}},hex:function(){buf[bufLen++]=0x80;if(bufLen>56){while(bufLen<64){buf[bufLen++]=0;}compress(buf,0);bufLen=0;}while(bufLen<56){buf[bufLen++]=0;}var hi=Math.floor(total/0x20000000);var lo=((total%0x20000000)*8)>>>0;buf[56]=(hi>>>24)&255;buf[57]=(hi>>>16)&255;buf[58]=(hi>>>8)&255;buf[59]=hi&255;buf[60]=(lo>>>24)&255;buf[61]=(lo>>>16)&255;buf[62]=(lo>>>8)&255;buf[63]=lo&255;compress(buf,0);var out="";for(var i=0;i<8;i++){var v=(h[i]>>>0).toString(16);while(v.length<8){v="0"+v;}out+=v;}return out;}};}
+function readBlobBuffer(blob){return new Promise(function(resolve,reject){var r=new FileReader();r.onload=function(){resolve(r.result);};r.onerror=function(){reject(new Error("local file read failed"));};r.readAsArrayBuffer(blob);});}
+function sha256Prefix(file,len,onProgress){var hasher=createSha256();var chunk=4*1024*1024;var off=0;function step(){if(off>=len){return Promise.resolve(hasher.hex());}var end=Math.min(off+chunk,len);return readBlobBuffer(file.slice(off,end)).then(function(ab){hasher.update(new Uint8Array(ab));off=end;if(onProgress){onProgress(off,len);}return step();});}return step();}
+var UPLOAD_SOFTCAP=16*1024*1024*1024;
+var UPLOAD_SEGMENT=256*1024*1024;
+function uploadFile(root,dir,file,status){if(!file){return;}if(file.size>UPLOAD_SOFTCAP){setStatus(status,"upload rejected: exceeds 16 GiB softcap");return;}var started=Date.now();var xhr=new XMLHttpRequest();xhr.open("POST",upHref(root,dir,file.name));xhr.setRequestHeader("Content-Type","application/octet-stream");xhr.upload.onprogress=function(ev){if(!ev.lengthComputable){setStatus(status,"uploading "+file.name+" ...");return;}var elapsed=Math.max((Date.now()-started)/1000,0.001);var rate=ev.loaded/elapsed;setStatus(status,"uploading "+file.name+" "+ev.loaded+"/"+ev.total+" bytes @ "+Math.round(rate/1024)+" KiB/s");};xhr.onload=function(){if(xhr.status>=200&&xhr.status<300){setStatus(status,"uploaded "+file.name);window.setTimeout(function(){window.location.reload();},250);}else{setStatus(status,"upload failed: HTTP "+xhr.status+" "+(xhr.responseText||""));if(file.size>UPLOAD_SEGMENT){window.setTimeout(function(){window.location.reload();},1200);}}};xhr.onerror=function(){if(file.size>UPLOAD_SEGMENT){setStatus(status,"upload interrupted; reloading partial uploads ...");window.setTimeout(function(){window.location.reload();},900);}else{setStatus(status,"upload failed");}};xhr.send(file);}
+function resumePartialUpload(li,file,status){if(!file){return;}var id=li.getAttribute("data-upload-id")||"";var expectedName=li.getAttribute("data-name")||"";var committed=Number(li.getAttribute("data-committed")||"0");var total=Number(li.getAttribute("data-total")||"0");var expectedSha=(li.getAttribute("data-sha256")||"").toLowerCase();if(file.size!==total){setStatus(status,"wrong file size: selected "+file.size+" bytes, expected "+total+" bytes ("+expectedName+")");return;}setStatus(status,"hashing first "+Math.round(committed/1048576)+" MiB of "+file.name+" ...");sha256Prefix(file,committed,function(done,all){setStatus(status,"verifying SHA-256 "+Math.round(done/1048576)+"/"+Math.round(all/1048576)+" MiB ...");}).then(function(actualSha){if(actualSha!==expectedSha){setStatus(status,"SHA-256 mismatch: selected file does not match committed segments");return;}var tail=file.slice(committed,total);var started=Date.now();var xhr=new XMLHttpRequest();xhr.open("POST",resumeHref(id,committed,total,actualSha));xhr.setRequestHeader("Content-Type","application/octet-stream");xhr.upload.onprogress=function(ev){if(!ev.lengthComputable){setStatus(status,"resuming "+expectedName+" ...");return;}var elapsed=Math.max((Date.now()-started)/1000,0.001);var rate=ev.loaded/elapsed;setStatus(status,"resuming "+(committed+ev.loaded)+"/"+total+" bytes @ "+Math.round(rate/1024)+" KiB/s");};xhr.onload=function(){if(xhr.status>=200&&xhr.status<300){setStatus(status,"resumed and completed "+expectedName);window.setTimeout(function(){window.location.reload();},250);}else{setStatus(status,"resume failed: HTTP "+xhr.status+" "+(xhr.responseText||""));window.setTimeout(function(){window.location.reload();},1200);}};xhr.onerror=function(){setStatus(status,"resume interrupted; reloading partial uploads ...");window.setTimeout(function(){window.location.reload();},900);};xhr.send(tail);}).catch(function(err){setStatus(status,"hash check error: "+err.message);});}
+function forgetPartialUpload(li,status){var id=li.getAttribute("data-upload-id")||"";var path=li.getAttribute("data-path")||id;if(!window.confirm("Forget partial upload "+path+" and delete its incomplete segments?")){return;}setStatus(status,"forgetting "+path+" ...");fetch(forgetHref(id),{method:"POST"}).then(function(resp){if(!resp.ok){throw new Error(String(resp.status));}setStatus(status,"forgot "+path);window.setTimeout(function(){window.location.reload();},250);}).catch(function(err){setStatus(status,"forget failed: "+err.message);});}
+function wirePartialUploads(){var items=document.querySelectorAll("li.partial-upload[data-upload-id]");for(var i=0;i<items.length;i++){(function(li){if(li.getAttribute("data-wired")==="1"){return;}li.setAttribute("data-wired","1");var resumeBtn=li.querySelector('[data-action="resume"]');var forgetBtn=li.querySelector('[data-action="forget"]');var status=li.querySelector("small");var picker=document.createElement("input");picker.type="file";picker.hidden=true;li.appendChild(picker);if(resumeBtn){resumeBtn.addEventListener("click",function(ev){ev.preventDefault();picker.click();});}picker.addEventListener("change",function(){if(picker.files&&picker.files[0]){resumePartialUpload(li,picker.files[0],status);}picker.value="";});if(forgetBtn){forgetBtn.addEventListener("click",function(ev){ev.preventDefault();forgetPartialUpload(li,status);});}})(items[i]);}}
 function deleteFile(root,path,label,status){if(!window.confirm("Delete "+label+"?")){return;}setStatus(status,"deleting "+label+" ...");fetch(rmHref(root,path),{method:"POST"}).then(function(resp){if(!resp.ok){throw new Error(String(resp.status));}setStatus(status,"deleted "+label);window.setTimeout(function(){window.location.reload();},250);}).catch(function(err){setStatus(status,"delete failed: "+err.message);});}
 function wireFile(root,li,path,label){if(label==="..."){return;}var ready=li.querySelector('button[data-action="delete"]');if(ready){ready.addEventListener("click",function(){deleteFile(root,path,label,li.querySelector("small"));});return;}var text=firstTextNode(li);if(text){text.textContent="";}var del=document.createElement("button");del.type="button";del.textContent="x";var a=document.createElement("a");a.href=dlHref(root,path);a.textContent=label;a.setAttribute("download","");var status=document.createElement("small");li.insertBefore(del,li.firstChild);li.insertBefore(document.createTextNode(" "),del.nextSibling);li.insertBefore(a,del.nextSibling.nextSibling);li.appendChild(document.createTextNode(" "));li.appendChild(status);del.addEventListener("click",function(){deleteFile(root,path,label,status);});}
 function controls(summary,remove){var host=summary.querySelector(".fs-controls");if(host){return host;}host=document.createElement("span");host.className="fs-controls";host.innerHTML=(remove?' <button type="button" data-action="delete">x</button>':'')+' <button type="button" data-action="upload">upload</button> <button type="button" data-action="mkdir">+</button> <small></small>';summary.appendChild(host);return host;}
@@ -1056,7 +1780,7 @@ function ensureFolderDetails(li){var d=folderDetails(li);if(d){return d;}var ul=
 function wireFolder(root,li,path){if(li.getAttribute("data-trueosfs-folder")==="1"){return;}li.setAttribute("data-trueosfs-folder","1");var details=ensureFolderDetails(li);var summary=folderSummary(li)||li;summary.style.fontWeight="bold";var host=controls(summary,true);var del=host.querySelector('[data-action="delete"]');var uploadBtn=host.querySelector('[data-action="upload"]');var createBtn=host.querySelector('[data-action="mkdir"]');var picker=document.createElement("input");picker.type="file";picker.hidden=true;var status=host.querySelector("small");li.appendChild(picker);del.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();deleteFile(root,path,cleanLabel(li),status);});uploadBtn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();picker.click();});picker.addEventListener("change",function(){if(picker.files&&picker.files[0]){uploadFile(root,path,picker.files[0],status);}picker.value="";});createBtn.addEventListener("click",function(ev){ev.preventDefault();ev.stopPropagation();var name=window.prompt("Folder name");if(!name){return;}setStatus(status,"creating "+name+" ...");fetch(mkdirHref(root,path,name),{method:"POST"}).then(function(resp){if(!resp.ok){throw new Error(String(resp.status));}setStatus(status,"created "+name);window.setTimeout(function(){window.location.reload();},250);}).catch(function(err){setStatus(status,"create failed: "+err.message);});});}
 function wireTree(root,tree){var nodes=tree.querySelectorAll("li");for(var i=0;i<nodes.length;i++){var li=nodes[i];var label=cleanLabel(li);if(!label){continue;}var path=pathFor(li);if(!path){var children=childList(li);if(children&&li.parentElement){var fragment=document.createDocumentFragment();while(children.firstChild){fragment.appendChild(children.firstChild);}li.parentElement.replaceChild(fragment,li);}continue;}if(isFolder(li)){wireFolder(root,li,path);}else{wireFile(root,li,path,label);}}}
 function bootClock(){var status=document.getElementById("ws-time-status");var value=document.getElementById("ws-time-value");var meta=document.getElementById("ws-time-meta");if(!status||!value||!meta||!window.WebSocket){return;}var host=window.location.hostname||"localhost";var url="ws://"+host+":56765/time";var sock=null;var retry=0;function set(text){status.textContent=text;}function later(){if(retry){return;}retry=window.setTimeout(function(){retry=0;open();},3000);}function open(){set("connecting to "+url);try{sock=new WebSocket(url);}catch(_err){set("websocket unavailable");later();return;}sock.onopen=function(){set("live");};sock.onmessage=function(ev){try{var msg=JSON.parse(ev.data);if(msg&&msg.unix){value.textContent=new Date(msg.unix*1000).toLocaleString();meta.textContent=(msg.utc||"")+" | source: "+(msg.source||"unknown")+" | unix: "+msg.unix;}}catch(_err){set("bad payload");}};sock.onclose=function(){set("disconnected, retrying");later();};sock.onerror=function(){set("socket error");};}open();window.addEventListener("beforeunload",function(){if(sock){sock.close();}});}
-function boot(){var trees=document.querySelectorAll(".tree[data-root]");for(var i=0;i<trees.length;i++){var root=trees[i].getAttribute("data-root")||"";wireRoot(root,trees[i]);wireTree(root,trees[i]);}bootClock();}
+function boot(){var trees=document.querySelectorAll(".tree[data-root]");for(var i=0;i<trees.length;i++){var root=trees[i].getAttribute("data-root")||"";wireRoot(root,trees[i]);wireTree(root,trees[i]);}wirePartialUploads();bootClock();}
 if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",boot);}else{boot();}
 })();</script>"##
 }
@@ -1069,21 +1793,23 @@ fn http_page_style() -> &'static str {
     "<style>ul{list-style:none;padding-left:1.25rem;}summary{cursor:pointer;}</style>"
 }
 
-fn http_mount_page(roots_html: &str, has_roots: bool) -> HttpResponsePlan {
+fn http_mount_page(partials_html: &str, roots_html: &str, has_roots: bool) -> HttpResponsePlan {
     let body = if has_roots {
         format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>TRUEOSFS</title>{}{}</head><body><h1>TRUEOSFS</h1>{}{}</body></html>",
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>TRUEOSFS</title>{}{}</head><body><h1>TRUEOSFS</h1>{}{}{}</body></html>",
             http_page_style(),
             http_root_tree_script(),
             http_clock_html(),
+            partials_html,
             roots_html
         )
     } else {
         format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"><title>TRUEOSFS</title>{}{}</head><body><h1>TRUEOSFS</h1>{}<p>(no TRUEOSFS mounted)</p></body></html>",
+            "<!doctype html><html><head><meta charset=\"utf-8\"><title>TRUEOSFS</title>{}{}</head><body><h1>TRUEOSFS</h1>{}{}<p>(no TRUEOSFS mounted)</p></body></html>",
             http_page_style(),
             http_root_tree_script(),
-            http_clock_html()
+            http_clock_html(),
+            partials_html
         )
     };
     let body_bytes = body.into_bytes();
@@ -1100,8 +1826,7 @@ fn http_mount_page(roots_html: &str, has_roots: bool) -> HttpResponsePlan {
 pub async fn http_trueosfs_task() {
     async move {
         let mut endpoints: Vec<HttpTrueosfsEndpoint> = Vec::new();
-        let mut pending_blob_uploads: Vec<PendingBlobUpload> = Vec::new();
-        let mut next_blob_token = 1u64;
+        let mut upload_mgr = upload::UploadManager::new();
         loop {
             http_trueosfs_add_endpoints(&mut endpoints);
             if !endpoints.is_empty() {
@@ -1142,6 +1867,209 @@ pub async fn http_trueosfs_task() {
                     vhttp_srv::HttpServerEvent::Error(msg) => {
                         crate::log!("http-trueosfs: error {}\n", msg);
                     }
+                    vhttp_srv::HttpServerEvent::ServerBusy { handle } => {
+                        http_submit_busy_response(&endpoint.vnet, &mut endpoint.server, handle);
+                    }
+                    vhttp_srv::HttpServerEvent::StreamData { handle, .. } => {
+                        endpoint.server.abort_stream(handle);
+                        http_submit_busy_response(&endpoint.vnet, &mut endpoint.server, handle);
+                    }
+                    vhttp_srv::HttpServerEvent::StreamAborted { .. } => {}
+                    vhttp_srv::HttpServerEvent::StreamStart {
+                        handle,
+                        head,
+                        content_length,
+                        initial_body,
+                    } => {
+                        let method = head.method().to_string();
+                        let target = head.target().to_string();
+                        let keep_alive = head.keep_alive();
+                        let path_only = vhttp_srv::path_only(target.as_str());
+                        let roots = crate::r::fs::trueosfs::list_roots();
+
+                        let outcome: Option<(HttpResponsePlan, bool)> =
+                            if method == "POST" && path_only.starts_with("/up/") {
+                                'stream_up: {
+                                    let Some((root_raw, dir)) =
+                                        http_parse_root_and_dir(target.as_str(), "/up/")
+                                    else {
+                                        endpoint.server.abort_stream(handle);
+                                        break 'stream_up Some((
+                                            http_plain_response(
+                                                "HTTP/1.1 400 Bad Request\r\n",
+                                                "bad upload path\n",
+                                            ),
+                                            false,
+                                        ));
+                                    };
+                                    let Some(name) = vhttp_srv::query_param(target.as_str(), "name")
+                                        .and_then(|v| http_normalize_name(v, 120))
+                                    else {
+                                        endpoint.server.abort_stream(handle);
+                                        break 'stream_up Some((
+                                            http_plain_response(
+                                                "HTTP/1.1 400 Bad Request\r\n",
+                                                "missing file name\n",
+                                            ),
+                                            false,
+                                        ));
+                                    };
+                                    let explicit_blob = match http_parse_explicit_blob_override(
+                                        target.as_str(),
+                                        name.as_str(),
+                                        content_length,
+                                    ) {
+                                        Ok(flag) => flag,
+                                        Err(resp) => {
+                                            endpoint.server.abort_stream(handle);
+                                            break 'stream_up Some((resp, false));
+                                        }
+                                    };
+                                    let Some(root) = roots.iter().find(|r| r.disk_id.raw() == root_raw) else {
+                                        endpoint.server.abort_stream(handle);
+                                        break 'stream_up Some((
+                                            http_plain_response(
+                                                "HTTP/1.1 404 Not Found\r\n",
+                                                "unknown root\n",
+                                            ),
+                                            false,
+                                        ));
+                                    };
+                                    let Some(disk) = crate::disc::block::device_handle(root.disk_id) else {
+                                        endpoint.server.abort_stream(handle);
+                                        break 'stream_up Some((
+                                            http_plain_response(
+                                                "HTTP/1.1 503 Service Unavailable\r\n",
+                                                "root unavailable\n",
+                                            ),
+                                            false,
+                                        ));
+                                    };
+                                    if !dir.is_empty() {
+                                        match public_fs::create_dir_all(Actor::Public, disk, dir.as_str()).await {
+                                            Ok(true) => {}
+                                            Ok(false) => {
+                                                endpoint.server.abort_stream(handle);
+                                                break 'stream_up Some((
+                                                    http_plain_response(
+                                                        "HTTP/1.1 507 Insufficient Storage\r\n",
+                                                        "mkdir failed\n",
+                                                    ),
+                                                    false,
+                                                ));
+                                            }
+                                            Err(crate::disc::block::Error::PermissionDenied) => {
+                                                endpoint.server.abort_stream(handle);
+                                                break 'stream_up Some((
+                                                    http_plain_response(
+                                                        "HTTP/1.1 403 Forbidden\r\n",
+                                                        "access denied\n",
+                                                    ),
+                                                    false,
+                                                ));
+                                            }
+                                            Err(_) => {
+                                                endpoint.server.abort_stream(handle);
+                                                break 'stream_up Some((
+                                                    http_plain_response(
+                                                        "HTTP/1.1 500 Internal Server Error\r\n",
+                                                        "mkdir error\n",
+                                                    ),
+                                                    false,
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    let full_path = http_join_rel_path(dir.as_str(), name.as_str());
+                                    if let Err(crate::disc::block::Error::PermissionDenied) =
+                                        public_fs::node_info(Actor::Public, disk, full_path.as_str()).await
+                                    {
+                                        endpoint.server.abort_stream(handle);
+                                        break 'stream_up Some((
+                                            http_plain_response(
+                                                "HTTP/1.1 403 Forbidden\r\n",
+                                                "access denied\n",
+                                            ),
+                                            false,
+                                        ));
+                                    }
+                                    let root_label = format!("{}", root.disk_id);
+                                    let (upload_id, stale_parts) = match upload_mgr.start_new_upload(
+                                        root_raw,
+                                        root_label,
+                                        full_path,
+                                        name,
+                                        content_length,
+                                        explicit_blob,
+                                        http_current_timestamp_label(),
+                                    ) {
+                                        Ok(v) => v,
+                                        Err(_) => {
+                                            endpoint.server.abort_stream(handle);
+                                            break 'stream_up Some((
+                                                http_plain_response(
+                                                    "HTTP/1.1 503 Service Unavailable\r\n",
+                                                    "cant upload currently\n",
+                                                ),
+                                                false,
+                                            ));
+                                        }
+                                    };
+                                    http_remove_stale_parts(&roots, &stale_parts).await;
+                                    http_receive_and_commit_segmented_upload(
+                                        endpoint,
+                                        handle,
+                                        keep_alive,
+                                        disk,
+                                        upload_id,
+                                        content_length,
+                                        initial_body,
+                                        &mut upload_mgr,
+                                    )
+                                    .await
+                                }
+                            } else if method == "POST" && path_only == "/up-resume" {
+                                match http_validate_resume_request(
+                                    target.as_str(),
+                                    content_length,
+                                    &roots,
+                                    &mut upload_mgr,
+                                )
+                                .await
+                                {
+                                    Ok((disk, plan)) => {
+                                        http_receive_and_commit_segmented_upload(
+                                            endpoint,
+                                            handle,
+                                            keep_alive,
+                                            disk,
+                                            plan.id,
+                                            plan.remaining_bytes,
+                                            initial_body,
+                                            &mut upload_mgr,
+                                        )
+                                        .await
+                                    }
+                                    Err(resp) => {
+                                        endpoint.server.abort_stream(handle);
+                                        Some((resp, false))
+                                    }
+                                }
+                            } else {
+                                endpoint.server.abort_stream(handle);
+                                Some((
+                                    http_plain_response(
+                                        "HTTP/1.1 413 Payload Too Large\r\n",
+                                        "request too large\n",
+                                    ),
+                                    false,
+                                ))
+                            };
+
+                        if let Some((response, keep_conn)) = outcome {
+                            http_send_response_plan(endpoint, handle, keep_conn, response).await;
+                        }
+                    }
                     vhttp_srv::HttpServerEvent::RequestTooLarge { handle } => {
                         let body = b"request too large\n";
                         let mut cmds = Vec::new();
@@ -1181,7 +2109,6 @@ pub async fn http_trueosfs_task() {
                         let req = request.raw_bytes();
                         let body_bytes = request.body_bytes();
                         let keep_alive = request.keep_alive();
-                        let mut staged_blob_upload: Option<(u64, DeviceHandle, String)> = None;
 
                         let path_only = vhttp_srv::path_only(target.as_str());
                         // Diagnostics must not depend on filesystem mounts or
@@ -1275,118 +2202,61 @@ pub async fn http_trueosfs_task() {
                                     },
                                 },
                             }
-                        } else if method == "POST" && path_only == "/up-confirm" {
+                        } else if method == "POST" && path_only == "/up-resume" {
+                            match http_validate_resume_request(
+                                target.as_str(),
+                                body_bytes.len() as u64,
+                                &roots,
+                                &mut upload_mgr,
+                            )
+                            .await
+                            {
+                                Ok((disk, plan)) => {
+                                    http_assemble_segmented_file(
+                                        disk,
+                                        plan.id,
+                                        body_bytes,
+                                        &mut upload_mgr,
+                                    )
+                                    .await
+                                }
+                                Err(resp) => resp,
+                            }
+                        } else if method == "POST" && path_only == "/up-forget" {
                             'resp: {
                                 if !body_bytes.is_empty() {
                                     break 'resp http_plain_response(
                                         "HTTP/1.1 400 Bad Request\r\n",
-                                        "blob confirmation must not include a body\n",
+                                        "forget request must not include a body\n",
                                     );
                                 }
-                                let token = match vhttp_srv::query_param(target.as_str(), "token")
-                                    .and_then(|raw| raw.parse::<u64>().ok())
-                                {
-                                    Some(token) => token,
-                                    None => {
-                                        break 'resp http_plain_response(
-                                            "HTTP/1.1 400 Bad Request\r\n",
-                                            "missing blob token\n",
-                                        );
-                                    }
-                                };
-                                let Some(pos) = pending_blob_uploads
-                                    .iter()
-                                    .position(|upload| upload.token == token)
+                                let Some(id) = vhttp_srv::query_param(target.as_str(), "id")
+                                    .and_then(|v| v.parse::<u64>().ok())
                                 else {
                                     break 'resp http_plain_response(
-                                        "HTTP/1.1 410 Gone\r\n",
-                                        "blob upload offer expired\n",
-                                    );
-                                };
-                                let upload = pending_blob_uploads.remove(pos);
-                                match public_fs::write(Actor::Public,
-                                    upload.disk,
-                                    upload.path.as_str(),
-                                    upload.body_bytes(),
-                                    infer::ContentTypeId::BLOB, false)
-                                .await
-                                {
-                                    Ok(true) => {
-                                        crate::r::fs::trueosfs::record_explicit_blob_import();
-                                        crate::log_important!(
-                                            target: "storage";
-                                            "http-trueosfs: content-admission decision=confirmed-blob token={} path={} bytes={} type={}\n",
-                                            upload.token,
-                                            upload.path,
-                                            upload.body_bytes().len(),
-                                            infer::ContentTypeId::BLOB.raw(),
-                                        );
-                                        if http_is_runnable_root_artifact(upload.path.as_str()) {
-                                            let stamp_path =
-                                                http_root_artifact_timestamp_path(upload.path.as_str());
-                                            let mut stamp = http_current_timestamp_label();
-                                            stamp.push('\n');
-                                            let _ = public_fs::write(Actor::Public,
-                                                upload.disk,
-                                                stamp_path.as_str(),
-                                                stamp.as_bytes(),
-                                                infer::ContentTypeId::UTF8_TEXT, false)
-                                            .await;
-                                        }
-                                        http_plain_response("HTTP/1.1 200 OK\r\n", "upload ok\n")
-                                    }
-                                    Ok(false) => {
-                                        pending_blob_uploads.push(upload);
-                                        http_plain_response(
-                                            "HTTP/1.1 507 Insufficient Storage\r\n",
-                                            "upload failed; blob offer retained\n",
-                                        )
-                                    }
-                                    Err(_) => {
-                                        pending_blob_uploads.push(upload);
-                                        http_plain_response(
-                                            "HTTP/1.1 500 Internal Server Error\r\n",
-                                            "upload error; blob offer retained\n",
-                                        )
-                                    }
-                                }
-                            }
-                        } else if method == "POST" && path_only == "/up-discard" {
-                            'resp: {
-                                if !body_bytes.is_empty() {
-                                    break 'resp http_plain_response(
                                         "HTTP/1.1 400 Bad Request\r\n",
-                                        "blob discard must not include a body\n",
+                                        "missing upload id\n",
                                     );
-                                }
-                                let token = match vhttp_srv::query_param(target.as_str(), "token")
-                                    .and_then(|raw| raw.parse::<u64>().ok())
-                                {
-                                    Some(token) => token,
-                                    None => {
-                                        break 'resp http_plain_response(
-                                            "HTTP/1.1 400 Bad Request\r\n",
-                                            "missing blob token\n",
-                                        );
-                                    }
                                 };
-                                if let Some(pos) = pending_blob_uploads
-                                    .iter()
-                                    .position(|upload| upload.token == token)
-                                {
-                                    let upload = pending_blob_uploads.remove(pos);
-                                    crate::log!(
-                                        "http-trueosfs: discarded pending blob token={} path={} bytes={} reason=user\n",
-                                        upload.token,
-                                        upload.path,
-                                        upload.body_bytes().len(),
-                                    );
-                                    http_plain_response("HTTP/1.1 200 OK\r\n", "upload discarded\n")
-                                } else {
-                                    http_plain_response(
-                                        "HTTP/1.1 410 Gone\r\n",
-                                        "blob upload offer expired\n",
-                                    )
+                                match upload_mgr.forget_upload(id) {
+                                    Ok((root_raw, part_paths)) => {
+                                        if let Some(root) =
+                                            roots.iter().find(|r| r.disk_id.raw() == root_raw)
+                                            && let Some(disk) =
+                                                crate::disc::block::device_handle(root.disk_id)
+                                        {
+                                            http_remove_parts_on_disk(disk, &part_paths).await;
+                                        }
+                                        http_plain_response("HTTP/1.1 200 OK\r\n", "partial upload forgotten\n")
+                                    }
+                                    Err(upload::ForgetError::NotFound) => http_plain_response(
+                                        "HTTP/1.1 404 Not Found\r\n",
+                                        "unknown partial upload\n",
+                                    ),
+                                    Err(upload::ForgetError::Active) => http_plain_response(
+                                        "HTTP/1.1 409 Conflict\r\n",
+                                        "upload currently active\n",
+                                    ),
                                 }
                             }
                         } else if method == "POST" && path_only.starts_with("/up/") {
@@ -1429,17 +2299,10 @@ pub async fn http_trueosfs_task() {
                                     }
                                 };
                                 let full_path = http_join_rel_path(dir.as_str(), name.as_str());
-                                let (content_type, explicit_blob) =
+                                let content_type =
                                     match http_upload_content_type(target.as_str(), name.as_str(), body_bytes) {
                                         Ok(value) => value,
-                                        Err(response) => {
-                                            if vhttp_srv::query_param(target.as_str(), "content").is_none() {
-                                                let token = http_next_blob_token(&mut next_blob_token);
-                                                staged_blob_upload = Some((token, disk, full_path));
-                                                break 'resp http_blob_offer_response(response, token);
-                                            }
-                                            break 'resp response;
-                                        }
+                                        Err(response) => break 'resp response,
                                     };
                                 match public_fs::write(Actor::Public,
                                     disk,
@@ -1449,20 +2312,12 @@ pub async fn http_trueosfs_task() {
                                 .await
                                 {
                                     Ok(true) => {
-                                        if explicit_blob {
-                                            crate::r::fs::trueosfs::record_explicit_blob_import();
+                                        let superseded =
+                                            upload_mgr.take_superseded_parts(root_raw, full_path.as_str());
+                                        if !superseded.is_empty() {
+                                            http_remove_parts_on_disk(disk, &superseded).await;
                                         }
-                                        if http_is_runnable_root_artifact(full_path.as_str()) {
-                                            let stamp_path = http_root_artifact_timestamp_path(full_path.as_str());
-                                            let mut stamp = http_current_timestamp_label();
-                                            stamp.push('\n');
-                                            let _ = public_fs::write(Actor::Public,
-                                                disk,
-                                                stamp_path.as_str(),
-                                                stamp.as_bytes(),
-                                                infer::ContentTypeId::UTF8_TEXT, false)
-                                            .await;
-                                        }
+                                        http_post_commit_bookkeeping(disk, full_path.as_str(), content_type).await;
                                         http_plain_response("HTTP/1.1 200 OK\r\n", "upload ok\n")
                                     }
                                     Ok(false) => {
@@ -1700,114 +2555,11 @@ pub async fn http_trueosfs_task() {
                                 }
                                 trees_html.push_str("</div></details>");
                             }
-                            http_mount_page(trees_html.as_str(), !roots.is_empty())
+                            let partials_html = upload_mgr.render_html();
+                            http_mount_page(partials_html.as_str(), trees_html.as_str(), !roots.is_empty())
                         };
 
-                        if let Some((token, disk, path)) = staged_blob_upload {
-                            http_stage_blob_upload(
-                                &mut pending_blob_uploads,
-                                PendingBlobUpload {
-                                    token,
-                                    disk,
-                                    path,
-                                    request,
-                                },
-                            );
-                        }
-
-                        let HttpResponsePlan {
-                            status,
-                            content_type,
-                            extra_headers,
-                            body_len,
-                            body,
-                        } = response;
-                        let mut cmds = Vec::new();
-                        let pending = vhttp_srv::queue_response_head(
-                            &mut cmds,
-                            handle,
-                            status,
-                            content_type,
-                            extra_headers.as_str(),
-                            body_len,
-                            keep_alive,
-                        );
-                        endpoint.server.mark_response(handle, pending, keep_alive);
-                        http_submit_commands(&endpoint.vnet, cmds);
-
-                        let mut perf = HttpPerf::default();
-                        let mut in_flight = 0usize;
-
-                        match body {
-                            HttpBodyPlan::Bytes(bytes) => {
-                                let _ = http_stream_memory_bytes(
-                                    &endpoint.vnet,
-                                    &mut endpoint.server,
-                                    handle,
-                                    bytes.as_slice(),
-                                    &mut in_flight,
-                                    &mut perf,
-                                )
-                                .await;
-                            }
-                            HttpBodyPlan::File {
-                                disk,
-                                path,
-                                offset,
-                                len,
-                            } => {
-                                http_stream_file_range(
-                                    &endpoint.vnet,
-                                    &mut endpoint.server,
-                                    handle,
-                                    disk,
-                                    path.as_str(),
-                                    offset,
-                                    len,
-                                    &mut in_flight,
-                                    &mut perf,
-                                )
-                                .await;
-                            }
-                            HttpBodyPlan::Multipart {
-                                disk,
-                                path,
-                                parts,
-                                boundary,
-                            } => {
-                                for part in parts {
-                                    let mut cmds = Vec::new();
-                                    vhttp_srv::queue_send_bytes(&mut cmds, handle, part.header.as_bytes());
-                                    http_submit_commands(&endpoint.vnet, cmds);
-                                    let len = part.end.saturating_sub(part.start).saturating_add(1);
-                                    if !http_stream_file_range(
-                                        &endpoint.vnet,
-                                        &mut endpoint.server,
-                                        handle,
-                                        disk,
-                                        path.as_str(),
-                                        part.start,
-                                        len,
-                                        &mut in_flight,
-                                        &mut perf,
-                                    )
-                                    .await
-                                    {
-                                        break;
-                                    }
-                                    let mut cmds = Vec::new();
-                                    vhttp_srv::queue_send_bytes(&mut cmds, handle, b"\r\n");
-                                    http_submit_commands(&endpoint.vnet, cmds);
-                                }
-                                let closing = format!("--{}--\r\n", boundary);
-                                let mut cmds = Vec::new();
-                                vhttp_srv::queue_send_bytes(&mut cmds, handle, closing.as_bytes());
-                                http_submit_commands(&endpoint.vnet, cmds);
-                            }
-                            HttpBodyPlan::None => {}
-                        }
-
-                        perf.log();
+                        http_send_response_plan(endpoint, handle, keep_alive, response).await;
                     }
                 }
             }

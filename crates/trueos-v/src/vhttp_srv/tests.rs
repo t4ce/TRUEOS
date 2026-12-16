@@ -215,3 +215,93 @@ fn keep_alive_completion_never_finishes_and_graceful_finish_waits_for_closed_cle
     assert!(server.sessions.is_empty());
     assert!(matches!(closed(&mut server, 1), HttpServerEvent::None));
 }
+
+#[test]
+fn streaming_limits_buffer_below_threshold_and_stream_above_without_buffering() {
+    let mut server = HttpServer::with_streaming_limits(80, 128, 16, 1024, 32);
+    opened(&mut server, 1);
+    assert_listen(established(&mut server, 1));
+    // <= 16 bytes buffers completely into RequestReady.
+    let small = b"POST /up/1?name=a.bin HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello";
+    assert!(matches!(
+        request(&mut server, 1, small),
+        HttpServerEvent::RequestReady { request, .. } if request.body_bytes() == b"hello"
+    ));
+
+    // > 16 bytes emits StreamStart + StreamData without retaining body in session.req.
+    let large_head = b"POST /up/1?name=b.bin HTTP/1.1\r\nContent-Length: 20\r\n\r\n01234";
+    match request(&mut server, 1, large_head) {
+        HttpServerEvent::StreamStart { head, content_length, initial_body, .. } => {
+            assert_eq!(head.method(), "POST");
+            assert_eq!(head.target(), "/up/1?name=b.bin");
+            assert_eq!(content_length, 20);
+            assert_eq!(initial_body, b"01234");
+        }
+        _ => panic!("expected StreamStart"),
+    }
+    assert!(server.sessions.get(&1).unwrap().req.is_empty());
+    match request(&mut server, 1, b"56789abcde") {
+        HttpServerEvent::StreamData { data, done, .. } => {
+            assert_eq!(data.as_slice(), b"56789abcde");
+            assert!(!done);
+        }
+        _ => panic!("expected intermediate StreamData"),
+    }
+    match request(&mut server, 1, b"FGHIJGET /next HTTP/1.1\r\n\r\n") {
+        HttpServerEvent::StreamData { data, done, .. } => {
+            assert_eq!(data.as_slice(), b"FGHIJ");
+            assert!(done);
+        }
+        _ => panic!("expected terminal StreamData"),
+    }
+}
+
+#[test]
+fn streaming_handles_read_close_abort_rejection_and_size_caps() {
+    let mut server = HttpServer::with_streaming_limits(80, 128, 16, 100, 24);
+    opened(&mut server, 1);
+    assert_listen(established(&mut server, 1));
+    opened(&mut server, 2);
+    assert_listen(established(&mut server, 2));
+    opened(&mut server, 3);
+    assert_listen(established(&mut server, 3));
+
+    // Over 100-byte stream cap -> RequestTooLarge.
+    assert!(matches!(
+        request(&mut server, 1, b"POST /up/1?name=x HTTP/1.1\r\nContent-Length: 101\r\n\r\n"),
+        HttpServerEvent::RequestTooLarge { .. }
+    ));
+
+    // Peer half-close mid-stream -> StreamAborted immediately (no CloseWait hang).
+    assert!(matches!(
+        request(&mut server, 2, b"POST /up/1?name=y HTTP/1.1\r\nContent-Length: 50\r\n\r\nabc"),
+        HttpServerEvent::StreamStart { .. }
+    ));
+    assert!(matches!(
+        server.on_event(api::Event::TcpReadClosed { handle: api::NetHandle(2) }),
+        HttpServerEvent::StreamAborted { handle: api::NetHandle(2) }
+    ));
+
+    // abort_stream ignores trailing in-flight payload chunks on that connection.
+    assert!(matches!(
+        request(&mut server, 3, b"POST /up/1?name=z HTTP/1.1\r\nContent-Length: 50\r\n\r\n"),
+        HttpServerEvent::StreamStart { .. }
+    ));
+    server.abort_stream(api::NetHandle(3));
+    assert!(matches!(request(&mut server, 3, b"trailing-binary-bytes"), HttpServerEvent::None));
+
+    // Concurrent buffered bodies exceeding max_buffered_total_bytes (24) emit ServerBusy.
+    opened(&mut server, 4);
+    assert_listen(established(&mut server, 4));
+    opened(&mut server, 5);
+    assert_listen(established(&mut server, 5));
+    assert!(matches!(
+        request(&mut server, 4, b"POST /up/1?name=a HTTP/1.1\r\nContent-Length: 16\r\n\r\n0123456789"),
+        HttpServerEvent::None
+    ));
+    assert!(matches!(
+        request(&mut server, 5, b"POST /up/1?name=b HTTP/1.1\r\nContent-Length: 16\r\n\r\n0123"),
+        HttpServerEvent::ServerBusy { handle: api::NetHandle(5) }
+    ));
+}
+

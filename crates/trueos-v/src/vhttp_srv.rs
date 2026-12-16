@@ -15,6 +15,37 @@ pub struct HttpRequestLine<'a> {
 }
 
 #[derive(Clone, Debug)]
+pub struct HttpRequestHead {
+    method: String,
+    target: String,
+    version: String,
+    raw_headers: Vec<u8>,
+    keep_alive: bool,
+}
+
+impl HttpRequestHead {
+    pub fn method(&self) -> &str {
+        self.method.as_str()
+    }
+
+    pub fn target(&self) -> &str {
+        self.target.as_str()
+    }
+
+    pub fn version(&self) -> &str {
+        self.version.as_str()
+    }
+
+    pub fn header_bytes(&self) -> &[u8] {
+        self.raw_headers.as_slice()
+    }
+
+    pub fn keep_alive(&self) -> bool {
+        self.keep_alive
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct HttpRequest {
     method: String,
     target: String,
@@ -57,6 +88,9 @@ impl HttpRequest {
 #[derive(Default)]
 struct HttpSession {
     req: Vec<u8>,
+    stream_remaining: u64,
+    keep_alive_stream: bool,
+    discard_until_close: bool,
     pending_close: bool,
     pending_bytes: usize,
     sent_bytes: usize,
@@ -67,6 +101,23 @@ pub enum HttpServerEvent {
     RequestReady {
         handle: api::NetHandle,
         request: HttpRequest,
+    },
+    StreamStart {
+        handle: api::NetHandle,
+        head: HttpRequestHead,
+        content_length: u64,
+        initial_body: Vec<u8>,
+    },
+    StreamData {
+        handle: api::NetHandle,
+        data: api::ByteBuf<{ api::MAX_MSG }>,
+        done: bool,
+    },
+    StreamAborted {
+        handle: api::NetHandle,
+    },
+    ServerBusy {
+        handle: api::NetHandle,
     },
     RequestTooLarge {
         handle: api::NetHandle,
@@ -85,6 +136,10 @@ pub struct HttpServer {
     sessions: BTreeMap<u32, HttpSession>,
     max_sessions: usize,
     max_request_bytes: usize,
+    max_header_bytes: usize,
+    max_buffered_body_bytes: Option<usize>,
+    max_stream_body_bytes: u64,
+    max_buffered_total_bytes: usize,
     listen_port: u16,
 }
 
@@ -103,7 +158,45 @@ impl HttpServer {
             sessions: BTreeMap::new(),
             max_sessions: max_sessions.max(1),
             max_request_bytes,
+            max_header_bytes: max_request_bytes,
+            max_buffered_body_bytes: None,
+            max_stream_body_bytes: 0,
+            max_buffered_total_bytes: usize::MAX,
             listen_port,
+        }
+    }
+
+    /// Buffer requests up to `max_buffered_body_bytes` in RAM (bounded across
+    /// all sessions by `max_buffered_total_bytes`), and stream larger bodies up
+    /// to `max_stream_body_bytes` incrementally via `StreamStart`/`StreamData`.
+    pub fn with_streaming_limits(
+        listen_port: u16,
+        max_header_bytes: usize,
+        max_buffered_body_bytes: usize,
+        max_stream_body_bytes: u64,
+        max_buffered_total_bytes: usize,
+    ) -> Self {
+        Self {
+            listener_handle: None,
+            listen_pending: true,
+            listen_retry_at_ms: None,
+            sessions: BTreeMap::new(),
+            max_sessions: 16,
+            max_request_bytes: max_header_bytes.saturating_add(max_buffered_body_bytes),
+            max_header_bytes,
+            max_buffered_body_bytes: Some(max_buffered_body_bytes),
+            max_stream_body_bytes,
+            max_buffered_total_bytes,
+            listen_port,
+        }
+    }
+
+    pub fn abort_stream(&mut self, handle: api::NetHandle) {
+        if let Some(session) = self.sessions.get_mut(&handle.0) {
+            session.stream_remaining = 0;
+            session.keep_alive_stream = false;
+            session.discard_until_close = true;
+            session.req = Vec::new();
         }
     }
 
@@ -177,30 +270,173 @@ impl HttpServer {
                 if !self.sessions.contains_key(&handle.0) && (self.listener_handle != Some(handle) || self.sessions.len() >= self.max_sessions) {
                     return HttpServerEvent::Submit(api::Command::Close { handle });
                 }
+                let other_buffered_body: usize = self
+                    .sessions
+                    .iter()
+                    .filter(|(k, _)| **k != handle.0)
+                    .map(|(_, s)| {
+                        let h_end = header_end(s.req.as_slice())
+                            .unwrap_or_else(|| s.req.len().min(self.max_header_bytes));
+                        s.req.len().saturating_sub(h_end)
+                    })
+                    .sum();
                 let session = self.sessions.entry(handle.0).or_default();
+                if session.discard_until_close {
+                    return HttpServerEvent::None;
+                }
+
+                if session.stream_remaining > 0 {
+                    let slice = data.as_slice();
+                    let take = (slice.len() as u64).min(session.stream_remaining) as usize;
+                    session.stream_remaining -= take as u64;
+                    let done = session.stream_remaining == 0;
+                    if take < slice.len() {
+                        if session.keep_alive_stream {
+                            let tail = &slice[take..];
+                            if tail.len() > self.max_header_bytes.saturating_add(self.max_buffered_total_bytes)
+                                || session.req.try_reserve(tail.len()).is_err()
+                            {
+                                session.discard_until_close = true;
+                            } else {
+                                session.req.extend_from_slice(tail);
+                            }
+                        } else {
+                            session.discard_until_close = true;
+                        }
+                    }
+                    let chunk = if take == slice.len() {
+                        data
+                    } else {
+                        api::ByteBuf::from_slice_trunc(&slice[..take])
+                    };
+                    return HttpServerEvent::StreamData {
+                        handle,
+                        data: chunk,
+                        done,
+                    };
+                }
+
+                let cur_h_end = header_end(session.req.as_slice())
+                    .unwrap_or_else(|| session.req.len().min(self.max_header_bytes));
+                let cur_body = session.req.len().saturating_sub(cur_h_end);
+                if cur_h_end < session.req.len()
+                    && other_buffered_body
+                        .saturating_add(cur_body)
+                        .saturating_add(data.len())
+                        > self.max_buffered_total_bytes
+                {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
+                    return HttpServerEvent::ServerBusy { handle };
+                }
+                if session.req.try_reserve(data.len()).is_err() {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
+                    return HttpServerEvent::ServerBusy { handle };
+                }
                 session.req.extend_from_slice(data.as_slice());
 
                 if session.pending_bytes != 0 {
                     return HttpServerEvent::None;
                 }
 
-                if session.req.len() > self.max_request_bytes {
-                    return HttpServerEvent::RequestTooLarge { handle };
-                }
-
                 let Some(header_end) = header_end(session.req.as_slice()) else {
+                    if session.req.len() > self.max_header_bytes || session.req.len() > self.max_request_bytes {
+                        session.discard_until_close = true;
+                        session.req = Vec::new();
+                        return HttpServerEvent::RequestTooLarge { handle };
+                    }
                     return HttpServerEvent::None;
                 };
 
+                if header_end > self.max_header_bytes || header_end > self.max_request_bytes {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
+                    return HttpServerEvent::RequestTooLarge { handle };
+                }
+
                 let header_bytes = &session.req[..header_end];
                 let Some(req_line) = parse_request_line(header_bytes) else {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
                     return HttpServerEvent::BadRequest { handle };
                 };
 
-                let content_len = content_length(header_bytes).unwrap_or(0);
-                let total_needed = header_end.saturating_add(content_len);
+                let content_len = match content_length_checked(header_bytes) {
+                    Ok(len) => len,
+                    Err(()) => {
+                        session.discard_until_close = true;
+                        session.req = Vec::new();
+                        return HttpServerEvent::BadRequest { handle };
+                    }
+                };
+
+                let should_stream = if let Some(max_body) = self.max_buffered_body_bytes {
+                    if content_len <= max_body as u64 {
+                        false
+                    } else if content_len <= self.max_stream_body_bytes {
+                        true
+                    } else {
+                        session.discard_until_close = true;
+                        session.req = Vec::new();
+                        return HttpServerEvent::RequestTooLarge { handle };
+                    }
+                } else {
+                    let Some(content_usize) = usize::try_from(content_len).ok() else {
+                        session.discard_until_close = true;
+                        session.req = Vec::new();
+                        return HttpServerEvent::RequestTooLarge { handle };
+                    };
+                    if header_end.saturating_add(content_usize) > self.max_request_bytes {
+                        session.discard_until_close = true;
+                        session.req = Vec::new();
+                        return HttpServerEvent::RequestTooLarge { handle };
+                    }
+                    false
+                };
+
+                if should_stream {
+                    let method = req_line.method.to_string();
+                    let target = req_line.target.to_string();
+                    let version = req_line.version.to_string();
+                    let keep_alive_flag = keep_alive(header_bytes, req_line.version);
+                    let avail_body = session.req.len().saturating_sub(header_end);
+                    let take_body = (avail_body as u64).min(content_len) as usize;
+                    let raw_headers = session.req[..header_end].to_vec();
+                    let initial_body = session.req[header_end..header_end + take_body].to_vec();
+                    let extra_start = header_end + take_body;
+                    if extra_start < session.req.len() && keep_alive_flag {
+                        let tail = session.req[extra_start..].to_vec();
+                        session.req = tail;
+                    } else {
+                        session.req = Vec::new();
+                    }
+                    session.stream_remaining = content_len - take_body as u64;
+                    session.keep_alive_stream = keep_alive_flag;
+                    return HttpServerEvent::StreamStart {
+                        handle,
+                        head: HttpRequestHead {
+                            method,
+                            target,
+                            version,
+                            raw_headers,
+                            keep_alive: keep_alive_flag,
+                        },
+                        content_length: content_len,
+                        initial_body,
+                    };
+                }
+
+                let total_needed = header_end.saturating_add(content_len as usize);
                 if total_needed > self.max_request_bytes {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
                     return HttpServerEvent::RequestTooLarge { handle };
+                }
+                if other_buffered_body.saturating_add(content_len as usize) > self.max_buffered_total_bytes {
+                    session.discard_until_close = true;
+                    session.req = Vec::new();
+                    return HttpServerEvent::ServerBusy { handle };
                 }
                 if session.req.len() < total_needed {
                     return HttpServerEvent::None;
@@ -209,13 +445,18 @@ impl HttpServer {
                 let method = req_line.method.to_string();
                 let target = req_line.target.to_string();
                 let version = req_line.version.to_string();
-                let keep_alive = keep_alive(header_bytes, req_line.version);
-                let req = session.req[..total_needed].to_vec();
-                if keep_alive {
-                    session.req.drain(..total_needed);
+                let keep_alive_flag = keep_alive(header_bytes, req_line.version);
+                let req = if session.req.len() == total_needed {
+                    core::mem::take(&mut session.req)
                 } else {
-                    session.req.clear();
-                }
+                    let tail = if keep_alive_flag {
+                        session.req[total_needed..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    session.req.truncate(total_needed);
+                    core::mem::replace(&mut session.req, tail)
+                };
 
                 HttpServerEvent::RequestReady {
                     handle,
@@ -225,18 +466,36 @@ impl HttpServer {
                         version,
                         raw: req,
                         header_end,
-                        keep_alive,
+                        keep_alive: keep_alive_flag,
                     },
                 }
             }
             api::Event::Closed { handle } => {
-                self.sessions.remove(&handle.0);
+                let was_streaming = self
+                    .sessions
+                    .remove(&handle.0)
+                    .is_some_and(|session| session.stream_remaining > 0);
                 if self.listener_handle == Some(handle) {
                     self.listener_handle = None;
                 }
                 // Closing an older accepted session must never replace or
                 // duplicate a newer listener that is open or still pending.
-                self.rearm_listener()
+                match self.rearm_listener() {
+                    HttpServerEvent::None if was_streaming => {
+                        HttpServerEvent::StreamAborted { handle }
+                    }
+                    other => other,
+                }
+            }
+            api::Event::TcpReadClosed { handle } => {
+                if let Some(session) = self.sessions.get_mut(&handle.0) {
+                    if session.stream_remaining > 0 {
+                        session.stream_remaining = 0;
+                        session.discard_until_close = true;
+                        return HttpServerEvent::StreamAborted { handle };
+                    }
+                }
+                HttpServerEvent::None
             }
             api::Event::Error { msg } => {
                 if msg == "bad handle" {
@@ -282,8 +541,7 @@ impl HttpServer {
             | api::Event::UdpPacketV6 { .. }
             | api::Event::IpPacket { .. }
             | api::Event::IcmpReply { .. }
-            | api::Event::IcmpReplyV6 { .. }
-            | api::Event::TcpReadClosed { .. } => HttpServerEvent::None,
+            | api::Event::IcmpReplyV6 { .. } => HttpServerEvent::None,
         }
     }
 
@@ -387,6 +645,18 @@ pub fn find_header<'a>(req: &'a [u8], key: &str) -> Option<&'a str> {
 pub fn content_length(req: &[u8]) -> Option<usize> {
     let value = find_header(req, "Content-Length")?;
     value.parse::<usize>().ok()
+}
+
+pub fn content_length_u64(req: &[u8]) -> Option<u64> {
+    let value = find_header(req, "Content-Length")?;
+    value.parse::<u64>().ok()
+}
+
+fn content_length_checked(req: &[u8]) -> Result<u64, ()> {
+    match find_header(req, "Content-Length") {
+        None => Ok(0),
+        Some(value) => value.parse::<u64>().map_err(|_| ()),
+    }
 }
 
 pub fn url_decode(s: &str, max_len: usize) -> Option<String> {
