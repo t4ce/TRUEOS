@@ -160,7 +160,7 @@ pub(crate) fn dispatch_flux_flash_attn_pages(
         return Err(-95);
     }
     if CODEC_RCS_CONTEXT_QUARANTINED.load(Ordering::Acquire)
-        || CODEC_RCS_GGTT_MAPPING.get().copied() != Some(true)
+        || CODEC_RCS_GGTT_MAPPING.get().copied() == Some(false)
     {
         return Err(-19);
     }
@@ -179,6 +179,9 @@ pub(crate) fn dispatch_flux_flash_attn_pages(
     let mut admission = Lz4Admission { inflight: false };
 
     let resources = flux_flash_attn_resources(dev).ok_or(-5)?;
+        if CODEC_RCS_GGTT_MAPPING.get().copied() != Some(true) {
+        return Err(-19);
+    }
     if !direct_rcs_forcewake(dev)
         || !direct_rcs_map_ppgtt_kernel_pages_and_publish(
             resources.state,

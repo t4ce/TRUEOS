@@ -91,6 +91,65 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_scalar_f32_v1(
     }
 }
 
+pub(crate) fn broker_flux_flash_attn_f32_v1(
+    principal: Principal,
+    device: u64,
+    req: v::vgpu::FluxFlashAttnF32V1,
+) -> i32 {
+    if req.reserved != 0 {
+        return -22;
+    }
+    let (Ok(q_offset), Ok(k_offset), Ok(v_offset), Ok(out_offset)) = (
+        usize::try_from(req.q_offset),
+        usize::try_from(req.k_offset),
+        usize::try_from(req.v_offset),
+        usize::try_from(req.out_offset),
+    ) else {
+        return -22;
+    };
+    vgpu::call_flux_flash_attn_f32_v1(
+        principal,
+        DeviceHandle::from_raw(device),
+        BufferHandle::from_raw(req.arena_buffer),
+        q_offset,
+        k_offset,
+        v_offset,
+        out_offset,
+        req.heads,
+        req.seq_len,
+        f32::from_bits(req.scale_bits),
+    )
+    .map(|()| 0)
+    .unwrap_or_else(|rc| rc)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_flux_flash_attn_f32_v1(
+    device: u64,
+    req: *const v::vgpu::FluxFlashAttnF32V1,
+) -> i32 {
+    if req.is_null() {
+        return -14;
+    }
+    let req = unsafe { req.read() };
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let payload = unsafe {
+            core::slice::from_raw_parts(
+                (&req as *const v::vgpu::FluxFlashAttnF32V1).cast::<u8>(),
+                core::mem::size_of::<v::vgpu::FluxFlashAttnF32V1>(),
+            )
+        };
+        guest_rc(
+            trueos_vm::vmcall::OP_BP_VGPU_FLUX_FLASH_ATTN_F32_V1,
+            device,
+            0,
+            payload,
+        )
+    } else {
+        broker_flux_flash_attn_f32_v1(direct_principal(), device, req)
+    }
+}
+
 pub(crate) fn broker_open(principal: Principal, requested: u64) -> Result<u64, i32> {
     vgpu::open(principal, Capabilities::from_bits(requested))
         .map(DeviceHandle::raw)

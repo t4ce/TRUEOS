@@ -2076,6 +2076,76 @@ pub(crate) fn read_buffer(
     Ok(out.len())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn call_flux_flash_attn_f32_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    arena_buffer: BufferHandle,
+    q_offset: usize,
+    k_offset: usize,
+    v_offset: usize,
+    out_offset: usize,
+    heads: u32,
+    seq_len: u32,
+    scale: f32,
+) -> Result<(), i32> {
+    let pages = {
+        let mut broker = BROKER.lock();
+        let device =
+            lookup_device_mut(&mut broker, device_handle, principal).map_err(|e| e.errno())?;
+        ensure_live(device).map_err(|e| e.errno())?;
+        if !device.capabilities.contains(Capabilities::COMPUTE) {
+            return Err(-13);
+        }
+        let device_epoch = device.epoch;
+        let record = lookup_buffer_mut(device, arena_buffer).map_err(|e| e.errno())?;
+        if record.epoch != device_epoch {
+            return Err(-32);
+        }
+        if record.in_flight != 0 {
+            return Err(-16);
+        }
+        let required = BUFFER_USAGE_STORAGE | BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE;
+        if record.usage & required != required {
+            return Err(-13);
+        }
+        let BufferBacking::GuestPages { pages, .. } = &record.backing else {
+            return Err(-95);
+        };
+        let pages = pages.clone();
+        record.in_flight = record.in_flight.checked_add(1).ok_or(-16)?;
+        pages
+    };
+
+    let result = crate::intel::gpgpu::dispatch_flux_flash_attn_pages(
+        &pages,
+        q_offset,
+        k_offset,
+        v_offset,
+        out_offset,
+        heads,
+        seq_len,
+        scale,
+    );
+
+    let mut broker = BROKER.lock();
+    if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+        match result {
+            Ok(()) | Err(-22) | Err(-19) | Err(-95) | Err(-16) => {
+                if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                    record.in_flight = record.in_flight.saturating_sub(1);
+                }
+            }
+            // Ambiguous submit (-5) or timeout (-32): leave `in_flight != 0` so
+            // `HvGuestDmaPin` stays quarantined fail-closed until reboot.
+            Err(_) => {
+                device.lost = true;
+            }
+        }
+    }
+    result
+}
+
 pub(crate) fn call_native_scalar_f32_v1(
     principal: Principal,
     device_handle: DeviceHandle,
