@@ -15,7 +15,7 @@ pub(super) struct Identity {
 impl Identity {
     pub(super) fn refresh(&mut self, account: Option<AccountId>) -> bool {
         let cpu_turbo =
-            crate::power::hwp::profile() == Some(crate::power::hwp::Profile::Performance);
+            crate::power::hwp::profile() == Some(crate::power::hwp_policy::Profile::Performance);
         let gpu_turbo = crate::intel::global_gt_power_mode_marker().active;
         let turbo_changed = self.cpu_turbo != cpu_turbo || self.gpu_turbo != gpu_turbo;
         self.cpu_turbo = cpu_turbo;
