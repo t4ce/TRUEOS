@@ -32,6 +32,6 @@
     { "action": "skip", "archive": "chart.bp", "slot": "chr", "settle_ms": 750 },
     { "action": "skip", "archive": "voxy.bp", "slot": "voxy", "settle_ms": 2050 },
     { "action": "skip", "archive": "websys.bp", "slot": "fs", "settle_ms": 750 },
-    { "action": "skip", "archive": "bat.bp", "slot": "bat", "settle_ms": 750, "args": ["--help"] }
+    { "action": "launch", "archive": "flux.bp", "slot": "flu", "settle_ms": 750 }
   ]
 }
