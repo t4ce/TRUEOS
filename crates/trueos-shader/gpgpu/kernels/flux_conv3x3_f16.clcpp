@@ -1,0 +1,124 @@
+// Direct SIMD16 3x3 stride=1 pad=1 convolution with FP16 inputs/weights,
+// optional FP32 bias, and FP32 accumulation/output for FLUX.2 VAE decoder.
+//
+// Zero im2col buffer, zero SLM, zero scratch:
+//   - group_id(0): 16 contiguous output x positions (lane 0..15 -> coalesced R/W)
+//   - group_id(1): output y position (0..h)
+//   - group_id(2): group of `oc_per_group = 4` output channels (4x input reuse in GRFs)
+//
+// Tensor layouts (standard NCHW, batch=1):
+//   - input:   half  [c_in, h, w]
+//   - weights: half  [c_out, c_in, 9] (3x3 row-major)
+//   - bias:    float [c_out] (ignored when has_bias == 0)
+//   - output:  float [c_out, h, w]
+
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#include "include/trueos_clcpp.hpp"
+
+namespace trueos::gpgpu::flux_conv3x3 {
+
+inline constexpr uint tile_x = 16u;
+inline constexpr uint oc_per_group = 4u;
+
+__attribute__((always_inline)) inline float load_h(__global const half *ptr, uint idx) {
+    return convert_float(ptr[idx]);
+}
+
+} // namespace trueos::gpgpu::flux_conv3x3
+
+TRUEOS_REQD_SUB_GROUP_SIZE_16
+__attribute__((reqd_work_group_size(16, 1, 1)))
+__kernel void flux_conv3x3_f16(
+    __global const half *inp_f16,
+    __global const half *weights_f16,
+    __global const float *bias_f32,
+    __global float *out_f32,
+    uint c_in,
+    uint c_out,
+    uint h,
+    uint w,
+    uint has_bias)
+{
+    using namespace trueos::gpgpu::flux_conv3x3;
+
+    const uint lane = uint(get_local_id(0));
+    const uint x = uint(get_group_id(0)) * tile_x + lane;
+    const uint y = uint(get_group_id(1));
+    const uint oc0 = uint(get_group_id(2)) * oc_per_group;
+
+    if (y >= h || oc0 >= c_out || c_in == 0u || h == 0u || w == 0u) {
+        return;
+    }
+
+    const bool valid_x = x < w;
+    const bool has_xm1 = valid_x && x > 0u;
+    const bool has_xp1 = valid_x && (x + 1u) < w;
+    const bool has_ym1 = y > 0u;
+    const bool has_yp1 = (y + 1u) < h;
+
+    const bool has_oc1 = (oc0 + 1u) < c_out;
+    const bool has_oc2 = (oc0 + 2u) < c_out;
+    const bool has_oc3 = (oc0 + 3u) < c_out;
+
+    float acc0 = (has_bias != 0u) ? bias_f32[oc0] : 0.0f;
+    float acc1 = (has_bias != 0u && has_oc1) ? bias_f32[oc0 + 1u] : 0.0f;
+    float acc2 = (has_bias != 0u && has_oc2) ? bias_f32[oc0 + 2u] : 0.0f;
+    float acc3 = (has_bias != 0u && has_oc3) ? bias_f32[oc0 + 3u] : 0.0f;
+
+    const uint spatial = h * w;
+    const uint k_stride = c_in * 9u;
+    const __global half *w0 = weights_f16 + oc0 * k_stride;
+    const __global half *w1 = weights_f16 + (has_oc1 ? (oc0 + 1u) : oc0) * k_stride;
+    const __global half *w2 = weights_f16 + (has_oc2 ? (oc0 + 2u) : oc0) * k_stride;
+    const __global half *w3 = weights_f16 + (has_oc3 ? (oc0 + 3u) : oc0) * k_stride;
+
+    const uint ym1 = has_ym1 ? (y - 1u) : 0u;
+    const uint yp1 = has_yp1 ? (y + 1u) : 0u;
+    const uint xm1 = has_xm1 ? (x - 1u) : 0u;
+    const uint xp1 = has_xp1 ? (x + 1u) : 0u;
+
+    for (uint ic = 0u; ic < c_in; ++ic) {
+        const __global half *plane = inp_f16 + ic * spatial;
+        const uint k_off = ic * 9u;
+
+        // Load 3x3 neighborhood once and reuse across all 4 output channels.
+        const float p00 = (has_ym1 && has_xm1) ? load_h(plane, ym1 * w + xm1) : 0.0f;
+        const float p01 = (has_ym1 && valid_x) ? load_h(plane, ym1 * w + x)   : 0.0f;
+        const float p02 = (has_ym1 && has_xp1) ? load_h(plane, ym1 * w + xp1) : 0.0f;
+
+        const float p10 = has_xm1 ? load_h(plane, y * w + xm1) : 0.0f;
+        const float p11 = valid_x ? load_h(plane, y * w + x)   : 0.0f;
+        const float p12 = has_xp1 ? load_h(plane, y * w + xp1) : 0.0f;
+
+        const float p20 = (has_yp1 && has_xm1) ? load_h(plane, yp1 * w + xm1) : 0.0f;
+        const float p21 = (has_yp1 && valid_x) ? load_h(plane, yp1 * w + x)   : 0.0f;
+        const float p22 = (has_yp1 && has_xp1) ? load_h(plane, yp1 * w + xp1) : 0.0f;
+
+        #define ACCUM_OC(ACC, W) do { \
+            ACC = fma(p00, load_h(W, k_off + 0u), ACC); \
+            ACC = fma(p01, load_h(W, k_off + 1u), ACC); \
+            ACC = fma(p02, load_h(W, k_off + 2u), ACC); \
+            ACC = fma(p10, load_h(W, k_off + 3u), ACC); \
+            ACC = fma(p11, load_h(W, k_off + 4u), ACC); \
+            ACC = fma(p12, load_h(W, k_off + 5u), ACC); \
+            ACC = fma(p20, load_h(W, k_off + 6u), ACC); \
+            ACC = fma(p21, load_h(W, k_off + 7u), ACC); \
+            ACC = fma(p22, load_h(W, k_off + 8u), ACC); \
+        } while (0)
+
+        ACCUM_OC(acc0, w0);
+        ACCUM_OC(acc1, w1);
+        ACCUM_OC(acc2, w2);
+        ACCUM_OC(acc3, w3);
+
+        #undef ACCUM_OC
+    }
+
+    if (valid_x) {
+        const uint pix = y * w + x;
+        out_f32[oc0 * spatial + pix] = acc0;
+        if (has_oc1) out_f32[(oc0 + 1u) * spatial + pix] = acc1;
+        if (has_oc2) out_f32[(oc0 + 2u) * spatial + pix] = acc2;
+        if (has_oc3) out_f32[(oc0 + 3u) * spatial + pix] = acc3;
+    }
+}

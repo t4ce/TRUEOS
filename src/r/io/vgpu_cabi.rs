@@ -150,6 +150,124 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_flux_flash_attn_f32_v1(
     }
 }
 
+pub(crate) fn broker_flux_q8_matmul_dp4a_v1(
+    principal: Principal,
+    device: u64,
+    req: v::vgpu::FluxQ8MatmulDp4aV1,
+) -> i32 {
+    if req.reserved != 0 {
+        return -22;
+    }
+    let (Ok(tiles_offset), Ok(lhs_offset), Ok(out_offset)) = (
+        usize::try_from(req.tiles_offset),
+        usize::try_from(req.lhs_offset),
+        usize::try_from(req.out_offset),
+    ) else {
+        return -22;
+    };
+    vgpu::call_flux_q8_matmul_dp4a_v1(
+        principal,
+        DeviceHandle::from_raw(device),
+        BufferHandle::from_raw(req.arena_buffer),
+        tiles_offset,
+        lhs_offset,
+        out_offset,
+        req.m,
+        req.kb,
+        req.n,
+    )
+    .map(|()| 0)
+    .unwrap_or_else(|rc| rc)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_flux_q8_matmul_dp4a_v1(
+    device: u64,
+    req: *const v::vgpu::FluxQ8MatmulDp4aV1,
+) -> i32 {
+    if req.is_null() {
+        return -14;
+    }
+    let req = unsafe { req.read() };
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let payload = unsafe {
+            core::slice::from_raw_parts(
+                (&req as *const v::vgpu::FluxQ8MatmulDp4aV1).cast::<u8>(),
+                core::mem::size_of::<v::vgpu::FluxQ8MatmulDp4aV1>(),
+            )
+        };
+        guest_rc(
+            trueos_vm::vmcall::OP_BP_VGPU_FLUX_Q8_MATMUL_DP4A_V1,
+            device,
+            0,
+            payload,
+        )
+    } else {
+        broker_flux_q8_matmul_dp4a_v1(direct_principal(), device, req)
+    }
+}
+
+pub(crate) fn broker_flux_conv3x3_f16_v1(
+    principal: Principal,
+    device: u64,
+    req: v::vgpu::FluxConv3x3F16V1,
+) -> i32 {
+    if req.reserved != 0 {
+        return -22;
+    }
+    let (Ok(inp_offset), Ok(weights_offset), Ok(bias_offset), Ok(out_offset)) = (
+        usize::try_from(req.inp_offset),
+        usize::try_from(req.weights_offset),
+        usize::try_from(req.bias_offset),
+        usize::try_from(req.out_offset),
+    ) else {
+        return -22;
+    };
+    vgpu::call_flux_conv3x3_f16_v1(
+        principal,
+        DeviceHandle::from_raw(device),
+        BufferHandle::from_raw(req.arena_buffer),
+        inp_offset,
+        weights_offset,
+        bias_offset,
+        out_offset,
+        req.c_in,
+        req.c_out,
+        req.h,
+        req.w,
+        req.has_bias,
+    )
+    .map(|()| 0)
+    .unwrap_or_else(|rc| rc)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_flux_conv3x3_f16_v1(
+    device: u64,
+    req: *const v::vgpu::FluxConv3x3F16V1,
+) -> i32 {
+    if req.is_null() {
+        return -14;
+    }
+    let req = unsafe { req.read() };
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let payload = unsafe {
+            core::slice::from_raw_parts(
+                (&req as *const v::vgpu::FluxConv3x3F16V1).cast::<u8>(),
+                core::mem::size_of::<v::vgpu::FluxConv3x3F16V1>(),
+            )
+        };
+        guest_rc(
+            trueos_vm::vmcall::OP_BP_VGPU_FLUX_CONV3X3_F16_V1,
+            device,
+            0,
+            payload,
+        )
+    } else {
+        broker_flux_conv3x3_f16_v1(direct_principal(), device, req)
+    }
+}
+
 pub(crate) fn broker_open(principal: Principal, requested: u64) -> Result<u64, i32> {
     vgpu::open(principal, Capabilities::from_bits(requested))
         .map(DeviceHandle::raw)

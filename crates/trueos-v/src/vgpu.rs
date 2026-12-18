@@ -224,6 +224,33 @@ pub struct FluxFlashAttnF32V1 {
 }
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 #[repr(C)]
+pub struct FluxQ8MatmulDp4aV1 {
+    pub arena_buffer: u64,
+    pub tiles_offset: u64,
+    pub lhs_offset: u64,
+    pub out_offset: u64,
+    pub m: u32,
+    pub kb: u32,
+    pub n: u32,
+    pub reserved: u32,
+}
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+#[repr(C)]
+pub struct FluxConv3x3F16V1 {
+    pub arena_buffer: u64,
+    pub inp_offset: u64,
+    pub weights_offset: u64,
+    pub bias_offset: u64,
+    pub out_offset: u64,
+    pub c_in: u32,
+    pub c_out: u32,
+    pub h: u32,
+    pub w: u32,
+    pub has_bias: u32,
+    pub reserved: u32,
+}
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+#[repr(C)]
 pub struct BufferSlice {
     pub buffer: u64,
     pub offset: u64,

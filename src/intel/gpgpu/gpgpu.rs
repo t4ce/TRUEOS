@@ -82,4 +82,6 @@ include!("operations/lz4_blocks.rs");
 include!("rcs/lz4_blocks.rs");
 include!("operations/flux_flash_attn.rs");
 include!("rcs/flux_flash_attn.rs");
+include!("operations/flux_compute_ops.rs");
+include!("rcs/flux_compute_ops.rs");
 

@@ -1,0 +1,131 @@
+// Cooperative SIMD16 Q8_0 matrix multiply (C = A @ B^T) using TRUEOS's exact
+// `TileQ8_0` (B) and `ActQ8_0` (A) layouts from candle-core `repack_x86.rs`.
+//
+// Each SIMD16 workgroup computes 16 contiguous output columns (one per lane)
+// across `rows_per_group = 4` activation rows so every weight load is reused
+// 4x in GRFs with zero scratch and zero SLM.
+//
+// `TileQ8_0` layout (544 bytes = 136 uints per tile):
+//   - d:  [half; 16]   (bytes 0..32,   8 uints)
+//   - qs: [uchar; 512] (bytes 32..544, 128 uints = [g4=0..8][col=0..16][4 bytes], +128 offset)
+//
+// `ActQ8_0` layout (40 bytes = 10 uints per block):
+//   - d:       float   (bytes 0..4)
+//   - bsum128: float   (bytes 4..8)
+//   - qs:      [char; 32] (bytes 8..40, 8 uints)
+
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#include "include/trueos_clcpp.hpp"
+
+namespace trueos::gpgpu::flux_q8 {
+
+inline constexpr uint tile_n = 16u;
+inline constexpr uint tile_words = 136u;   // 544 bytes / 4
+inline constexpr uint tile_d_words = 8u;   // 16 x half = 32 bytes / 4
+inline constexpr uint act_words = 10u;     // 40 bytes / 4
+inline constexpr uint rows_per_group = 4u;
+
+__attribute__((always_inline)) inline int dp4a_u8_s8(uint wu, uint ai, int acc) {
+    // Explicit 4-lane byte dot product (unsigned weight (+128) * signed act).
+    // IGC lowers integer byte-packed dot products to Gen12 DP4A where supported.
+    const int w0 = int(wu & 0xffu);
+    const int w1 = int((wu >> 8u) & 0xffu);
+    const int w2 = int((wu >> 16u) & 0xffu);
+    const int w3 = int((wu >> 24u) & 0xffu);
+    const int a0 = int(char(ai & 0xffu));
+    const int a1 = int(char((ai >> 8u) & 0xffu));
+    const int a2 = int(char((ai >> 16u) & 0xffu));
+    const int a3 = int(char((ai >> 24u) & 0xffu));
+    return acc + w0 * a0 + w1 * a1 + w2 * a2 + w3 * a3;
+}
+
+__attribute__((always_inline)) inline float load_tile_scale(__global const uint *tile, uint lane) {
+    const uint pair = tile[lane >> 1u];
+    const ushort bits = ushort((lane & 1u) == 0u ? (pair & 0xffffu) : (pair >> 16u));
+    return convert_float(as_half(bits));
+}
+
+} // namespace trueos::gpgpu::flux_q8
+
+TRUEOS_REQD_SUB_GROUP_SIZE_16
+__attribute__((reqd_work_group_size(16, 1, 1)))
+__kernel void flux_q8_matmul_dp4a(
+    __global const uint *tiles_u32,
+    __global const uint *lhs_u32,
+    __global float *out_f32,
+    uint m,
+    uint kb,
+    uint n)
+{
+    using namespace trueos::gpgpu::flux_q8;
+
+    const uint nt = uint(get_group_id(0));
+    const uint m0 = uint(get_group_id(1)) * rows_per_group;
+    const uint lane = uint(get_local_id(0));
+
+    if (m == 0u || kb == 0u || n == 0u || (nt * tile_n) >= n || m0 >= m) {
+        return;
+    }
+
+    const uint out_col = nt * tile_n + lane;
+    const bool valid_col = out_col < n;
+    const bool has_r1 = (m0 + 1u) < m;
+    const bool has_r2 = (m0 + 2u) < m;
+    const bool has_r3 = (m0 + 3u) < m;
+
+    const uint m1 = has_r1 ? (m0 + 1u) : m0;
+    const uint m2 = has_r2 ? (m0 + 2u) : m0;
+    const uint m3 = has_r3 ? (m0 + 3u) : m0;
+
+    float acc0 = 0.0f;
+    float acc1 = 0.0f;
+    float acc2 = 0.0f;
+    float acc3 = 0.0f;
+
+    const __global uint *tile_base = tiles_u32 + nt * kb * tile_words;
+    const __global uint *a0_base = lhs_u32 + m0 * kb * act_words;
+    const __global uint *a1_base = lhs_u32 + m1 * kb * act_words;
+    const __global uint *a2_base = lhs_u32 + m2 * kb * act_words;
+    const __global uint *a3_base = lhs_u32 + m3 * kb * act_words;
+
+    for (uint b = 0u; b < kb; ++b) {
+        const __global uint *t = tile_base + b * tile_words;
+        const __global uint *t_qs = t + tile_d_words;
+        const __global uint *a0 = a0_base + b * act_words;
+        const __global uint *a1 = a1_base + b * act_words;
+        const __global uint *a2 = a2_base + b * act_words;
+        const __global uint *a3 = a3_base + b * act_words;
+
+        int isum0 = 0;
+        int isum1 = 0;
+        int isum2 = 0;
+        int isum3 = 0;
+
+        #pragma unroll
+        for (uint g4 = 0u; g4 < 8u; ++g4) {
+            const uint w = t_qs[g4 * tile_n + lane];
+            isum0 = dp4a_u8_s8(w, a0[2u + g4], isum0);
+            isum1 = dp4a_u8_s8(w, a1[2u + g4], isum1);
+            isum2 = dp4a_u8_s8(w, a2[2u + g4], isum2);
+            isum3 = dp4a_u8_s8(w, a3[2u + g4], isum3);
+        }
+
+        const float dw = load_tile_scale(t, lane);
+        const float d0 = as_float(a0[0u]), bs0 = as_float(a0[1u]);
+        const float d1 = as_float(a1[0u]), bs1 = as_float(a1[1u]);
+        const float d2 = as_float(a2[0u]), bs2 = as_float(a2[1u]);
+        const float d3 = as_float(a3[0u]), bs3 = as_float(a3[1u]);
+
+        acc0 = fma(float(isum0) - bs0, dw * d0, acc0);
+        acc1 = fma(float(isum1) - bs1, dw * d1, acc1);
+        acc2 = fma(float(isum2) - bs2, dw * d2, acc2);
+        acc3 = fma(float(isum3) - bs3, dw * d3, acc3);
+    }
+
+    if (valid_col) {
+        out_f32[m0 * n + out_col] = acc0;
+        if (has_r1) out_f32[m1 * n + out_col] = acc1;
+        if (has_r2) out_f32[m2 * n + out_col] = acc2;
+        if (has_r3) out_f32[m3 * n + out_col] = acc3;
+    }
+}

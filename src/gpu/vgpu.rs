@@ -2146,6 +2146,144 @@ pub(crate) fn call_flux_flash_attn_f32_v1(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn call_flux_q8_matmul_dp4a_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    arena_buffer: BufferHandle,
+    tiles_offset: usize,
+    lhs_offset: usize,
+    out_offset: usize,
+    m: u32,
+    kb: u32,
+    n: u32,
+) -> Result<(), i32> {
+    let pages = {
+        let mut broker = BROKER.lock();
+        let device =
+            lookup_device_mut(&mut broker, device_handle, principal).map_err(|e| e.errno())?;
+        ensure_live(device).map_err(|e| e.errno())?;
+        if !device.capabilities.contains(Capabilities::COMPUTE) {
+            return Err(-13);
+        }
+        let device_epoch = device.epoch;
+        let record = lookup_buffer_mut(device, arena_buffer).map_err(|e| e.errno())?;
+        if record.epoch != device_epoch {
+            return Err(-32);
+        }
+        if record.in_flight != 0 {
+            return Err(-16);
+        }
+        let required = BUFFER_USAGE_STORAGE | BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE;
+        if record.usage & required != required {
+            return Err(-13);
+        }
+        let BufferBacking::GuestPages { pages, .. } = &record.backing else {
+            return Err(-95);
+        };
+        let pages = pages.clone();
+        record.in_flight = record.in_flight.checked_add(1).ok_or(-16)?;
+        pages
+    };
+
+    let result = crate::intel::gpgpu::dispatch_flux_q8_matmul_dp4a_pages(
+        &pages,
+        tiles_offset,
+        lhs_offset,
+        out_offset,
+        m,
+        kb,
+        n,
+    );
+
+    let mut broker = BROKER.lock();
+    if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+        match result {
+            Ok(()) | Err(-22) | Err(-19) | Err(-95) | Err(-16) => {
+                if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                    record.in_flight = record.in_flight.saturating_sub(1);
+                }
+            }
+            Err(_) => {
+                device.lost = true;
+            }
+        }
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn call_flux_conv3x3_f16_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    arena_buffer: BufferHandle,
+    inp_offset: usize,
+    weights_offset: usize,
+    bias_offset: usize,
+    out_offset: usize,
+    c_in: u32,
+    c_out: u32,
+    h: u32,
+    w: u32,
+    has_bias: u32,
+) -> Result<(), i32> {
+    let pages = {
+        let mut broker = BROKER.lock();
+        let device =
+            lookup_device_mut(&mut broker, device_handle, principal).map_err(|e| e.errno())?;
+        ensure_live(device).map_err(|e| e.errno())?;
+        if !device.capabilities.contains(Capabilities::COMPUTE) {
+            return Err(-13);
+        }
+        let device_epoch = device.epoch;
+        let record = lookup_buffer_mut(device, arena_buffer).map_err(|e| e.errno())?;
+        if record.epoch != device_epoch {
+            return Err(-32);
+        }
+        if record.in_flight != 0 {
+            return Err(-16);
+        }
+        let required = BUFFER_USAGE_STORAGE | BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE;
+        if record.usage & required != required {
+            return Err(-13);
+        }
+        let BufferBacking::GuestPages { pages, .. } = &record.backing else {
+            return Err(-95);
+        };
+        let pages = pages.clone();
+        record.in_flight = record.in_flight.checked_add(1).ok_or(-16)?;
+        pages
+    };
+
+    let result = crate::intel::gpgpu::dispatch_flux_conv3x3_f16_pages(
+        &pages,
+        inp_offset,
+        weights_offset,
+        bias_offset,
+        out_offset,
+        c_in,
+        c_out,
+        h,
+        w,
+        has_bias,
+    );
+
+    let mut broker = BROKER.lock();
+    if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+        match result {
+            Ok(()) | Err(-22) | Err(-19) | Err(-95) | Err(-16) => {
+                if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                    record.in_flight = record.in_flight.saturating_sub(1);
+                }
+            }
+            Err(_) => {
+                device.lost = true;
+            }
+        }
+    }
+    result
+}
+
 pub(crate) fn call_native_scalar_f32_v1(
     principal: Principal,
     device_handle: DeviceHandle,

@@ -148,6 +148,40 @@ fn direct_rcs_push_gpgpu_walker_2d(
         && direct_rcs_push(batch, cursor, GPGPU_WALKER_BOTTOM_MASK)
 }
 
+fn direct_rcs_push_gpgpu_walker_3d(
+    batch: &mut [u32],
+    cursor: &mut usize,
+    payload_offset: usize,
+    indirect_bytes: usize,
+    group_x: u32,
+    group_y: u32,
+    group_z: u32,
+    right_mask: u32,
+) -> bool {
+    if group_x == 0 || group_y == 0 || group_z == 0 || right_mask == 0 {
+        return false;
+    }
+    direct_rcs_push(batch, cursor, GPGPU_WALKER_CMD)
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, indirect_bytes as u32)
+        && direct_rcs_push(batch, cursor, payload_offset as u32)
+        && direct_rcs_push(
+            batch,
+            cursor,
+            (GPGPU_WALKER_SIMD16_SELECT << 30) | (GPGPU_WALKER_GROUP_THREADS - 1),
+        )
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, group_x)
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, group_y)
+        && direct_rcs_push(batch, cursor, 0)
+        && direct_rcs_push(batch, cursor, group_z)
+        && direct_rcs_push(batch, cursor, right_mask)
+        && direct_rcs_push(batch, cursor, GPGPU_WALKER_BOTTOM_MASK)
+}
+
 
 
 
