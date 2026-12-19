@@ -1511,6 +1511,17 @@ unsafe extern "C" {
         device: u64,
         req: *const crate::vgpu::FluxConv3x3F16V1,
     ) -> i32;
+    pub fn trueos_cabi_vgpu_flux_batch_submit_v1(
+        device: u64,
+        req: *const crate::vgpu::FluxBatchSubmitV1,
+        descs: *const crate::vgpu::FluxComputeDescV1,
+        out_seq: *mut u64,
+    ) -> i32;
+    pub fn trueos_cabi_vgpu_flux_batch_poll_v1(
+        device: u64,
+        req: *const crate::vgpu::FluxBatchPollV1,
+        out_status: *mut u32,
+    ) -> i32;
     pub fn trueos_cabi_vgpu_close(device: u64) -> i32;
     pub fn trueos_cabi_vgpu_device_info(device: u64, out_info: *mut crate::vgpu::DeviceInfo)
     -> i32;

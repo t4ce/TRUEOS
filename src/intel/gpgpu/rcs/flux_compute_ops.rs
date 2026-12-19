@@ -2,10 +2,17 @@ const FLUX_Q8_POST_MARKER: u32 = 0x464C_5138;
 const FLUX_Q8_POST_MARKER_SLOT: usize = 4;
 const FLUX_CONV_POST_MARKER: u32 = 0x464C_4333;
 const FLUX_CONV_POST_MARKER_SLOT: usize = 6;
+const FLUX_BATCH_POST_MARKER_SLOT: usize = 8;
+const FLUX_BATCH_STATE_BASE: usize = 64 * 1024;
+const FLUX_BATCH_STATE_STRIDE: usize = 1024;
+const FLUX_BATCH_MAX_DESCS: usize = 32;
 
 const _: () = {
     assert!(FLUX_Q8_POST_MARKER_SLOT & 1 == 0);
     assert!(FLUX_CONV_POST_MARKER_SLOT & 1 == 0);
+    assert!(FLUX_BATCH_POST_MARKER_SLOT & 1 == 0);
+    assert!(FLUX_BATCH_STATE_BASE + FLUX_BATCH_MAX_DESCS * FLUX_BATCH_STATE_STRIDE <= DIRECT_RCS_BATCH_BYTES);
+    assert!(FLUX_BATCH_POST_MARKER_SLOT * 4 + 8 <= DIRECT_RCS_RESULT_BYTES);
     let cq = FLUX_Q8_MATMUL_DP4A_ADLS_CPP_ABI_CONTRACT;
     assert!(matches!(cq.validate(), Ok(())));
     assert!(matches!(FLUX_Q8_MATMUL_DP4A_RPLS_CONTRACT.validate(), Ok(())));
@@ -317,5 +324,273 @@ fn encode_flux_conv3x3_batch(
 
     super::dma_flush(state.batch_virt, DIRECT_RCS_BATCH_BYTES);
     super::dma_flush(state.result_virt, DIRECT_RCS_RESULT_BYTES);
+    true
+}
+
+#[derive(Clone, Copy)]
+struct ValidatedFluxDesc {
+    op: u32,
+    offs: [usize; 4],
+    bytes: [usize; 4],
+    p0: u32,
+    p1: u32,
+    p2: u32,
+    p3: u32,
+    p4: u32,
+}
+
+fn encode_flux_batch(
+    state: DirectRcsState,
+    attn_gpu: u64,
+    q8_gpu: u64,
+    conv_gpu: u64,
+    descs: &[ValidatedFluxDesc],
+    marker: u32,
+) -> bool {
+    if descs.is_empty() || descs.len() > FLUX_BATCH_MAX_DESCS {
+        return false;
+    }
+
+    unsafe {
+        core::ptr::write_bytes(state.result_virt, 0, 64);
+    }
+
+    let batch_len = DIRECT_RCS_BATCH_BYTES / core::mem::size_of::<u32>();
+    let batch = unsafe { core::slice::from_raw_parts_mut(state.batch_virt as *mut u32, batch_len) };
+    let mut cursor = 0usize;
+    let mut ok = true;
+    ok &= direct_rcs_push_compute_3d_entry(
+        batch,
+        &mut cursor,
+        (1 << 9) | (1 << 11),
+        PIPE_CONTROL_RENDER_TARGET_CACHE_FLUSH | PIPE_CONTROL_CS_STALL | 1,
+        (1 << 9) | (1 << 11),
+        PIPE_CONTROL_RENDER_TARGET_CACHE_FLUSH | PIPE_CONTROL_CS_STALL,
+    );
+
+    let mut prev_op = 0u32;
+    for (idx, d) in descs.iter().enumerate() {
+        let base = FLUX_BATCH_STATE_BASE + idx * FLUX_BATCH_STATE_STRIDE;
+        let idd_off = base;
+        let binding_off = base + 64;
+        let surfaces_off = base + 128;
+        let payload_off = base + 384;
+
+        unsafe {
+            core::ptr::write_bytes(state.batch_virt.add(base), 0, 640);
+        }
+
+        let (contract, kernel_gpu, n_regions, is_3d, group_x, group_y, group_z) = match d.op {
+            v::vgpu::FLUX_COMPUTE_OP_FLASH_ATTN_F32 => {
+                let q_per_grp = FLUX_FLASH_ATTN_Q_TRIPLES_PER_GROUP.saturating_mul(3);
+                let gx = d.p1.div_ceil(q_per_grp);
+                let gy = d.p0;
+                if gx == 0 || gy == 0 || gx.saturating_mul(gy) > 4096 {
+                    return false;
+                }
+                (
+                    FLUX_FLASH_ATTN_F32_ADLS_CPP_ABI_CONTRACT,
+                    attn_gpu,
+                    4usize,
+                    false,
+                    gx,
+                    gy,
+                    1u32,
+                )
+            }
+            v::vgpu::FLUX_COMPUTE_OP_Q8_MATMUL_DP4A => {
+                let gx = d.p2 / 16;
+                let gy = d.p0.div_ceil(4);
+                if gx == 0 || gy == 0 {
+                    return false;
+                }
+                (
+                    FLUX_Q8_MATMUL_DP4A_ADLS_CPP_ABI_CONTRACT,
+                    q8_gpu,
+                    3usize,
+                    false,
+                    gx,
+                    gy,
+                    1u32,
+                )
+            }
+            v::vgpu::FLUX_COMPUTE_OP_CONV3X3_F16 => {
+                let gx = d.p3.div_ceil(16);
+                let gy = d.p2;
+                let gz = d.p1.div_ceil(4);
+                if gx == 0 || gy == 0 || gz == 0 {
+                    return false;
+                }
+                (
+                    FLUX_CONV3X3_F16_ADLS_CPP_ABI_CONTRACT,
+                    conv_gpu,
+                    4usize,
+                    true,
+                    gx,
+                    gy,
+                    gz,
+                )
+            }
+            _ => return false,
+        };
+
+        if !direct_rcs_write_interface_descriptor_at(
+            state,
+            idd_off,
+            binding_off,
+            contract.entry_offset as u64,
+            n_regions as u32,
+            contract.cross_thread_data_bytes / 32,
+        ) {
+            return false;
+        }
+
+        for r in 0..n_regions {
+            let surface = surfaces_off + r * 64;
+            let gpu_va = FLUX_FLASH_ATTN_ARENA_GPU + d.offs[r] as u64;
+            if !direct_rcs_write_buffer_surface_state(state, surface, gpu_va, d.bytes[r]) {
+                return false;
+            }
+            unsafe {
+                core::ptr::write_volatile(
+                    state.batch_virt.add(binding_off + r * 4).cast::<u32>(),
+                    surface as u32,
+                );
+                core::ptr::write_unaligned(
+                    state
+                        .batch_virt
+                        .add(payload_off + contract.payload_args[r].offset_bytes as usize)
+                        .cast::<u64>(),
+                    gpu_va,
+                );
+            }
+        }
+
+        unsafe {
+            let payload = state.batch_virt.add(payload_off).cast::<u32>();
+            core::ptr::write_volatile(payload.add(3), 16);
+            core::ptr::write_volatile(payload.add(4), 1);
+            core::ptr::write_volatile(payload.add(5), 1);
+            match d.op {
+                v::vgpu::FLUX_COMPUTE_OP_FLASH_ATTN_F32 => {
+                    core::ptr::write_volatile(payload.add(16), d.p0); // heads
+                    core::ptr::write_volatile(payload.add(17), d.p1); // seq_len
+                    core::ptr::write_volatile(payload.add(18), FLUX_FLASH_ATTN_Q_TRIPLES_PER_GROUP);
+                    core::ptr::write_volatile(payload.add(19), d.p2); // scale_bits
+                }
+                v::vgpu::FLUX_COMPUTE_OP_Q8_MATMUL_DP4A => {
+                    core::ptr::write_volatile(payload.add(14), d.p0); // m
+                    core::ptr::write_volatile(payload.add(15), d.p1); // kb
+                    core::ptr::write_volatile(payload.add(16), d.p2); // n
+                }
+                v::vgpu::FLUX_COMPUTE_OP_CONV3X3_F16 => {
+                    core::ptr::write_volatile(payload.add(16), d.p0); // c_in
+                    core::ptr::write_volatile(payload.add(17), d.p1); // c_out
+                    core::ptr::write_volatile(payload.add(18), d.p2); // h
+                    core::ptr::write_volatile(payload.add(19), d.p3); // w
+                    core::ptr::write_volatile(payload.add(20), d.p4); // has_bias
+                    core::ptr::write_volatile(payload.add(21), 0);
+                    core::ptr::write_volatile(payload.add(22), 0);
+                }
+                _ => return false,
+            }
+            let ids = state
+                .batch_virt
+                .add(payload_off + contract.cross_thread_data_bytes as usize)
+                .cast::<u16>();
+            for lane in 0..16 {
+                core::ptr::write_volatile(ids.add(lane), lane as u16);
+            }
+        }
+
+        if idx > 0 {
+            ok &= direct_rcs_push_pipe_control(
+                batch,
+                &mut cursor,
+                PIPE_CONTROL_INVALIDATE_BITS | PIPE_CONTROL_CS_STALL,
+            );
+        }
+        if idx == 0 || d.op != prev_op {
+            ok &= direct_rcs_push_state_base_address(
+                batch,
+                &mut cursor,
+                state.gpu_va.batch,
+                state.gpu_va.batch,
+                kernel_gpu,
+            );
+            ok &= direct_rcs_push_pipe_control(
+                batch,
+                &mut cursor,
+                PIPE_CONTROL_INVALIDATE_BITS | PIPE_CONTROL_CS_STALL,
+            );
+            if idx == 0 {
+                ok &= direct_rcs_push(batch, &mut cursor, PIPELINE_SELECT_GPGPU);
+                ok &= direct_rcs_push_pipe_control_full(
+                    batch,
+                    &mut cursor,
+                    1 << 9,
+                    PIPE_CONTROL_CS_STALL,
+                );
+                ok &= direct_rcs_push(batch, &mut cursor, MEDIA_VFE_STATE_CMD);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+                ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW3_UOS);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+                ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW5_UOS);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+                ok &= direct_rcs_push(batch, &mut cursor, 0);
+            }
+            prev_op = d.op;
+        }
+        ok &= direct_rcs_push(batch, &mut cursor, MEDIA_INTERFACE_DESCRIPTOR_LOAD_CMD);
+        ok &= direct_rcs_push(batch, &mut cursor, 0);
+        ok &= direct_rcs_push(batch, &mut cursor, 32);
+        ok &= direct_rcs_push(batch, &mut cursor, idd_off as u32);
+        let indirect_bytes = (contract.cross_thread_data_bytes + contract.per_thread_data_bytes) as usize;
+        if is_3d {
+            ok &= direct_rcs_push_gpgpu_walker_3d(
+                batch,
+                &mut cursor,
+                payload_off,
+                indirect_bytes,
+                group_x,
+                group_y,
+                group_z,
+                GPGPU_WALKER_SIMD16_MASK,
+            );
+        } else {
+            ok &= direct_rcs_push_gpgpu_walker_2d(
+                batch,
+                &mut cursor,
+                payload_off,
+                indirect_bytes,
+                group_x,
+                group_y,
+                GPGPU_WALKER_SIMD16_MASK,
+            );
+        }
+    }
+
+    ok &= direct_rcs_push(batch, &mut cursor, MEDIA_STATE_FLUSH_CMD);
+    ok &= direct_rcs_push(batch, &mut cursor, 0);
+    ok &= direct_rcs_push_gpgpu_dispatch_epilogue(
+        batch,
+        &mut cursor,
+        state.gpu_va.result,
+        FLUX_BATCH_POST_MARKER_SLOT,
+        marker,
+    );
+    let cmd_bytes = cursor * core::mem::size_of::<u32>();
+    if !ok || cmd_bytes > FLUX_BATCH_STATE_BASE {
+        return false;
+    }
+
+    super::dma_flush(state.batch_virt, cmd_bytes.next_multiple_of(64));
+    super::dma_flush(
+        unsafe { state.batch_virt.add(FLUX_BATCH_STATE_BASE) },
+        descs.len() * FLUX_BATCH_STATE_STRIDE,
+    );
+    super::dma_flush(state.result_virt, 64);
     true
 }

@@ -2284,6 +2284,133 @@ pub(crate) fn call_flux_conv3x3_f16_v1(
     result
 }
 
+struct InflightFluxBatchOwner {
+    principal: Principal,
+    device: DeviceHandle,
+    arena: BufferHandle,
+    seq: u64,
+}
+
+static INFLIGHT_FLUX_BATCH_OWNER: Mutex<Option<InflightFluxBatchOwner>> = Mutex::new(None);
+
+pub(crate) fn call_flux_batch_submit_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    arena_buffer: BufferHandle,
+    descs: &[v::vgpu::FluxComputeDescV1],
+    flags: u32,
+) -> Result<u64, i32> {
+    let pages = {
+        let mut broker = BROKER.lock();
+        let device =
+            lookup_device_mut(&mut broker, device_handle, principal).map_err(|e| e.errno())?;
+        ensure_live(device).map_err(|e| e.errno())?;
+        if !device.capabilities.contains(Capabilities::COMPUTE) {
+            return Err(-13);
+        }
+        let device_epoch = device.epoch;
+        let record = lookup_buffer_mut(device, arena_buffer).map_err(|e| e.errno())?;
+        if record.epoch != device_epoch {
+            return Err(-32);
+        }
+        if record.in_flight != 0 {
+            return Err(-16);
+        }
+        let required = BUFFER_USAGE_STORAGE | BUFFER_USAGE_MAP_READ | BUFFER_USAGE_MAP_WRITE;
+        if record.usage & required != required {
+            return Err(-13);
+        }
+        let BufferBacking::GuestPages { pages, .. } = &record.backing else {
+            return Err(-95);
+        };
+        let pages = pages.clone();
+        record.in_flight = record.in_flight.checked_add(1).ok_or(-16)?;
+        pages
+    };
+
+    let result = crate::intel::gpgpu::flux_batch_submit_pages(
+        device_handle.raw(),
+        &pages,
+        descs,
+        flags,
+    );
+
+    match result {
+        Ok(seq) => {
+            *INFLIGHT_FLUX_BATCH_OWNER.lock() = Some(InflightFluxBatchOwner {
+                principal,
+                device: device_handle,
+                arena: arena_buffer,
+                seq,
+            });
+            Ok(seq)
+        }
+        Err(rc) => {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                match rc {
+                    -22 | -19 | -95 | -16 => {
+                        if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                            record.in_flight = record.in_flight.saturating_sub(1);
+                        }
+                    }
+                    _ => {
+                        device.lost = true;
+                    }
+                }
+            }
+            Err(rc)
+        }
+    }
+}
+
+pub(crate) fn call_flux_batch_poll_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    seq: u64,
+    timeout_ms: u32,
+) -> Result<u32, i32> {
+    let arena_buffer = {
+        let guard = INFLIGHT_FLUX_BATCH_OWNER.lock();
+        match guard.as_ref() {
+            Some(o) if o.principal == principal && o.device == device_handle && o.seq == seq => {
+                o.arena
+            }
+            Some(_) => return Err(-1),
+            None => return Err(-22),
+        }
+    };
+    let result = crate::intel::gpgpu::flux_batch_poll(device_handle.raw(), seq, timeout_ms);
+    match result {
+        Ok(v::vgpu::FLUX_BATCH_STATUS_PENDING) => Ok(v::vgpu::FLUX_BATCH_STATUS_PENDING),
+        Ok(status) => {
+            *INFLIGHT_FLUX_BATCH_OWNER.lock() = None;
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                    record.in_flight = record.in_flight.saturating_sub(1);
+                }
+            }
+            Ok(status)
+        }
+        Err(rc) => {
+            if rc != -1 && rc != -22 {
+                *INFLIGHT_FLUX_BATCH_OWNER.lock() = None;
+                let mut broker = BROKER.lock();
+                if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                    if let Ok(record) = lookup_buffer_mut(device, arena_buffer) {
+                        record.in_flight = record.in_flight.saturating_sub(1);
+                    }
+                    if rc == -32 {
+                        device.lost = true;
+                    }
+                }
+            }
+            Err(rc)
+        }
+    }
+}
+
 pub(crate) fn call_native_scalar_f32_v1(
     principal: Principal,
     device_handle: DeviceHandle,

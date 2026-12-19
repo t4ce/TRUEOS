@@ -65,6 +65,8 @@ pub const OP_BP_VGPU_SCALAR_F32_V1: u32 = 0x234;
 pub const OP_BP_VGPU_FLUX_FLASH_ATTN_F32_V1: u32 = trueos_vm::vmcall::OP_BP_VGPU_FLUX_FLASH_ATTN_F32_V1;
 pub const OP_BP_VGPU_FLUX_Q8_MATMUL_DP4A_V1: u32 = trueos_vm::vmcall::OP_BP_VGPU_FLUX_Q8_MATMUL_DP4A_V1;
 pub const OP_BP_VGPU_FLUX_CONV3X3_F16_V1: u32 = trueos_vm::vmcall::OP_BP_VGPU_FLUX_CONV3X3_F16_V1;
+pub const OP_BP_VGPU_FLUX_BATCH_SUBMIT_V1: u32 = trueos_vm::vmcall::OP_BP_VGPU_FLUX_BATCH_SUBMIT_V1;
+pub const OP_BP_VGPU_FLUX_BATCH_POLL_V1: u32 = trueos_vm::vmcall::OP_BP_VGPU_FLUX_BATCH_POLL_V1;
 pub const OP_BP_VGPU_BUFFER_WRITE: u32 = 0xB0; // arg0 device,arg1 buffer,payload offset+bytes
 pub const OP_BP_VGPU_BUFFER_READ: u32 = 0xB1; // arg0 device,arg1 buffer,payload offset+len
 pub const OP_BP_VGPU_UI4_SURFACE_ACQUIRE: u32 = 0x124; // arg0 device,arg1 window -> SurfaceInfo
@@ -1618,6 +1620,76 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
                     crate::r::io::vgpu_cabi::broker_flux_conv3x3_f16_v1(principal, arg0, req)
                 })
                 .unwrap_or(-22);
+            write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_FLUX_BATCH_SUBMIT_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let hdr_len = core::mem::size_of::<v::vgpu::FluxBatchSubmitV1>();
+            let desc_size = core::mem::size_of::<v::vgpu::FluxComputeDescV1>();
+            let res: Result<u64, i32> = match request_payload(vm_id, req_len) {
+                Some(payload) if payload.len() >= hdr_len => {
+                    let req = unsafe {
+                        core::ptr::read_unaligned(
+                            payload.as_ptr().cast::<v::vgpu::FluxBatchSubmitV1>(),
+                        )
+                    };
+                    let count = req.desc_count as usize;
+                    if count == 0
+                        || count > v::vgpu::FLUX_BATCH_MAX_DESCS
+                        || payload.len() != hdr_len + count * desc_size
+                    {
+                        Err(-22)
+                    } else {
+                        let mut descs = [v::vgpu::FluxComputeDescV1::default();
+                            v::vgpu::FLUX_BATCH_MAX_DESCS];
+                        for (i, slot) in descs.iter_mut().take(count).enumerate() {
+                            *slot = unsafe {
+                                core::ptr::read_unaligned(
+                                    payload
+                                        .as_ptr()
+                                        .add(hdr_len + i * desc_size)
+                                        .cast::<v::vgpu::FluxComputeDescV1>(),
+                                )
+                            };
+                        }
+                        crate::r::io::vgpu_cabi::broker_flux_batch_submit_v1(
+                            principal,
+                            arg0,
+                            req,
+                            &descs[..count],
+                        )
+                    }
+                }
+                _ => Err(-22),
+            };
+            let data = match res {
+                Ok(batch_seq) => batch_seq,
+                Err(rc) => (rc as i64) as u64,
+            };
+            write_response(vm_id, seq, STATUS_OK, data, 0);
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_FLUX_BATCH_POLL_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let req = request_payload(vm_id, req_len)
+                .filter(|payload| {
+                    payload.len() == core::mem::size_of::<v::vgpu::FluxBatchPollV1>()
+                })
+                .map(|payload| unsafe {
+                    core::ptr::read_unaligned(
+                        payload.as_ptr().cast::<v::vgpu::FluxBatchPollV1>(),
+                    )
+                });
+            let rc = match req {
+                Some(req) => {
+                    match crate::r::io::vgpu_cabi::broker_flux_batch_poll_v1(principal, arg0, req) {
+                        Ok(status) => status as i32,
+                        Err(e) => e,
+                    }
+                }
+                None => -22,
+            };
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }

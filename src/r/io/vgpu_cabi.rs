@@ -268,6 +268,127 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_flux_conv3x3_f16_v1(
     }
 }
 
+pub(crate) fn broker_flux_batch_submit_v1(
+    principal: Principal,
+    device: u64,
+    req: v::vgpu::FluxBatchSubmitV1,
+    descs: &[v::vgpu::FluxComputeDescV1],
+) -> Result<u64, i32> {
+    if req.flags != 0 || descs.is_empty() || descs.len() != req.desc_count as usize {
+        return Err(-22);
+    }
+    vgpu::call_flux_batch_submit_v1(
+        principal,
+        DeviceHandle::from_raw(device),
+        BufferHandle::from_raw(req.arena_buffer),
+        descs,
+        req.flags,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_flux_batch_submit_v1(
+    device: u64,
+    req: *const v::vgpu::FluxBatchSubmitV1,
+    descs: *const v::vgpu::FluxComputeDescV1,
+    out_seq: *mut u64,
+) -> i32 {
+    if req.is_null() || descs.is_null() || out_seq.is_null() {
+        return -14;
+    }
+    let req = unsafe { req.read() };
+    let count = req.desc_count as usize;
+    if count == 0 || count > v::vgpu::FLUX_BATCH_MAX_DESCS {
+        return -22;
+    }
+    let descs_slice = unsafe { core::slice::from_raw_parts(descs, count) };
+    let res = if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let hdr_len = core::mem::size_of::<v::vgpu::FluxBatchSubmitV1>();
+        let desc_bytes = count * core::mem::size_of::<v::vgpu::FluxComputeDescV1>();
+        let mut buf = [0u8; core::mem::size_of::<v::vgpu::FluxBatchSubmitV1>()
+            + v::vgpu::FLUX_BATCH_MAX_DESCS * core::mem::size_of::<v::vgpu::FluxComputeDescV1>()];
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (&req as *const v::vgpu::FluxBatchSubmitV1).cast::<u8>(),
+                buf.as_mut_ptr(),
+                hdr_len,
+            );
+            core::ptr::copy_nonoverlapping(
+                descs.cast::<u8>(),
+                buf.as_mut_ptr().add(hdr_len),
+                desc_bytes,
+            );
+        }
+        guest_handle(
+            trueos_vm::vmcall::OP_BP_VGPU_FLUX_BATCH_SUBMIT_V1,
+            device,
+            0,
+            &buf[..hdr_len + desc_bytes],
+        )
+    } else {
+        broker_flux_batch_submit_v1(direct_principal(), device, req, descs_slice)
+    };
+    match res {
+        Ok(seq) => {
+            unsafe { out_seq.write(seq) };
+            0
+        }
+        Err(rc) => rc,
+    }
+}
+
+pub(crate) fn broker_flux_batch_poll_v1(
+    principal: Principal,
+    device: u64,
+    req: v::vgpu::FluxBatchPollV1,
+) -> Result<u32, i32> {
+    if req.reserved != 0 {
+        return Err(-22);
+    }
+    vgpu::call_flux_batch_poll_v1(
+        principal,
+        DeviceHandle::from_raw(device),
+        req.seq,
+        req.timeout_ms,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_flux_batch_poll_v1(
+    device: u64,
+    req: *const v::vgpu::FluxBatchPollV1,
+    out_status: *mut u32,
+) -> i32 {
+    if req.is_null() || out_status.is_null() {
+        return -14;
+    }
+    let req = unsafe { req.read() };
+    let res = if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let payload = unsafe {
+            core::slice::from_raw_parts(
+                (&req as *const v::vgpu::FluxBatchPollV1).cast::<u8>(),
+                core::mem::size_of::<v::vgpu::FluxBatchPollV1>(),
+            )
+        };
+        let rc = guest_rc(
+            trueos_vm::vmcall::OP_BP_VGPU_FLUX_BATCH_POLL_V1,
+            device,
+            0,
+            payload,
+        );
+        if rc < 0 { Err(rc) } else { Ok(rc as u32) }
+    } else {
+        broker_flux_batch_poll_v1(direct_principal(), device, req)
+    };
+    match res {
+        Ok(status) => {
+            unsafe { out_status.write(status) };
+            0
+        }
+        Err(rc) => rc,
+    }
+}
+
 pub(crate) fn broker_open(principal: Principal, requested: u64) -> Result<u64, i32> {
     vgpu::open(principal, Capabilities::from_bits(requested))
         .map(DeviceHandle::raw)
