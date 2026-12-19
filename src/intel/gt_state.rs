@@ -465,6 +465,91 @@ fn transition_global_gt_power_mode_locked(
     Ok(marker)
 }
 
+static GEN12_TRANSIENT_BOOST_TOKEN: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(1);
+
+fn transient_boost_owns_current_state(
+    state: &Gen12GlobalGtPowerState,
+    lease: Gen12TransientGtBoostLease,
+) -> bool {
+    state.active
+        && state.generation == lease.generation
+        && state.transient_boost == Some(lease)
+}
+
+pub(super) fn acquire_transient_gt_boost(
+    dev: super::Dev,
+) -> Option<Gen12TransientGtBoostLease> {
+    let rp0_ratio = fused_rp0_ratio(dev).ok()?;
+    let mut state = GEN12_GLOBAL_GT_POWER_STATE.lock();
+    if state.active {
+        return None;
+    }
+    let observed_before = super::mmio_read(dev, GEN12_RPNSWREQ);
+    let boost_request = (observed_before & !GEN9_SW_REQ_UNSLICE_RATIO_MASK)
+        | (rp0_ratio << GEN9_SW_REQ_UNSLICE_RATIO_SHIFT);
+    super::mmio_write(dev, GEN12_RPNSWREQ, boost_request);
+    core::sync::atomic::compiler_fence(Ordering::SeqCst);
+
+    let observed_after = super::mmio_read(dev, GEN12_RPNSWREQ);
+    let observed_after_ratio =
+        (observed_after & GEN9_SW_REQ_UNSLICE_RATIO_MASK) >> GEN9_SW_REQ_UNSLICE_RATIO_SHIFT;
+    if observed_after_ratio != rp0_ratio {
+        return None;
+    }
+
+    state.active = true;
+    state.saved_request = observed_before;
+    state.boost_ratio = rp0_ratio;
+    state.generation = state.generation.wrapping_add(1).max(1);
+    let lease = Gen12TransientGtBoostLease {
+        token: GEN12_TRANSIENT_BOOST_TOKEN.fetch_add(1, Ordering::Relaxed),
+        generation: state.generation,
+    };
+    state.transient_boost = Some(lease);
+    state.marker = Gen12GlobalGtPowerMarker {
+        generation: state.generation,
+        active: true,
+        requested_mhz: ratio_to_mhz(observed_after_ratio),
+        actual_mhz: ratio_to_mhz(actual_ratio(dev)),
+        rp0_mhz: ratio_to_mhz(rp0_ratio),
+    };
+    Some(lease)
+}
+
+pub(super) fn release_transient_gt_boost(
+    dev: super::Dev,
+    lease: Gen12TransientGtBoostLease,
+) {
+    let mut state = GEN12_GLOBAL_GT_POWER_STATE.lock();
+    if !transient_boost_owns_current_state(&state, lease) {
+        return;
+    }
+    let observed_before = super::mmio_read(dev, GEN12_RPNSWREQ);
+    let observed_before_ratio =
+        (observed_before & GEN9_SW_REQ_UNSLICE_RATIO_MASK) >> GEN9_SW_REQ_UNSLICE_RATIO_SHIFT;
+    if observed_before_ratio == state.boost_ratio {
+        let restore_request = (observed_before & !GEN9_SW_REQ_UNSLICE_RATIO_MASK)
+            | (state.saved_request & GEN9_SW_REQ_UNSLICE_RATIO_MASK);
+        super::mmio_write(dev, GEN12_RPNSWREQ, restore_request);
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+    }
+    let observed_after = super::mmio_read(dev, GEN12_RPNSWREQ);
+    let observed_after_ratio =
+        (observed_after & GEN9_SW_REQ_UNSLICE_RATIO_MASK) >> GEN9_SW_REQ_UNSLICE_RATIO_SHIFT;
+    let rp0_mhz = state.marker.rp0_mhz;
+    state.active = false;
+    state.transient_boost = None;
+    state.generation = state.generation.wrapping_add(1).max(1);
+    state.marker = Gen12GlobalGtPowerMarker {
+        generation: state.generation,
+        active: false,
+        requested_mhz: ratio_to_mhz(observed_after_ratio),
+        actual_mhz: ratio_to_mhz(actual_ratio(dev)),
+        rp0_mhz,
+    };
+}
+
 pub(super) fn toggle_global_gt_power_mode(
     dev: super::Dev,
 ) -> Result<Gen12GlobalGtPowerMarker, &'static str> {

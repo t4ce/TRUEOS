@@ -208,6 +208,10 @@ pub(crate) fn dispatch_flux_flash_attn_pages(
         return Err(-22);
     }
 
+    let _gt_boost = TransientGtBoostGuard {
+        dev,
+        lease: super::gt_state::acquire_transient_gt_boost(dev),
+    };
     let admission_started = direct_rcs_now_tick();
     loop {
         match direct_rcs_submit_batch_on_lane_state(dev, resources.state, DirectRcsLane::Codec) {

@@ -441,10 +441,25 @@ pub(crate) fn dispatch_flux_conv3x3_f16_pages(
 #[derive(Clone, Copy)]
 struct InflightFluxBatch {
     state: DirectRcsState,
+    dev: super::Dev,
     owner_tag: u64,
     seq: u64,
     marker: u32,
     start_tick: u64,
+    gt_boost: Option<super::gt_state::Gen12TransientGtBoostLease>,
+}
+
+struct TransientGtBoostGuard {
+    dev: super::Dev,
+    lease: Option<super::gt_state::Gen12TransientGtBoostLease>,
+}
+
+impl Drop for TransientGtBoostGuard {
+    fn drop(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            super::gt_state::release_transient_gt_boost(self.dev, lease);
+        }
+    }
 }
 unsafe impl Send for InflightFluxBatch {}
 
@@ -748,14 +763,20 @@ pub(crate) fn flux_batch_submit_pages(
         return Err(-22);
     }
 
+    let mut gt_boost = TransientGtBoostGuard {
+        dev,
+        lease: super::gt_state::acquire_transient_gt_boost(dev),
+    };
     match direct_rcs_submit_batch_on_lane_state(dev, state, DirectRcsLane::Codec) {
         DirectRcsSubmissionState::Submitted => {
             *INFLIGHT_FLUX_BATCH.lock() = Some(InflightFluxBatch {
                 state,
+                dev,
                 owner_tag,
                 seq,
                 marker,
                 start_tick: direct_rcs_now_tick(),
+                gt_boost: gt_boost.lease.take(),
             });
             // Keep `LZ4_ACTIVE = true` until `flux_batch_poll` retires or times out.
             core::mem::forget(admission);
@@ -788,6 +809,9 @@ pub(crate) fn flux_batch_poll(owner_tag: u64, seq: u64, timeout_ms: u32) -> Resu
         complete_direct_rcs_submission_on_lane(DirectRcsLane::Codec);
         *INFLIGHT_FLUX_BATCH.lock() = None;
         LZ4_ACTIVE.store(false, Ordering::Release);
+        if let Some(lease) = entry.gt_boost {
+            super::gt_state::release_transient_gt_boost(entry.dev, lease);
+        }
         return Ok(v::vgpu::FLUX_BATCH_STATUS_DONE);
     }
     let cap_ms = timeout_ms.clamp(1, v::vgpu::FLUX_BATCH_MAX_TIMEOUT_MS) as u64;
@@ -802,6 +826,9 @@ pub(crate) fn flux_batch_poll(owner_tag: u64, seq: u64, timeout_ms: u32) -> Resu
         );
         *INFLIGHT_FLUX_BATCH.lock() = None;
         LZ4_ACTIVE.store(false, Ordering::Release);
+        if let Some(lease) = entry.gt_boost {
+            super::gt_state::release_transient_gt_boost(entry.dev, lease);
+        }
         return Err(-32);
     }
     Ok(v::vgpu::FLUX_BATCH_STATUS_PENDING)

@@ -8,6 +8,11 @@
 // Tiling the KV sweep in blocks of Bc = 16 stores one block's 16 attention scores across the
 // 16 SIMD lanes (3 GRFs total for q0..q2), computing all 16 softmax weights in parallel with
 // a single SIMD16 `native_exp2` per query and rescaling `o0..o2` once per 16 KV tokens.
+//
+// Each lane loads one contiguous `uint4` (4 x packed fp16 pairs = 8 dims = 16 B) so a full
+// 128-dim (256 B) Q/K/V row transfers in a single coalesced `send.dc1 xyzw` message across
+// the SIMD16 subgroup, and IGC lowers all 24 PV accumulators to compacted SIMD16 FP32 FMAs
+// with zero register spills (grf_count = 128, scratch_bytes = 0, slm_bytes = 0).
 
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #include "include/trueos_clcpp.hpp"
@@ -16,7 +21,8 @@ namespace trueos::gpgpu::flux_attn {
 
 inline constexpr uint head_dim = 128u;
 inline constexpr uint row_words = head_dim / 2u; // 64 uints = 128 fp16s
-inline constexpr uint lanes = 16u;
+inline constexpr uint row_u4 = row_words / 4u;    // 16 uint4s per row (1 per lane)
+inline constexpr uint row_out_f4 = head_dim / 4u; // 32 float4s per row (2 per lane)
 inline constexpr uint kv_tile = 16u;
 inline constexpr uint max_heads = 64u;
 inline constexpr uint max_seq_len = 8192u;
@@ -64,7 +70,12 @@ __kernel void flux_flash_attn_f32(
         return;
     }
 
-    const uint head_word_base = head * seq_len * row_words;
+    const uint head_u4_base = head * seq_len * row_u4;
+    const uint head_out_f4_base = head * seq_len * row_out_f4;
+    const __global uint4 *q4 = reinterpret_cast<const __global uint4 *>(q_f16x2);
+    const __global uint4 *k4 = reinterpret_cast<const __global uint4 *>(k_f16x2);
+    const __global uint4 *v4 = reinterpret_cast<const __global uint4 *>(v_f16x2);
+    __global float4 *out4 = reinterpret_cast<__global float4 *>(out_f32x2);
     const uint q_group_start = group_q * (q_triples_per_group * 3u);
     if (q_group_start >= seq_len) {
         return;
@@ -81,16 +92,16 @@ __kernel void flux_flash_attn_f32(
         const bool has_q1 = q1_idx < seq_len;
         const bool has_q2 = q2_idx < seq_len;
 
-        const __global uint *qp0 = q_f16x2 + head_word_base + q0_idx * row_words;
-        const __global uint *qp1 = q_f16x2 + head_word_base + (has_q1 ? q1_idx : q0_idx) * row_words;
-        const __global uint *qp2 = q_f16x2 + head_word_base + (has_q2 ? q2_idx : q0_idx) * row_words;
+        const uint4 qr0 = q4[head_u4_base + q0_idx * row_u4 + lane];
+        const uint4 qr1 = q4[head_u4_base + (has_q1 ? q1_idx : q0_idx) * row_u4 + lane];
+        const uint4 qr2 = q4[head_u4_base + (has_q2 ? q2_idx : q0_idx) * row_u4 + lane];
 
-        const half2 q0_0 = u32_to_h2(qp0[0u * lanes + lane]), q0_1 = u32_to_h2(qp0[1u * lanes + lane]),
-                    q0_2 = u32_to_h2(qp0[2u * lanes + lane]), q0_3 = u32_to_h2(qp0[3u * lanes + lane]);
-        const half2 q1_0 = u32_to_h2(qp1[0u * lanes + lane]), q1_1 = u32_to_h2(qp1[1u * lanes + lane]),
-                    q1_2 = u32_to_h2(qp1[2u * lanes + lane]), q1_3 = u32_to_h2(qp1[3u * lanes + lane]);
-        const half2 q2_0 = u32_to_h2(qp2[0u * lanes + lane]), q2_1 = u32_to_h2(qp2[1u * lanes + lane]),
-                    q2_2 = u32_to_h2(qp2[2u * lanes + lane]), q2_3 = u32_to_h2(qp2[3u * lanes + lane]);
+        const half2 q0_0 = u32_to_h2(qr0.x), q0_1 = u32_to_h2(qr0.y),
+                    q0_2 = u32_to_h2(qr0.z), q0_3 = u32_to_h2(qr0.w);
+        const half2 q1_0 = u32_to_h2(qr1.x), q1_1 = u32_to_h2(qr1.y),
+                    q1_2 = u32_to_h2(qr1.z), q1_3 = u32_to_h2(qr1.w);
+        const half2 q2_0 = u32_to_h2(qr2.x), q2_1 = u32_to_h2(qr2.y),
+                    q2_2 = u32_to_h2(qr2.z), q2_3 = u32_to_h2(qr2.w);
 
         float o0_0 = 0.0f, o0_1 = 0.0f, o0_2 = 0.0f, o0_3 = 0.0f,
               o0_4 = 0.0f, o0_5 = 0.0f, o0_6 = 0.0f, o0_7 = 0.0f;
@@ -112,11 +123,11 @@ __kernel void flux_flash_attn_f32(
             float s2_blk = neg_inf;
 
             for (uint j = 0u; j < bc; ++j) {
-                const __global uint *kp = k_f16x2 + head_word_base + (kv_base + j) * row_words;
-                const half2 k0 = u32_to_h2(kp[0u * lanes + lane]);
-                const half2 k1 = u32_to_h2(kp[1u * lanes + lane]);
-                const half2 k2 = u32_to_h2(kp[2u * lanes + lane]);
-                const half2 k3 = u32_to_h2(kp[3u * lanes + lane]);
+                const uint4 kr = k4[head_u4_base + (kv_base + j) * row_u4 + lane];
+                const half2 k0 = u32_to_h2(kr.x);
+                const half2 k1 = u32_to_h2(kr.y);
+                const half2 k2 = u32_to_h2(kr.z);
+                const half2 k3 = u32_to_h2(kr.w);
 
                 const half2 p0 = fma(q0_3, k3, fma(q0_2, k2, fma(q0_1, k1, q0_0 * k0)));
                 const half2 p1 = fma(q1_3, k3, fma(q1_2, k2, fma(q1_1, k1, q1_0 * k0)));
@@ -160,37 +171,33 @@ __kernel void flux_flash_attn_f32(
             o2_0 *= a2; o2_1 *= a2; o2_2 *= a2; o2_3 *= a2;
             o2_4 *= a2; o2_5 *= a2; o2_6 *= a2; o2_7 *= a2;
 
-            // Pass 2: accumulate weighted V rows with pure FMA (no per-token rescale).
+            // Pass 2: accumulate weighted V rows with one coalesced uint4 load and SIMD16 FMAs.
             for (uint j = 0u; j < bc; ++j) {
+                const uint4 vr = v4[head_u4_base + (kv_base + j) * row_u4 + lane];
                 const float w0 = sub_group_broadcast(w0_blk, j);
                 const float w1 = sub_group_broadcast(w1_blk, j);
                 const float w2 = sub_group_broadcast(w2_blk, j);
 
-                const __global uint *vp = v_f16x2 + head_word_base + (kv_base + j) * row_words;
                 {
-                    const uint vw = vp[0u * lanes + lane];
-                    const float vl = f16_lo(vw), vh = f16_hi(vw);
+                    const float vl = f16_lo(vr.x), vh = f16_hi(vr.x);
                     o0_0 = fma(w0, vl, o0_0); o0_1 = fma(w0, vh, o0_1);
                     o1_0 = fma(w1, vl, o1_0); o1_1 = fma(w1, vh, o1_1);
                     o2_0 = fma(w2, vl, o2_0); o2_1 = fma(w2, vh, o2_1);
                 }
                 {
-                    const uint vw = vp[1u * lanes + lane];
-                    const float vl = f16_lo(vw), vh = f16_hi(vw);
+                    const float vl = f16_lo(vr.y), vh = f16_hi(vr.y);
                     o0_2 = fma(w0, vl, o0_2); o0_3 = fma(w0, vh, o0_3);
                     o1_2 = fma(w1, vl, o1_2); o1_3 = fma(w1, vh, o1_3);
                     o2_2 = fma(w2, vl, o2_2); o2_3 = fma(w2, vh, o2_3);
                 }
                 {
-                    const uint vw = vp[2u * lanes + lane];
-                    const float vl = f16_lo(vw), vh = f16_hi(vw);
+                    const float vl = f16_lo(vr.z), vh = f16_hi(vr.z);
                     o0_4 = fma(w0, vl, o0_4); o0_5 = fma(w0, vh, o0_5);
                     o1_4 = fma(w1, vl, o1_4); o1_5 = fma(w1, vh, o1_5);
                     o2_4 = fma(w2, vl, o2_4); o2_5 = fma(w2, vh, o2_5);
                 }
                 {
-                    const uint vw = vp[3u * lanes + lane];
-                    const float vl = f16_lo(vw), vh = f16_hi(vw);
+                    const float vl = f16_lo(vr.w), vh = f16_hi(vr.w);
                     o0_6 = fma(w0, vl, o0_6); o0_7 = fma(w0, vh, o0_7);
                     o1_6 = fma(w1, vl, o1_6); o1_7 = fma(w1, vh, o1_7);
                     o2_6 = fma(w2, vl, o2_6); o2_7 = fma(w2, vh, o2_7);
@@ -200,27 +207,21 @@ __kernel void flux_flash_attn_f32(
 
         {
             const float inv = l0 > 0.0f ? (1.0f / l0) : 0.0f;
-            __global float2 *dst = out_f32x2 + head_word_base + q0_idx * row_words;
-            dst[0u * lanes + lane] = (float2)(o0_0 * inv, o0_1 * inv);
-            dst[1u * lanes + lane] = (float2)(o0_2 * inv, o0_3 * inv);
-            dst[2u * lanes + lane] = (float2)(o0_4 * inv, o0_5 * inv);
-            dst[3u * lanes + lane] = (float2)(o0_6 * inv, o0_7 * inv);
+            __global float4 *dst = out4 + head_out_f4_base + q0_idx * row_out_f4 + lane * 2u;
+            dst[0] = (float4)(o0_0 * inv, o0_1 * inv, o0_2 * inv, o0_3 * inv);
+            dst[1] = (float4)(o0_4 * inv, o0_5 * inv, o0_6 * inv, o0_7 * inv);
         }
         if (has_q1) {
             const float inv = l1 > 0.0f ? (1.0f / l1) : 0.0f;
-            __global float2 *dst = out_f32x2 + head_word_base + q1_idx * row_words;
-            dst[0u * lanes + lane] = (float2)(o1_0 * inv, o1_1 * inv);
-            dst[1u * lanes + lane] = (float2)(o1_2 * inv, o1_3 * inv);
-            dst[2u * lanes + lane] = (float2)(o1_4 * inv, o1_5 * inv);
-            dst[3u * lanes + lane] = (float2)(o1_6 * inv, o1_7 * inv);
+            __global float4 *dst = out4 + head_out_f4_base + q1_idx * row_out_f4 + lane * 2u;
+            dst[0] = (float4)(o1_0 * inv, o1_1 * inv, o1_2 * inv, o1_3 * inv);
+            dst[1] = (float4)(o1_4 * inv, o1_5 * inv, o1_6 * inv, o1_7 * inv);
         }
         if (has_q2) {
             const float inv = l2 > 0.0f ? (1.0f / l2) : 0.0f;
-            __global float2 *dst = out_f32x2 + head_word_base + q2_idx * row_words;
-            dst[0u * lanes + lane] = (float2)(o2_0 * inv, o2_1 * inv);
-            dst[1u * lanes + lane] = (float2)(o2_2 * inv, o2_3 * inv);
-            dst[2u * lanes + lane] = (float2)(o2_4 * inv, o2_5 * inv);
-            dst[3u * lanes + lane] = (float2)(o2_6 * inv, o2_7 * inv);
+            __global float4 *dst = out4 + head_out_f4_base + q2_idx * row_out_f4 + lane * 2u;
+            dst[0] = (float4)(o2_0 * inv, o2_1 * inv, o2_2 * inv, o2_3 * inv);
+            dst[1] = (float4)(o2_4 * inv, o2_5 * inv, o2_6 * inv, o2_7 * inv);
         }
     }
 }

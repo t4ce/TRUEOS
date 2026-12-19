@@ -5,10 +5,10 @@
       "class": 64,
       "endianness": "little",
       "machine": 205,
-      "sha256": "bbb1c3bd2e4366274ac147914a05fb46818856dfb38577417fcb705d8f94a5dd",
-      "size_bytes": 44184,
+      "sha256": "063249dc8dc0823cd79b57d54ea0da371c4cfbecfb130820d4c9e80f829d5410",
+      "size_bytes": 52488,
       "type": "relocatable",
-      "ze_info_section_offset": 38856,
+      "ze_info_section_offset": 47160,
       "ze_info_section_size": 4508
     },
     "kernels": [
@@ -247,13 +247,13 @@
         ],
         "text": {
           "entry_offset": 64,
-          "entry_size": 6232,
+          "entry_size": 7032,
           "section_alignment": 0,
           "section_name": ".text.flux_flash_attn_f32",
           "section_offset": 64,
-          "section_size": 6400,
-          "sha256": "6f8168aa7e99813f92781bd9293bd391d6c4fd8b55aff776d5b958ae3af64c68",
-          "symbol_size": 6232,
+          "section_size": 7168,
+          "sha256": "1a753aa6767ae04d4d751de8bc5150a544451bd138f0d7591bd55b1e40034b6a",
+          "symbol_size": 7032,
           "symbol_value": 0
         },
         "user_attributes": {
@@ -274,10 +274,10 @@
       }
     ],
     "spirv": {
-      "embedded_section_offset": 6536,
-      "embedded_section_size": 32248,
-      "sha256": "d03e2058cda8669e845940572d40dbe913eb3c5cafc47b3dda163d72b035079d",
-      "size_bytes": 32248
+      "embedded_section_offset": 7304,
+      "embedded_section_size": 39780,
+      "sha256": "96069b7cc2343a30db1244e7dd0d78e28425168cda856923a0007040c1ff3cdb",
+      "size_bytes": 39780
     }
   },
   "provenance": {
@@ -344,7 +344,7 @@
       "description": "Clang C++ for OpenCL -> LLVM bitcode -> llvm-spirv"
     },
     "profile": {
-      "path": "tools/intel-gpu-bakery/profiles/adls-4680-r0c-cpp.json",
+      "path": "/home/t4ce/Repositories/tools/intel-gpu-bakery/profiles/adls-4680-r0c-cpp.json",
       "sha256": "66835e5d4fd37f63d767e7e11314ae0cd728eeb7a18abac6fbc90851346816b6"
     },
     "publication_policy": {
@@ -465,7 +465,7 @@
       }
     },
     "toolchain_lock": {
-      "path": "tools/intel-gpu-bakery/toolchains/adls-cpp-proof.lock.json",
+      "path": "/home/t4ce/Repositories/tools/intel-gpu-bakery/toolchains/adls-cpp-proof.lock.json",
       "sha256": "048afdb4e1525e0e72dfd1033448e6b7776b6a71fbf04f093d13505e232d6671"
     }
   },
@@ -476,18 +476,18 @@
   "source": {
     "inputs": [
       {
-        "path": "TRUEOS/crates/trueos-shader/gpgpu/kernels/flux_flash_attn_f32.clcpp",
-        "sha256": "760a350bb24b19ea35d2c470de177954cc3aa13feed7dd4a0e37b21b81d771d3",
-        "size_bytes": 8762
+        "path": "crates/trueos-shader/gpgpu/kernels/flux_flash_attn_f32.clcpp",
+        "sha256": "e5c650bfc1d7d1dbf27e6854ffba11cb76da3498b72b0ba297011f2eca6610dd",
+        "size_bytes": 10542
       },
       {
-        "path": "TRUEOS/crates/trueos-shader/gpgpu/kernels/include/trueos_clcpp.hpp",
+        "path": "crates/trueos-shader/gpgpu/kernels/include/trueos_clcpp.hpp",
         "sha256": "1d8844eeaea238b758b0b2889d591af37b34df2c038ba0fb2177871130059612",
         "size_bytes": 1334
       }
     ],
     "language": "C++ for OpenCL",
-    "path": "TRUEOS/crates/trueos-shader/gpgpu/kernels/flux_flash_attn_f32.clcpp"
+    "path": "crates/trueos-shader/gpgpu/kernels/flux_flash_attn_f32.clcpp"
   },
   "target": {
     "label": "adls",
