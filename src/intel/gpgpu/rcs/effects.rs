@@ -12,8 +12,11 @@ fn direct_rcs_encode_skybox_sample_rgb565_batch(
         return false;
     }
 
+    let used_bytes = (SKYBOX_SAMPLE_PAYLOAD_OFFSET_BYTES + SKYBOX_SAMPLE_INDIRECT_BYTES + 0xFFF)
+        & !0xFFF;
+    let used_bytes = used_bytes.min(DIRECT_RCS_BATCH_BYTES);
     unsafe {
-        core::ptr::write_bytes(state.batch_virt, 0, DIRECT_RCS_BATCH_BYTES);
+        core::ptr::write_bytes(state.batch_virt, 0, used_bytes);
         core::ptr::write_bytes(state.result_virt, 0, DIRECT_RCS_RESULT_BYTES);
     }
 
@@ -121,7 +124,7 @@ fn direct_rcs_encode_skybox_sample_rgb565_batch(
         return false;
     }
 
-    super::dma_flush(state.batch_virt, DIRECT_RCS_BATCH_BYTES);
+    super::dma_flush(state.batch_virt, used_bytes);
     super::dma_flush(state.result_virt, DIRECT_RCS_RESULT_BYTES);
     true
 }

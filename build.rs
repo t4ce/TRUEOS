@@ -177,6 +177,12 @@ fn render_portal_import_resolver(
         String::from("fn resolve_cabi_import(name: &str) -> Option<usize> {\n    match name {\n");
     let mut unresolved = Vec::new();
     for name in import_names {
+        // WC3 x86 is intentionally not a global portal ABI.  Its resolver is
+        // compiled only with `feature = "wc3"` and is reached through the
+        // explicitly WC3-named hook in `hv::blueprint`.
+        if name.starts_with("trueos_cabi_x86_") {
+            continue;
+        }
         // Disabled Gridpaper has no kernel implementation to bind.
         if name.starts_with("trueos_cabi_gridpaper_") && !include_gridpaper {
             continue;

@@ -666,6 +666,7 @@ pub enum VmBootMode {
 
 #[derive(Copy, Clone)]
 enum BlueprintMemoryClass {
+    X86Session,
     RamAssets,
     UniverseRam,
     TokioRuntime,
@@ -679,6 +680,7 @@ enum BlueprintMemoryClass {
 impl BlueprintMemoryClass {
     const fn label(self) -> &'static str {
         match self {
+            Self::X86Session => "x86-session",
             Self::RamAssets => "ram-assets",
             Self::UniverseRam => "universe-ram",
             Self::TokioRuntime => "tokio-runtime",
@@ -1632,12 +1634,41 @@ fn boot_mode_for_vm(vm_id: u8) -> VmBootMode {
         .unwrap_or(VmBootMode::Hull)
 }
 
-fn guest_entry_for_boot_mode(_boot_mode: VmBootMode) -> u64 {
-    guest_launch_rip()
+fn guest_entry_for_boot_mode(boot_mode: VmBootMode) -> u64 {
+    let normal = guest_launch_rip();
+    #[cfg(feature = "wc3")]
+    {
+        wc3::entry_for_mode(boot_mode, normal)
+    }
+    #[cfg(not(feature = "wc3"))]
+    {
+        let _ = boot_mode;
+        normal
+    }
 }
 
-fn guest_fs_base_for_boot_mode(_boot_mode: VmBootMode) -> u64 {
-    GUEST_FS_BASE_RESET
+fn guest_fs_base_for_boot_mode(boot_mode: VmBootMode) -> u64 {
+    #[cfg(feature = "wc3")]
+    {
+        wc3::fs_base_for_mode(boot_mode)
+    }
+    #[cfg(not(feature = "wc3"))]
+    {
+        let _ = boot_mode;
+        GUEST_FS_BASE_RESET
+    }
+}
+
+fn boot_mode_is_wc3_guest(boot_mode: VmBootMode) -> bool {
+    #[cfg(feature = "wc3")]
+    {
+        matches!(boot_mode, VmBootMode::Wc3Probe)
+    }
+    #[cfg(not(feature = "wc3"))]
+    {
+        let _ = boot_mode;
+        false
+    }
 }
 
 fn vm_activity_snapshot() -> (usize, usize) {
@@ -2034,6 +2065,21 @@ pub fn start(vm_id: u8, spawner: &Spawner, stack_mb: Option<usize>) -> Result<()
     start_with_mode(vm_id, VmBootMode::Hull, stack_mb, None, false)
 }
 
+/// Run the private WC3 Gate-0 compatibility-mode probe.
+///
+/// This deliberately does not map `Warcraft III.exe`: the launcher plan makes
+/// successful 32-bit execution, FS-relative memory and VMCALL resume a hard
+/// prerequisite for all PE/Win32 work.
+#[cfg(feature = "wc3")]
+#[allow(
+    dead_code,
+    reason = "private hardware test entry; invoked only by WC3 bring-up images"
+)]
+pub fn start_wc3_probe(vm_id: u8, spawner: &Spawner) -> Result<(), StartError> {
+    let _ = spawner;
+    start_with_mode(vm_id, VmBootMode::Wc3Probe, None, None, false)
+}
+
 pub fn start_blueprint_app_vm(
     vm_id: u8,
     spawner: &Spawner,
@@ -2260,6 +2306,12 @@ fn start_with_mode(
     if boot_mode == VmBootMode::Full && crate::limine::guest_kernel_bytes().is_none() {
         vm.starting.store(false, Ordering::Release);
         return Err(StartError::MissingGuestModule);
+    }
+
+    #[cfg(feature = "wc3")]
+    if boot_mode == VmBootMode::Wc3Probe && wc3::prepare_gate0(vm_id).is_err() {
+        vm.starting.store(false, Ordering::Release);
+        return Err(StartError::GuestMemoryUnavailable);
     }
 
     let is_blueprint_start = pending_blueprint.is_some();
@@ -2997,6 +3049,13 @@ fn classify_blueprint_memory(
     stats: crate::hv::blueprint::ElfAllocStats,
     imports: &[crate::hv::blueprint::ElfImport<'_>],
 ) -> BlueprintMemoryClass {
+    // An x86-session Blueprint owns immutable resident assets in its own heap,
+    // in addition to the small emulator/loader image. Do this before generic
+    // Tokio, graphics and network classification; image size misses the MPQ.
+    if import_name_has(imports, "trueos_cabi_x86_address_space_create_v1") {
+        return BlueprintMemoryClass::X86Session;
+    }
+
     // RAM asset ingestion retains a decoded TAR while redb builds its database.
     // The codec import identifies that peak independently of executable size or
     // incidental listener symbols pulled in by the networking runtime.
@@ -3118,6 +3177,10 @@ fn blueprint_memory_profile_for(
             // headroom. Refuse a smaller arena instead of failing mid-preload.
             // This is Blueprint backing RAM, not XP process virtual memory.
 
+            // Admit the 1 GiB whole-file read ceiling plus runtime/loader
+            // headroom. Refuse a smaller arena instead of failing mid-preload.
+            // This is Blueprint backing RAM, not XP process virtual memory.
+            BlueprintMemoryClass::X86Session => (2048, 2048, 2048, 16, 32, 128),
             // Voxygen's ~190 MiB image, ~424 MiB staging TAR, and redb's old
             // and new backing buffers overlap during growth. Reserve room for
             // the full import; do not accept the former 1 GiB server budget.
@@ -4465,7 +4528,8 @@ fn clear_blueprint_process_context(vm_id: u8) -> BlueprintTerminalCleanup {
     if let Some(slot) = BLUEPRINT_PROCESS_CONTEXTS.get(vm_id as usize) {
         cleanup.context_present = slot.lock().take().is_some();
     }
-
+    #[cfg(feature = "wc3")]
+    crate::hv::wc3::purge_one_shot_state(vm_id);
     crate::r::native_process::reset(vm_id);
     if let Some(slot) = BLUEPRINT_CONSOLE_LOG_BUFFERS.get(vm_id as usize) {
         let _ = slot.lock().take();
@@ -4575,7 +4639,15 @@ async fn vm_task(vm_id: u8, mut lane_lease: crate::hv::lane::LaneLease) {
     let guest = crate::limine::guest_kernel_bytes();
     match boot_mode {
         #[cfg(feature = "wc3")]
-        VmBootMode::Wc3Probe => {}
+        VmBootMode::Wc3Probe => {
+            crate::log_important!(target: "hv";
+                "wc3: gate-0 VMX launch vm={} entry=0x{:08X} stack_top=0x{:08X} fs_base=0x{:08X}",
+                vm_id,
+                guest_entry_for_boot_mode(boot_mode),
+                guest_stack_top_for_vm(vm_id),
+                guest_fs_base_for_boot_mode(boot_mode)
+            );
+        }
         VmBootMode::Full => {
             let guest_len = guest.map(|b| b.len()).unwrap_or(0);
             hvlogf(format_args!("hv: vm{} lifecycle: full guest bytes={}", vm_id, guest_len));
@@ -5377,7 +5449,12 @@ async fn vmx_launch_once_with_ept_vpid(
             VMEXIT_REASON_VMCALL => {
                 let len = vmread(VMCS_VMEXIT_INSTRUCTION_LEN).ok_or("vmread instr len")?;
                 vmwrite(VMCS_GUEST_RIP, lr.guest_rip + len)?;
-
+                #[cfg(feature = "wc3")]
+                let mut outcome = match boot_mode_for_vm(vm_id) {
+                    VmBootMode::Wc3Probe => wc3::handle_vmcall(vm_id),
+                    _ => crate::hv::vmcall::dispatch(vm_id),
+                };
+                #[cfg(not(feature = "wc3"))]
                 let mut outcome = crate::hv::vmcall::dispatch(vm_id);
                 'vmcall: loop {
                     match outcome {
@@ -5818,9 +5895,24 @@ fn setup_vmcs_host_and_controls(
             | PROC_BASED_ACTIVATE_SECONDARY
             | PROC_BASED_USE_TSC_OFFSETTING,
     );
-    let requested_entry = { ENTRY_CTL_IA32E_MODE_GUEST };
+    // A transient protected-32 carrier supplies a legacy PAE root, not a
+    // four-level IA-32e root.  Leaving IA32E_MODE_GUEST set makes the CPU
+    // reinterpret that PDPT as a PML4 and fault on the first instruction
+    // fetch even though the intended PAE leaf is present.
+    #[cfg(feature = "wc3")]
+    let requested_entry = if protected32.is_some() {
+        0
+    } else {
+        ENTRY_CTL_IA32E_MODE_GUEST
+    };
+    #[cfg(not(feature = "wc3"))]
+    let requested_entry = ENTRY_CTL_IA32E_MODE_GUEST;
     let entry = crate::hv::vmx::adjust_vmx_ctrl(entry_msr, requested_entry);
-    {
+    #[cfg(feature = "wc3")]
+    let quiet_protected32 = protected32.is_some();
+    #[cfg(not(feature = "wc3"))]
+    let quiet_protected32 = false;
+    if !quiet_protected32 {
         hvlogf(format_args!(
             "hv: vm{}-{} reporting: vmcs controls pin=0x{:08X} proc=0x{:08X} proc2=0x{:08X} exit=0x{:08X} entry=0x{:08X} vpid={} pause_exit={} timer={}",
             current_vm_id_for_log(),
@@ -6026,7 +6118,7 @@ fn setup_vmcs_host_and_controls(
                 ));
                 return Err("host bases");
             }
-            {
+            if !quiet_protected32 {
                 hvlogf(format_args!(
                     "hv: vm{}-{} reporting: host-state cs=0x{:04X} ss=0x{:04X} tr=0x{:04X} tr_base=0x{:016X}",
                     current_vm_id_for_log(),
@@ -6124,12 +6216,13 @@ fn setup_vmcs_host_and_controls(
             vmwrite(VMCS_GUEST_PENDING_DBG, 0)?;
             vmwrite(VMCS_GUEST_VMCS_PREEMPT_TIMER, 0)?;
 
-            let cs = { host_cs };
-            let ss = { host_ss };
-            let ds = { host_ds };
-            let es = { host_es };
-            let fs = { host_fs };
-            let gs = { host_gs };
+            let wc3_guest = boot_mode_is_wc3_guest(boot_mode);
+            let cs = if wc3_guest { 0x08 } else { host_cs };
+            let ss = if wc3_guest { 0x10 } else { host_ss };
+            let ds = if wc3_guest { 0x10 } else { host_ds };
+            let es = if wc3_guest { 0x10 } else { host_es };
+            let fs = if wc3_guest { 0x18 } else { host_fs };
+            let gs = if wc3_guest { 0 } else { host_gs };
             let tr = tr_sel as u64;
             vmwrite(VMCS_GUEST_CS_SELECTOR, cs)?;
             vmwrite(VMCS_GUEST_SS_SELECTOR, ss)?;
@@ -6162,11 +6255,11 @@ fn setup_vmcs_host_and_controls(
             vmwrite(VMCS_GUEST_GDTR_BASE, gdtr.base.as_u64())?;
             vmwrite(VMCS_GUEST_IDTR_BASE, idtr.base.as_u64())?;
 
-            vmwrite(VMCS_GUEST_CS_AR, 0xA09B)?;
+            vmwrite(VMCS_GUEST_CS_AR, if wc3_guest { 0xC09B } else { 0xA09B })?;
             vmwrite(VMCS_GUEST_SS_AR, 0xC093)?;
             vmwrite(VMCS_GUEST_DS_AR, 0xC093)?;
             vmwrite(VMCS_GUEST_ES_AR, 0xC093)?;
-            vmwrite(VMCS_GUEST_FS_AR, 0x10000)?;
+            vmwrite(VMCS_GUEST_FS_AR, if wc3_guest { 0xC093 } else { 0x10000 })?;
             vmwrite(VMCS_GUEST_GS_AR, 0x10000)?;
             vmwrite(VMCS_GUEST_TR_AR, 0x008B)?;
             vmwrite(VMCS_GUEST_LDTR_AR, 0x10000)?;
@@ -6247,7 +6340,7 @@ fn setup_vmcs_host_and_controls(
         ));
         return Err("host bases");
     }
-    {
+    if !quiet_protected32 {
         hvlogf(format_args!(
             "hv: vm{}-{} reporting: host-state cs=0x{:04X} ss=0x{:04X} tr=0x{:04X} tr_base=0x{:016X}",
             current_vm_id_for_log(),
@@ -6281,6 +6374,26 @@ fn setup_vmcs_host_and_controls(
     vmwrite(VMCS_HOST_IA32_PAT, pat)?;
     vmwrite(VMCS_HOST_IA32_EFER, efer)?;
     vmwrite(VMCS_HOST_IA32_PERF_GLOBAL_CTRL, perf_global)?;
+    #[cfg(feature = "wc3")]
+    if let Some(input) = protected32 {
+        setup_vmcs_protected32_guest(
+            input,
+            host_cr0,
+            host_cr4,
+            tr_sel,
+            tr_base,
+            gdtr.base.as_u64(),
+            gdtr.limit,
+            idtr.base.as_u64(),
+            idtr.limit,
+            gs_base,
+            sysenter_cs,
+            sysenter_esp,
+            sysenter_eip,
+            pat,
+        )?;
+        return Ok(preemption_timer_enabled);
+    }
 
     let restored = active_restore_meta(vm_id);
     let guest_rip = restored
@@ -6325,12 +6438,33 @@ fn setup_vmcs_host_and_controls(
     vmwrite(VMCS_GUEST_PENDING_DBG, 0)?;
     vmwrite(VMCS_GUEST_VMCS_PREEMPT_TIMER, 0)?;
 
-    let cs = { CS::get_reg().0 as u64 };
-    let ss = { SS::get_reg().0 as u64 };
-    let ds = { DS::get_reg().0 as u64 };
-    let es = { ES::get_reg().0 as u64 };
-    let fs = { FS::get_reg().0 as u64 };
-    let gs = { GS::get_reg().0 as u64 };
+    let wc3_guest = boot_mode_is_wc3_guest(boot_mode);
+    let cs = if wc3_guest {
+        0x08
+    } else {
+        CS::get_reg().0 as u64
+    };
+    let ss = if wc3_guest {
+        0x10
+    } else {
+        SS::get_reg().0 as u64
+    };
+    let ds = if wc3_guest {
+        0x10
+    } else {
+        DS::get_reg().0 as u64
+    };
+    let es = if wc3_guest {
+        0x10
+    } else {
+        ES::get_reg().0 as u64
+    };
+    let fs = if wc3_guest {
+        0x18
+    } else {
+        FS::get_reg().0 as u64
+    };
+    let gs = if wc3_guest { 0 } else { GS::get_reg().0 as u64 };
     let tr = tr_sel as u64;
     vmwrite(VMCS_GUEST_CS_SELECTOR, cs)?;
     vmwrite(VMCS_GUEST_SS_SELECTOR, ss)?;
@@ -6363,11 +6497,11 @@ fn setup_vmcs_host_and_controls(
     vmwrite(VMCS_GUEST_GDTR_BASE, gdtr.base.as_u64())?;
     vmwrite(VMCS_GUEST_IDTR_BASE, idtr.base.as_u64())?;
 
-    vmwrite(VMCS_GUEST_CS_AR, 0xA09B)?;
+    vmwrite(VMCS_GUEST_CS_AR, if wc3_guest { 0xC09B } else { 0xA09B })?;
     vmwrite(VMCS_GUEST_SS_AR, if ss == 0 { 0x10000 } else { 0xC093 })?;
     vmwrite(VMCS_GUEST_DS_AR, if ds == 0 { 0x10000 } else { 0xC093 })?;
     vmwrite(VMCS_GUEST_ES_AR, if es == 0 { 0x10000 } else { 0xC093 })?;
-    vmwrite(VMCS_GUEST_FS_AR, if fs == 0 { 0x10000 } else { 0xC093 })?;
+    vmwrite(VMCS_GUEST_FS_AR, if wc3_guest { 0xC093 } else if fs == 0 { 0x10000 } else { 0xC093 })?;
     vmwrite(VMCS_GUEST_GS_AR, if gs == 0 { 0x10000 } else { 0xC093 })?;
     vmwrite(VMCS_GUEST_TR_AR, 0x008B)?;
     vmwrite(VMCS_GUEST_LDTR_AR, 0x10000)?;

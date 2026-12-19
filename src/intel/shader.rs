@@ -247,6 +247,12 @@ pub(crate) fn triangle_pipeline_push_color_note() -> &'static str {
 }
 
 
+#[path = "../../crates/trueos-shader/generated_wc3_fixed.rs"]
+mod generated_wc3_fixed;
+pub(crate) fn wc3_fixed_pipeline() -> &'static TrianglePipeline {
+    generated_wc3_fixed::wc3_fixed_pipeline()
+}
+
 #[path = "../../crates/trueos-shader/generated_voxy_headless_tgl.rs"]
 mod voxy_headless_tgl;
 const _: () = assert!(voxy_headless_tgl::SOURCE_FNV1A64 == 0x2EAA72CFCA1B1C77);
