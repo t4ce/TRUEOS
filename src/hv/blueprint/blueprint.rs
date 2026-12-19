@@ -1243,9 +1243,16 @@ fn resolve_known_import(name: &str) -> Option<usize> {
         "__rust_alloc_zeroed" => {
             Some(portal_rust_alloc_zeroed as *const () as usize)
         }
-        _ => resolve_runtime_abi_import(name)
-            .or_else(|| resolve_cabi_import(name))
-            .or_else(|| crate::unix_compat::resolve_import(name)),
+        _ => {
+            #[cfg(feature = "wc3")]
+            let wc3_hit = crate::hv::wc3::wc3_x86_cabi_resolve(name);
+            #[cfg(not(feature = "wc3"))]
+            let wc3_hit = None;
+            wc3_hit
+                .or_else(|| resolve_runtime_abi_import(name))
+                .or_else(|| resolve_cabi_import(name))
+                .or_else(|| crate::unix_compat::resolve_import(name))
+        }
     };
     if address.is_some() && crate::log_os::flags::UI4_DIAG_PROFILE_ENABLED {
         let permission = crate::hv::vmx_permissions::for_import(name);

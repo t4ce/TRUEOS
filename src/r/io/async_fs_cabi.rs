@@ -55,6 +55,7 @@ pub(crate) fn is_virtual_read(path: &str) -> bool {
         || path.starts_with("vFile:hull-navigation/")
         || path.starts_with("vFile:microfont-grid/")
         || path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX)
+        || path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX)
         || crate::r::services::ide_workspace_service::is_read(path)
         || path == trueos_ide::store_protocol::REPLY
 }
@@ -590,6 +591,16 @@ fn start_codex_input_read(owner: u32, path: &str) -> i32 {
     })
 }
 
+fn start_vmic_read(owner: u32, path: &str) -> i32 {
+    crate::allocators::with_host_alloc_domain_strong(|| {
+        let result = crate::r::services::audio_http::voice::read_vmic_for_owner(owner, path);
+        match result {
+            Ok(bytes) => start_completed_read(owner, bytes),
+            Err(error) => error,
+        }
+    })
+}
+
 pub(crate) fn start_object(owner: u32, bytes: &[u8]) -> i32 {
     match crate::r::fs::trueosfs::file_objects::Command::decode(bytes) {
         Ok(command) => start(owner, RequestKind::FileObject(command)),
@@ -637,6 +648,9 @@ pub(crate) fn start_read(owner: u32, path: String) -> i32 {
     }
     if path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX) {
         return start_codex_input_read(owner, &path);
+    }
+    if path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX) {
+        return start_vmic_read(owner, &path);
     }
     if path == TERMINAL_FRONTEND_VFILE {
         let vm = owner & !0x8000_0000;

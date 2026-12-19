@@ -41,7 +41,18 @@ impl Owner {
                 |archive, buildin| !buildin && matches!(archive, "callex.bp" | "codex.bp"),
             ) == Some(true)
     }
+
+    fn is_vmic_owner(self) -> bool {
+        self.is_live()
+            && crate::hv::with_blueprint_network_identity(
+                self.vm,
+                self.generation,
+                |_archive, buildin| !buildin,
+            ) == Some(true)
+    }
 }
+
+pub(crate) const VMIC_VFILE_PREFIX: &str = "vFile:vmic/";
 
 struct Session {
     owner: Owner,
@@ -78,6 +89,44 @@ pub(crate) fn read(vm: u8, generation: u64, command: &str) -> Result<Vec<u8>, i3
             .map(|ipv4| Vec::from(ipv4))
             .ok_or(FS_ERR_NOT_FOUND);
     }
+    session_command(owner, command)
+}
+
+/// Neutral VM-local microphone broker (`vFile:vmic/{list,open,read,close}`).
+/// Shares the exclusive capture lease with `voice::read` while leaving the
+/// GNA3 wake-word tap untouched.
+pub(crate) fn read_vmic_for_owner(owner_id: u32, path: &str) -> Result<Vec<u8>, i32> {
+    let Some(command) = path.strip_prefix(VMIC_VFILE_PREFIX) else {
+        return Err(FS_ERR_BAD_PARAM);
+    };
+    let vm = owner_id & !0x8000_0000;
+    if owner_id & 0x8000_0000 == 0 || vm > u8::MAX as u32 {
+        return Err(FS_ERR_NOT_FOUND);
+    }
+    let vm = vm as u8;
+    let generation = crate::hv::vm_run_generation(vm).ok_or(FS_ERR_NOT_FOUND)?;
+    let owner = Owner { vm, generation };
+    if !owner.is_vmic_owner() {
+        return Err(FS_ERR_PERMISSION_DENIED);
+    }
+    match command {
+        "list" => {
+            let state = if rtp_mic::status().is_some() {
+                "online"
+            } else {
+                "offline"
+            };
+            let line = alloc::format!("esp32-rtp {state} {} 2 s16le\n", rtp_mic::CAPTURE_SAMPLE_RATE);
+            Ok(line.into_bytes())
+        }
+        "open" | "open/default" | "open/esp32-rtp" => session_command(owner, "open"),
+        "read" => session_command(owner, "read"),
+        "close" => session_command(owner, "close"),
+        _ => Err(FS_ERR_BAD_PARAM),
+    }
+}
+
+fn session_command(owner: Owner, command: &str) -> Result<Vec<u8>, i32> {
     let now = monotonic_millis();
     let mut slot = SESSION.lock();
     expire_session(&mut slot, now);

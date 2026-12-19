@@ -54,6 +54,11 @@ static CODEC_RCS_SUBMIT_RUNTIME: Mutex<DirectRcsSubmitRuntime> =
     Mutex::new(DirectRcsSubmitRuntime::new());
 static LZ4_RESOURCES: Mutex<Option<Lz4Resources>> = Mutex::new(None);
 static CODEC_RCS_STATE: Mutex<Option<DirectRcsState>> = Mutex::new(None);
+// The Codec lane retains its private page-table topology and kernel mappings
+// (`lz4`, `flux-flash-attn`, `flux-q8-matmul-dp4a`, `flux-conv3x3-f16`) across
+// resource initializers so adding one kernel never wipes another.
+static CODEC_RCS_PPGTT_RUNTIME: Mutex<FontRcsPpgttRuntime> =
+    Mutex::new(FontRcsPpgttRuntime::new());
 static LZ4_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy)]

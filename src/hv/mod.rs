@@ -35,6 +35,8 @@ mod vmx_permissions;
 pub mod vmx;
 pub mod vnet;
 pub mod vpid;
+#[cfg(feature = "wc3")]
+mod wc3;
 
 use crate::hv::vmx::*;
 

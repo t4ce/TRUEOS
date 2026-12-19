@@ -113,6 +113,8 @@ pub const OP_BP_SERVICE_LANE_CANCELLED: u32 = 0x207;
 /// No arguments/payload: logical CPU slot in low 32 bits, core kind in bits 32..39.
 pub const OP_BP_SERVICE_LANE_PLACEMENT_V1: u32 = 0x25a;
 pub const OP_BP_THREAD_SUBMIT: u32 = 0x217;
+pub const OP_BP_GUEST_COMPUTE_SUBMIT: u32 = 0x215;
+pub const OP_BP_GUEST_COMPUTE_CAPACITY: u32 = 0x216;
 pub const OP_BP_THREAD_CONTROL_V1: u32 = 0x226;
 pub const OP_BP_STOP_CONTROL_V1: u32 = 0x21A; // arg0 register(0)/poll(1) -> rc/requested
 /// `arg0=owned frame`, `arg1=0xRRGGBB`; primary display's shared opaque backdrop.
@@ -170,6 +172,7 @@ pub const OP_BP_VID_OPEN_V2: u32 = 0x183;
 pub const OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT: u32 = 0x141;
 pub const OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT_V2: u32 = 0x14C;
 pub const OP_BP_VGPU_RETAINED_MESH_CREATE: u32 = 0x14D;
+pub const OP_BP_VGPU_UI4_PREPARED_RASTER_BATCH_V1: u32 = 0x218;
 pub const OP_BP_VGPU_RETAINED_MESH_DESTROY: u32 = 0x14E;
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT: u32 = 0x14F;
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V2: u32 = 0x179; // payload RetainedFrameSubmitV2 -> TimelinePoint

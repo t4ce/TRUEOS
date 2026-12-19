@@ -136,6 +136,41 @@ mod audio_http {
         assert_eq!(voice::read(1, 2, "close"), Ok(vec![]));
         assert!(rtp_mic::start_capture().is_ok());
     }
+
+    #[test]
+    fn vmic_vfile_allows_non_codex_blueprints_and_shares_lease() {
+        GENERATION.store(1, Ordering::SeqCst);
+        TIME.store(10_000, Ordering::SeqCst);
+        let other_vm = 0x8000_0000 | 2;
+        let codex_vm = 0x8000_0000 | 0;
+        let buildin_vm = 0x8000_0000 | 4;
+
+        // Buildin VMs and missing VM bit are denied.
+        assert_eq!(voice::read_vmic_for_owner(buildin_vm, "vFile:vmic/list"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read_vmic_for_owner(2, "vFile:vmic/list"), Err(FS_ERR_NOT_FOUND));
+
+        // Any live non-buildin Blueprint can list sources.
+        assert_eq!(
+            voice::read_vmic_for_owner(other_vm, "vFile:vmic/list"),
+            Ok(b"esp32-rtp offline 48000 2 s16le\n".to_vec())
+        );
+
+        send(1, 0, 1);
+        assert_eq!(
+            voice::read_vmic_for_owner(other_vm, "vFile:vmic/list"),
+            Ok(b"esp32-rtp online 48000 2 s16le\n".to_vec())
+        );
+
+        // Open/read/close works for other.bp and shares the exclusive lease with voice::read.
+        assert_eq!(voice::read_vmic_for_owner(other_vm, "vFile:vmic/open/esp32-rtp"), Ok(vec![]));
+        assert_eq!(voice::read_vmic_for_owner(codex_vm, "vFile:vmic/open"), Err(FS_ERR_PERMISSION_DENIED));
+        assert_eq!(voice::read(0, 1, "open"), Err(FS_ERR_PERMISSION_DENIED));
+        send(2, 1, 1);
+        assert_eq!(voice::read_vmic_for_owner(other_vm, "vFile:vmic/read"), Ok(vec![0x34, 0x12, 0xfe, 0xff]));
+        assert_eq!(voice::read_vmic_for_owner(other_vm, "vFile:vmic/close"), Ok(vec![]));
+        assert_eq!(voice::read_vmic_for_owner(codex_vm, "vFile:vmic/open"), Ok(vec![]));
+        assert_eq!(voice::read_vmic_for_owner(codex_vm, "vFile:vmic/close"), Ok(vec![]));
+    }
 }
 '''
 
@@ -150,7 +185,7 @@ def main():
         binary = Path(directory) / 'test_rtp_mic'
         source.write_text(harness)
         subprocess.run(['rustc', '--edition=2024', '--test', str(source), '-o', str(binary)], check=True)
-        subprocess.run([str(binary)], check=True)
+        subprocess.run([str(binary), '--test-threads=1'], check=True)
 
 
 if __name__ == '__main__':

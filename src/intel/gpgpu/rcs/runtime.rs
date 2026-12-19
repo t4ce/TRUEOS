@@ -520,7 +520,55 @@ fn direct_rcs_init_ppgtt(state: DirectRcsState) -> bool {
     if state.gpu_va == FONT_RCS_GPU_VA {
         return font_rcs_init_ppgtt_once(state);
     }
+    if state.gpu_va == CODEC_RCS_GPU_VA {
+        return codec_rcs_init_ppgtt_once(state);
+    }
     direct_rcs_rebuild_ppgtt(state)
+}
+
+/// Install the Codec context's page-table topology and immutable control leaves
+/// exactly once.  Kernel images and arenas (`lz4`, `flux-flash-attn`,
+/// `flux-q8-matmul-dp4a`, `flux-conv3x3-f16`) occupy non-overlapping VAs and
+/// are incrementally mapped afterwards so initializing one never wipes another.
+fn codec_rcs_init_ppgtt_once(state: DirectRcsState) -> bool {
+    if state.gpu_va != CODEC_RCS_GPU_VA || CODEC_RCS_CONTEXT_QUARANTINED.load(Ordering::Acquire) {
+        return false;
+    }
+
+    let mut runtime = CODEC_RCS_PPGTT_RUNTIME.lock();
+    if runtime.initialized {
+        let same_generation = runtime.root_phys == state.ppgtt_phys;
+        drop(runtime);
+        if !same_generation {
+            quarantine_direct_rcs_lane(
+                DirectRcsLane::Codec,
+                "codec-ppgtt-root-generation-mismatch",
+            );
+        }
+        return same_generation;
+    }
+    if runtime.initialization_attempted {
+        return false;
+    }
+
+    runtime.initialization_attempted = true;
+    runtime.root_phys = state.ppgtt_phys;
+    runtime.generation = runtime.generation.saturating_add(1);
+    let generation = runtime.generation;
+    let initialized = direct_rcs_rebuild_ppgtt(state);
+    runtime.initialized = initialized;
+    drop(runtime);
+
+    if initialized {
+        crate::log_info!(target: "gpgpu";
+            "intel/gpgpu: codec-ppgtt initialized=1 generation={} root=0x{:X} topology=exact-once dynamic-leaves=incremental\n",
+            generation,
+            state.ppgtt_phys,
+        );
+    } else {
+        quarantine_direct_rcs_lane(DirectRcsLane::Codec, "codec-ppgtt-initialization-failed");
+    }
+    initialized
 }
 
 /// Install the Font context's page-table topology and immutable control leaves
