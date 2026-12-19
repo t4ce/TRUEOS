@@ -115,6 +115,7 @@ pub const OP_BP_SERVICE_LANE_PLACEMENT_V1: u32 = 0x25a;
 pub const OP_BP_THREAD_SUBMIT: u32 = 0x217;
 pub const OP_BP_GUEST_COMPUTE_SUBMIT: u32 = 0x215;
 pub const OP_BP_GUEST_COMPUTE_CAPACITY: u32 = 0x216;
+pub const OP_BP_X86_LAST_AP_SUBMIT: u32 = 0x227;
 pub const OP_BP_THREAD_CONTROL_V1: u32 = 0x226;
 pub const OP_BP_STOP_CONTROL_V1: u32 = 0x21A; // arg0 register(0)/poll(1) -> rc/requested
 /// `arg0=owned frame`, `arg1=0xRRGGBB`; primary display's shared opaque backdrop.

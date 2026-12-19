@@ -243,6 +243,20 @@ pub fn pick_tokio_blocking_lane() -> Result<LaneTarget, LanePickError> {
     })
 }
 
+#[cfg(feature = "wc3")]
+pub(crate) fn try_lease_x86_last_ap() -> Option<(u32, LaneLease)> {
+    let slot = crate::workers::last_ap_execution_slot()?;
+    crate::workers::spawner_for_slot(slot)?;
+    Some((slot, try_lease(slot, LaneRole::TokioBlocking)?))
+}
+
+#[cfg(feature = "wc3")]
+pub(crate) fn quarantine_x86_lane(slot: usize) {
+    if let Some(owner) = LANE_OWNER.get(slot) {
+        owner.store(LANE_QUARANTINED, Ordering::Release);
+    }
+}
+
 pub fn try_lease_tokio_blocking_lane_for_slot(slot: u32) -> Option<LaneLease> {
     if !crate::workers::is_general_background_worker_slot(slot) {
         return None;

@@ -16,6 +16,7 @@ pub const CORE_PREFERENCE_PREFER_PERFORMANCE: u32 = 1;
 pub const PLACEMENT_UNAVAILABLE: u64 = u64::MAX;
 
 unsafe extern "Rust" {
+    pub fn trueos_x86_last_ap_submit_job(job: Box<dyn FnOnce() + Send + 'static>) -> i32;
     pub fn trueos_service_lane_submit_job(job: Box<dyn FnOnce() + Send + 'static>) -> i32;
     pub fn trueos_service_lane_submit_job_with_preference(
         job: Box<dyn FnOnce() + Send + 'static>,

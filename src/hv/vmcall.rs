@@ -363,6 +363,7 @@ pub const OP_BP_FS_REMOVE: u32 = 0x34; // payload path -> rc
 pub const OP_BP_FS_STAT: u32 = 0x60; // payload path -> rc + kind in response_data[63:32], optional payload kind:u32 len:u64
 pub const OP_BP_THREAD_CURRENT_ID: u32 = 0x61; // response is current TRUEOS vthread id
 pub const OP_BP_SERVICE_LANE_SUBMIT: u32 = 0x62; // arg0/arg1 boxed service-lane job raw parts
+pub const OP_BP_X86_LAST_AP_SUBMIT: u32 = trueos_vm::vmcall::OP_BP_X86_LAST_AP_SUBMIT;
 pub const OP_BP_THREAD_SUBMIT: u32 = 0x217; // raw closure + payload stack bytes/thread identity
 pub const OP_BP_THREAD_CONTROL_V1: u32 = 0x226; // authenticated launch config / scoped Hull hint
 pub const OP_BP_STOP_CONTROL_V1: u32 = 0x21A; // arg0 register(0)/poll(1) -> rc/requested
@@ -3921,7 +3922,11 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             }
             DispatchOutcome::Resume
         }
-        OP_BP_SERVICE_LANE_SUBMIT => {
+        OP_BP_SERVICE_LANE_SUBMIT | OP_BP_X86_LAST_AP_SUBMIT => {
+            if op == OP_BP_X86_LAST_AP_SUBMIT && !cfg!(feature = "wc3") {
+                write_response(vm_id, seq, STATUS_OK, (-2i64) as u64, 0);
+                return DispatchOutcome::Resume;
+            }
             let preference = request_payload(vm_id, req_len)
                 .and_then(crate::r::blocking::service_lane_preference_from_payload);
             let rc = match preference {

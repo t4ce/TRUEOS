@@ -738,11 +738,22 @@ pub(super) fn context_execute(
     }
 
     let mut runtime = runtime_for(owner)?.lock();
-    let context_index = runtime
+    let context_index = match runtime
         .contexts
         .iter()
         .position(|context| context.handle == handle && context.owner == owner)
-        .ok_or(ERR_NOT_FOUND)?;
+    {
+        Some(idx) => idx,
+        None => {
+            crate::log!(
+                "wc3: context_run ERR_NOT_FOUND owner={} handle={} contexts={}\n",
+                owner,
+                handle,
+                runtime.contexts.len()
+            );
+            return Err(ERR_NOT_FOUND);
+        }
+    };
     let space = runtime
         .spaces
         .iter()

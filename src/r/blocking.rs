@@ -898,6 +898,14 @@ pub extern "Rust" fn trueos_service_lane_submit_job(job: BlockingJobFn) -> i32 {
     submit_service_lane_job(job, crate::hv::lane::CorePreference::Any)
 }
 
+pub extern "Rust" fn trueos_x86_last_ap_submit_job(job: BlockingJobFn) -> i32 {
+    if !cfg!(feature = "wc3") {
+        drop(job);
+        return -2;
+    }
+    submit_service_lane_job(job, crate::hv::lane::CorePreference::PreferPerformance)
+}
+
 fn core_preference_from_raw(value: u32) -> Option<crate::hv::lane::CorePreference> {
     match value {
         v::worker_abi::CORE_PREFERENCE_ANY => Some(crate::hv::lane::CorePreference::Any),
