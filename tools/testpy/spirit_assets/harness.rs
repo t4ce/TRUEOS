@@ -27,12 +27,12 @@ fn full_pack_cursor_copy_and_legacy_playback_contract() {
     assert!(lilly::prepare_resident_once());
     let bytes = include_bytes!("@TRUEOS_ROOT@/tools/Lilly.lpak");
     let decoded = trueos_lily_pack::decode(bytes).unwrap();
-    assert_eq!(decoded.frames.len(), 607);
+    assert_eq!(decoded.frames.len(), 173);
     let paths: std::collections::HashSet<_> = decoded.frames.iter().map(|entry| entry.path.as_str()).collect();
     for path in lilly_sequencer::frame_paths() {
         assert!(paths.contains(path), "sequencer frame missing from the embedded pack: {path}");
     }
-    assert_eq!(lilly::resident_frame_count(), 490);
+    assert_eq!(lilly::resident_frame_count(), 105);
     let mut cursor = vec![0; 256 * 256 * 4];
     for (i, info) in decoded.frames.iter().enumerate() {
         let surface = lilly::resident_frame(&info.path).unwrap();
@@ -155,7 +155,7 @@ fn full_pack_cursor_copy_and_legacy_playback_contract() {
         }
         count += 1;
     }
-    assert_eq!(count, 70);
+    assert_eq!(count, 15);
     assert!(lilly::resident_frame("Static_up/codex.png").is_some());
     let frame = lilly::resident_frame("Static_up/codex.png").unwrap();
     let mut short = [12; 32];
@@ -165,11 +165,11 @@ fn full_pack_cursor_copy_and_legacy_playback_contract() {
         assert!(lilly::resident_frame(&format!("Static_up/wish-c/frame_{n:02}.png")).is_some());
     }
     assert!(lilly::resident_frame("Headset_up/static.png").is_some());
-    assert!(lilly::resident_frame("Freestyle_up/clippy/frame_05.png").is_some());
-    assert!(lilly::resident_asset("freestyle.clippy").is_none()); // extras do not change scheduling
+    assert!(lilly::resident_frame("Freestyle_up/clippy/frame_05.png").is_none()); // removed in slimmed idle-only pass
+    assert!(lilly::resident_asset("talk.calm.crossed").is_none()); // non-idle talk clips removed
     let loader = include_str!("@TRUEOS_ROOT@/src/spirit/lilly.rs");
     assert!(!loader.contains("Lilly.tar.lz4"));
     println!(
-        "607 exact bottom-centered cursor copies in premultiplied BGRA; all 70 legacy keys and 490 logical frame slots retain metadata/timing/repeats"
+        "173 exact bottom-centered cursor copies in premultiplied BGRA; all 15 slimmed idle keys and 105 logical frame slots retain metadata/timing/repeats"
     );
 }

@@ -3,7 +3,7 @@ use spin::Mutex;
 use trueos_time::Instant;
 
 use super::lilly::{self, LillyResidentFrame};
-use super::lilly_sequencer::{Contextual, IdleMode, Playback, Sequencer};
+use super::lilly_sequencer::{IdleMode, Playback, Sequencer};
 pub(crate) use super::lilly_sequencer::{SpeechCue, SpeechTurn};
 
 static SEQUENCER: Mutex<Option<Sequencer>> = Mutex::new(None);
@@ -27,13 +27,12 @@ impl LillyScheduledAnimation {
     }
 }
 
+#[deprecated(
+    note = "Sprite-based Spirit Lilly contextual actions are deprecated in favor of realtime emomodel rendering"
+)]
 pub(crate) fn enqueue_contextual_word(word: &str) -> Result<(), LillyProtocolError> {
-    let action = Contextual::from_word(word).ok_or(LillyProtocolError::UnknownContext)?;
-    let mut state = SEQUENCER.lock();
-    let sequencer = state.get_or_insert_with(|| Sequencer::new(crate::tyche::soft_rng()));
-    if !sequencer.enqueue(action) {
-        return Err(LillyProtocolError::RingFull);
-    }
+    crate::log_warn!(target: "spirit";
+        "trueos-spirit: deprecated contextual action word={:?} action=ignored\n", word);
     Ok(())
 }
 
@@ -62,11 +61,17 @@ pub(crate) fn idle_ambient_mode() -> IdleMode {
         .map_or(IdleMode::Normal, Sequencer::ambient_mode)
 }
 
+#[deprecated(
+    note = "Sprite-based Spirit Lilly speech/talk cues are deprecated in favor of realtime emomodel rendering"
+)]
 pub(crate) fn speech_event(turn: SpeechTurn, stream: u64, cue: SpeechCue) {
-    SEQUENCER
-        .lock()
-        .get_or_insert_with(|| Sequencer::new(crate::tyche::soft_rng()))
-        .speech_event(turn, stream, cue);
+    crate::log_warn!(target: "spirit";
+        "trueos-spirit: deprecated speech cue vm={} gen={} turn={} stream={} cue={:?} action=ignored\n",
+        turn.vm_id,
+        turn.generation,
+        turn.turn,
+        stream,
+        cue);
 }
 
 pub(super) fn set_window_sound(selected: bool) {
@@ -81,6 +86,9 @@ pub(super) fn set_window_sound(selected: bool) {
 }
 
 /// Keep the legacy ABI callable so older guests can run during rollout.
+#[deprecated(
+    note = "Sprite-based Spirit Lilly emotion signals are deprecated in favor of realtime emomodel rendering"
+)]
 pub(crate) fn enqueue_presentation_word(word: &str) -> Result<usize, LillyProtocolError> {
     crate::log_warn!(target: "spirit";
         "trueos-spirit: deprecated emotion signal word={:?} action=ignored\n", word);
@@ -96,16 +104,9 @@ pub(super) fn shift_deadlines(duration_ms: u64) {
 pub(super) fn next_animation() -> Result<LillyScheduledAnimation, LillyProtocolError> {
     let now_ms = Instant::now().as_millis();
     let collapse = super::codex_handoff::needs_crossed();
-    let speech_stream = SEQUENCER.lock().as_ref().and_then(Sequencer::speech_stream);
-    let speech_playing = speech_stream.map(|stream| {
-        (stream, crate::r::services::audio_playback::source_active(stream))
-    });
     let playback = {
         let mut state = SEQUENCER.lock();
         let sequencer = state.get_or_insert_with(|| Sequencer::new(crate::tyche::soft_rng()));
-        if let Some((stream, active)) = speech_playing {
-            sequencer.observe_speech_stream(stream, active, now_ms);
-        }
         sequencer.next(now_ms, collapse)
     };
     let first_path = playback.frames[0];

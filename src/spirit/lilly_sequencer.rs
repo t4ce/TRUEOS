@@ -10,9 +10,6 @@ mod catalog;
 const QUEUE_CAPACITY: usize = 32;
 const REST_POLL_MS: u64 = 50;
 const SHARED_FRAME_MS: u16 = 100;
-const TALK_IDLE_MS: u64 = 500;
-const SPEECH_DRAIN_GRACE_MS: u64 = 250;
-const RECENT_SPEECH_TURNS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pose {
@@ -51,6 +48,9 @@ pub(super) fn frame_paths() -> impl Iterator<Item = &'static str> {
         .flat_map(|clip| clip.frames.iter().copied())
 }
 
+#[deprecated(
+    note = "Sprite-based Spirit Lilly contextual actions are deprecated in favor of realtime emomodel rendering"
+)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Contextual {
     Angry,
@@ -71,6 +71,7 @@ pub(crate) enum Contextual {
     Happy,
 }
 
+#[allow(deprecated)]
 impl Contextual {
     pub(crate) fn from_word(word: &str) -> Option<Self> {
         use Contextual::*;
@@ -95,63 +96,6 @@ impl Contextual {
         NAMES
             .iter()
             .find_map(|(name, action)| name.eq_ignore_ascii_case(word).then_some(*action))
-    }
-
-    fn variants(self) -> &'static [&'static str] {
-        match self {
-            Self::Angry => &[
-                "Angry_up/fists",
-                "Angry_up/fists-jump",
-                "Threaten_up",
-                "Angry_up/fists-clenched",
-            ],
-            Self::Blush => &[
-                "Blush_up/evil",
-                "Blush_up/shy",
-                "Blush_up/teasing",
-                "Blush_up/blush",
-            ],
-            Self::Confused => &["Confused_up"],
-            Self::Cry => &[
-                "Cry_up/crying",
-                "Cry_up/crying-two-hands",
-                "Cry_up/crying-wipe",
-            ],
-            Self::Disapprove => &[
-                "Disapprove_up/head-shake",
-                "Disapprove_up/shake-head",
-                "Disapprove_up/tsk",
-            ],
-            Self::Drink => &["Eat_up/drink-tea"],
-            Self::Eat => &["Eat_up/cookie", "Eat_up/onigiri"],
-            Self::Flirt => &[
-                "Flirt_up/come-here",
-                "Flirt_up/finger-heart",
-                "Flirt_up/hair-tuck",
-                "Flirt_up/heart-hands",
-                "Flirt_up/lean-in",
-                "Blow-Kiss_up",
-            ],
-            Self::Wave => &[
-                "Waving_up/excited",
-                "Waving_up/neutral",
-                "Waving_up/shy",
-                "Waving_up/smile",
-                "Waving_up/uncrossed-to-crossed",
-                "Waving_up/crossed-to-uncrossed",
-            ],
-            Self::Tired => &[
-                "Tired_up/sleepy",
-                "Tired_up/sleepy-rubbing-eyes",
-                "Tired_up/yawn",
-            ],
-            Self::Grimace => &["Silly_up/tongue-out", "Taunt_up/tongue-out", "Wink_up"],
-            Self::Silly => &["Silly_up/puffed-cheeks", "Silly_up/roar", "Silly_up/teehee"],
-            Self::Scared => &["Scared_up", "Blush_up/flustered"],
-            Self::Nod => &["Nod_up"],
-            Self::Idea => &["Idea_up", "Freestyle_up/clippy", "Finger-Gun_up"],
-            Self::Happy => &["Happy2_up"],
-        }
     }
 }
 
@@ -190,32 +134,6 @@ pub(crate) enum SpeechCue {
     End,
     Abort,
 }
-
-struct RecentSpeechTurn {
-    key: SpeechTurn,
-    waved: bool,
-    idea: bool,
-    ended: bool,
-}
-
-struct SpeechPlayback {
-    turn: SpeechTurn,
-    stream: u64,
-    inactive_since_ms: Option<u64>,
-    saved_mode: IdleMode,
-}
-
-const TALK_GROUPS: [&[&str]; 4] = [
-    &[
-        "Talk_up/annoyed",
-        "Talk_up/annoyed-2",
-        "Fish-Face_up/annoyed",
-        "Facepalm_up",
-    ],
-    &["Talk_up/calm", "Talk_up/calm-2"],
-    &["Talk_up/excited", "Talk_up/excited-2", "Talk_up/wave"],
-    &["Talk_up/shy", "Talk_up/shy-2"],
-];
 
 const IDLES: [&str; 13] = [
     "Fish-Face_up/pout",
@@ -378,17 +296,11 @@ pub(super) struct Sequencer {
     mode: IdleMode,
     ambient_mode: IdleMode,
     window_sound: bool,
-    speech: Option<SpeechPlayback>,
-    recent_speech: VecDeque<RecentSpeechTurn>,
     return_pose: Option<Pose>,
-    sound_intro: bool,
-    sound_entry_after_intro: bool,
     idle_at_ms: Option<u64>,
     previous: Option<End>,
     idle_draws: u16,
     last_idle: Option<usize>,
-    tired_draws: u16,
-    last_tired: Option<usize>,
 }
 
 impl Sequencer {
@@ -400,17 +312,11 @@ impl Sequencer {
             mode: IdleMode::Normal,
             ambient_mode: IdleMode::Normal,
             window_sound: false,
-            speech: None,
-            recent_speech: VecDeque::new(),
             return_pose: None,
-            sound_intro: false,
-            sound_entry_after_intro: false,
             idle_at_ms: None,
             previous: None,
             idle_draws: 0,
             last_idle: None,
-            tired_draws: 0,
-            last_tired: None,
         }
     }
 
@@ -423,20 +329,12 @@ impl Sequencer {
     }
 
     pub(super) fn set_mode(&mut self, mode: IdleMode) {
-        let control_mode = self.control_mode();
         let mode = match mode {
-            IdleMode::Talk(moods) if moods.bits() != 0 => mode,
-            IdleMode::Talk(_) if control_mode.talk_moods() == 0 => return,
-            IdleMode::Talk(_) if self.ambient_mode == IdleMode::Normal && self.window_sound => {
-                IdleMode::Sound
-            }
-            IdleMode::Talk(_) => self.ambient_mode,
+            // Talk sprite playback is deprecated/no-op in favor of realtime emomodel rendering.
+            IdleMode::Talk(_) => return,
             ambient => {
                 self.ambient_mode = ambient;
                 self.window_sound = false;
-                if control_mode.talk_moods() != 0 {
-                    return;
-                }
                 ambient
             }
         };
@@ -444,39 +342,29 @@ impl Sequencer {
     }
 
     fn control_mode(&self) -> IdleMode {
-        self.speech.as_ref().map_or(self.mode, |speech| speech.saved_mode)
+        self.mode
     }
 
     fn apply_control_mode(&mut self, mode: IdleMode) {
-        if let Some(speech) = self.speech.as_mut() {
-            speech.saved_mode = mode;
-        } else {
-            self.apply_mode(mode);
-        }
+        self.apply_mode(mode);
     }
 
     fn apply_mode(&mut self, mode: IdleMode) {
         if self.mode == mode {
             return;
         }
-        if let Some(ambient) = mode.ambient_clip() {
-            if self.return_pose.is_none() {
-                let pose = self.queued_pose();
-                self.return_pose = Some(if pose.arms_only() {
-                    pose
-                } else if self.pose.arms_only() {
-                    self.pose
-                } else {
-                    Pose::Crossed
-                });
-            }
-            self.sound_intro = mode == IdleMode::Sound && self.pose != ambient.entry;
-        } else {
-            self.sound_intro = false;
+        if mode.ambient_clip().is_some() && self.return_pose.is_none() {
+            let pose = self.queued_pose();
+            self.return_pose = Some(if pose.arms_only() {
+                pose
+            } else if self.pose.arms_only() {
+                self.pose
+            } else {
+                Pose::Crossed
+            });
         }
         self.queue
             .retain(|request| request.talk == 0 || request.talk & mode.talk_moods() != 0);
-        self.sound_entry_after_intro = false;
         self.mode = mode;
         self.idle_at_ms = None;
     }
@@ -498,104 +386,16 @@ impl Sequencer {
         }
     }
 
-    pub(super) fn speech_event(&mut self, turn: SpeechTurn, stream: u64, cue: SpeechCue) {
-        let index = self.recent_speech.iter().position(|entry| entry.key == turn);
-        let entry = if let Some(index) = index {
-            &mut self.recent_speech[index]
-        } else {
-            if self.recent_speech.len() == RECENT_SPEECH_TURNS {
-                self.recent_speech.pop_front();
-            }
-            self.recent_speech.push_back(RecentSpeechTurn {
-                key: turn,
-                waved: false,
-                idea: false,
-                ended: false,
-            });
-            self.recent_speech.back_mut().unwrap()
-        };
-        if matches!(cue, SpeechCue::Done | SpeechCue::End | SpeechCue::Abort) {
-            entry.ended = true;
-            if self.speech.as_ref().is_some_and(|speech| speech.turn == turn) {
-                self.stop_speech(cue != SpeechCue::Abort);
-            }
-            return;
-        }
-        if entry.ended {
-            return;
-        }
-        let wave = !entry.waved;
-        let idea = cue == SpeechCue::Answer && !entry.idea;
-        entry.waved = true;
-        entry.idea |= idea;
-
-        if self.speech.as_ref().is_none_or(|speech| speech.turn != turn) {
-            let old_turn = self.speech.as_ref().map(|speech| speech.turn);
-            self.queue.retain(|request| {
-                request.talk == 0 && (old_turn.is_none() || request.speech_turn != old_turn)
-            });
-        }
-        let saved_mode = self.control_mode();
-        self.speech = Some(SpeechPlayback {
-            turn,
-            stream,
-            inactive_since_ms: None,
-            saved_mode,
-        });
-        self.apply_mode(IdleMode::Talk(TalkMoods::from_bits(
-            TalkMoods::CALM | TalkMoods::EXCITED,
-        )));
-        if wave || idea {
-            // A cue waits for the playing clip, then goes ahead of queued idle clips.
-            self.queue.retain(|request| request.talk == 0);
-            if wave {
-                let pose = self.pose.arms_only().then_some(self.pose).or(self.return_pose);
-                let id = if pose == Some(Pose::Crossed) {
-                    "Waving_up/crossed-to-uncrossed"
-                } else {
-                    "Waving_up/neutral"
-                };
-                self.enqueue_speech_cue(clip(id), turn);
-            }
-            if idea {
-                self.enqueue_speech_cue(clip("Idea_up"), turn);
-            }
-            self.idle_at_ms = None;
-        }
-    }
-
-    fn enqueue_speech_cue(&mut self, clip: &'static Clip, turn: SpeechTurn) {
-        if self.queue.len() < QUEUE_CAPACITY + 2 {
-            let index = self.queue.iter().take_while(|request| request.speech_turn.is_some()).count();
-            self.queue.insert(index, Request::speech_cue(clip, turn));
-        }
+    pub(super) fn speech_event(&mut self, _turn: SpeechTurn, _stream: u64, _cue: SpeechCue) {
+        // Deprecated/no-op: speech-driven sprite cues are retired in favor of realtime emomodel rendering.
     }
 
     pub(super) fn speech_stream(&self) -> Option<u64> {
-        self.speech.as_ref().map(|speech| speech.stream)
+        None
     }
 
-    pub(super) fn observe_speech_stream(&mut self, stream: u64, active: bool, now_ms: u64) {
-        let Some(speech) = self.speech.as_mut().filter(|speech| speech.stream == stream) else {
-            return;
-        };
-        if active {
-            speech.inactive_since_ms = None;
-        } else if now_ms.saturating_sub(*speech.inactive_since_ms.get_or_insert(now_ms))
-            >= SPEECH_DRAIN_GRACE_MS
-        {
-            self.stop_speech(false);
-        }
-    }
-
-    fn stop_speech(&mut self, keep_cues: bool) {
-        if let Some(speech) = self.speech.take() {
-            self.queue.retain(|request| {
-                request.talk == 0 && (keep_cues || request.speech_turn != Some(speech.turn))
-            });
-            self.idle_at_ms = None;
-            self.apply_mode(speech.saved_mode);
-        }
+    pub(super) fn observe_speech_stream(&mut self, _stream: u64, _active: bool, _now_ms: u64) {
+        // Deprecated/no-op.
     }
 
     pub(super) fn shift_deadlines(&mut self, paused_ms: u64) {
@@ -610,117 +410,21 @@ impl Sequencer {
             .map_or(self.pose, |request| request.clip.exit)
     }
 
-    pub(super) fn enqueue(&mut self, action: Contextual) -> bool {
-        use Contextual::*;
-        let pair = matches!(action, Blush | Flirt | Silly | Wave | Drink | Eat);
-        if self.queue.len() + if pair { 2 } else { 1 } > QUEUE_CAPACITY {
-            return false;
-        }
-        self.return_pose = None;
-        if self.mode.ambient_clip().is_some() {
-            self.set_mode(IdleMode::Normal);
-        }
-        self.idle_at_ms = None;
-        let variants = action.variants();
-        if matches!(action, Drink | Eat) {
-            let selected = clip(variants[self.rng.usize_below(variants.len())]);
-            let slow_first = self.rng.bool();
-            self.queue.push_back(Request {
-                slow: slow_first,
-                ..Request::new(selected)
-            });
-            self.queue.push_back(Request {
-                slow: !slow_first,
-                ..Request::new(selected)
-            });
-        } else if pair {
-            let first = self.rng.usize_below(variants.len());
-            let mut second = self.rng.usize_below(variants.len() - 1);
-            if second >= first {
-                second += 1;
-            }
-            self.queue.push_back(Request::new(clip(variants[first])));
-            self.queue.push_back(Request::new(clip(variants[second])));
-        } else {
-            let selected = match action {
-                Tired => {
-                    let index = rotation(
-                        &mut self.rng,
-                        variants.len(),
-                        &mut self.tired_draws,
-                        &mut self.last_tired,
-                    );
-                    clip(variants[index])
-                }
-                Angry | Grimace => clip(variants[self.rng.usize_below(variants.len())]),
-                _ => {
-                    let pose = self.queued_pose();
-                    let matching = variants
-                        .iter()
-                        .map(|id| clip(id))
-                        .filter(|clip| clip.entry == pose);
-                    let count = matching.clone().count();
-                    if count == 0 {
-                        clip(variants[self.rng.usize_below(variants.len())])
-                    } else {
-                        matching.skip(self.rng.usize_below(count)).next().unwrap()
-                    }
-                }
-            };
-            self.queue.push_back(Request::new(selected));
-        }
+    #[allow(deprecated)]
+    pub(super) fn enqueue(&mut self, _action: Contextual) -> bool {
+        // Deprecated/no-op: contextual sprite playback is retired in favor of realtime emomodel rendering.
         true
     }
 
-    fn talk_requests(&mut self, moods: u8) -> Option<[Request; 2]> {
-        let pose = self.pose;
-        let automatic_speech = self.speech.is_some();
-        let groups = TALK_GROUPS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, variants)| {
-                let bit = 1 << index;
-                if moods & bit == 0 {
-                    return None;
-                }
-                let matching = variants
-                    .iter()
-                    .map(|id| clip(id))
-                    .filter(|clip| {
-                        clip.entry == pose && clip.exit == pose
-                            && !(automatic_speech && clip.id == "Talk_up/wave")
-                    });
-                let count = matching.clone().count();
-                (count != 0).then_some((bit, matching, count))
-            });
-        let group_count = groups.clone().count();
-        if group_count == 0 {
-            return None;
-        }
-
-        let mut draw = || {
-            let group_index = self.rng.usize_below(group_count);
-            let (talk, mut matching, count) = groups.clone().nth(group_index).unwrap();
-            let variant_index = self.rng.usize_below(count);
-            Request {
-                talk,
-                ..Request::new(matching.nth(variant_index).unwrap())
-            }
-        };
-        Some([draw(), draw()])
+    fn talk_requests(&mut self, _moods: u8) -> Option<[Request; 2]> {
+        None
     }
 
-    fn idle_target(&self, from: Pose) -> Option<Pose> {
-        let target = self
-            .mode
+    fn idle_target(&self, _from: Pose) -> Option<Pose> {
+        self.mode
             .ambient_clip()
             .map(|clip| clip.entry)
-            .or(self.return_pose);
-        if self.sound_intro && target != Some(from) {
-            Some(Pose::Uncrossed)
-        } else {
-            target
-        }
+            .or(self.return_pose)
     }
 
     fn transition(&mut self, step: &'static Clip, collapse: bool) -> Playback {
@@ -741,8 +445,6 @@ impl Sequencer {
         let next = self.queue.front();
         let target = if collapse {
             Some(Pose::Crossed)
-        } else if clip.id == "Silly_up/cat-mouth" && self.mode == IdleMode::Sound {
-            Some(Pose::Headset)
         } else {
             next.map(|request| request.clip.entry)
                 .or_else(|| self.idle_target(clip.exit))
@@ -773,7 +475,6 @@ impl Sequencer {
 
     pub(super) fn next(&mut self, now_ms: u64, collapse: bool) -> Playback {
         if collapse {
-            self.sound_entry_after_intro = false;
             self.idle_at_ms = None;
             if let Some(step) = route_step(self.pose, Pose::Crossed) {
                 return self.transition(step, true);
@@ -782,24 +483,11 @@ impl Sequencer {
             return Playback::holding(Pose::Crossed, true);
         }
 
-        // A committed Cat Mouth lead-in completes its headset entry ahead of
-        // other requests unless the Sound mode was dismissed in the meantime.
-        if self.sound_entry_after_intro
-            && self.mode == IdleMode::Sound
-            && self.pose == Pose::Uncrossed
-        {
-            self.sound_entry_after_intro = false;
-            return self.transition(clip("Transitions_up/headset-on"), false);
-        }
-
         if let Some(request) = self.queue.front().copied() {
             if let Some(step) = route_step(self.pose, request.clip.entry) {
                 return self.transition(step, false);
             }
             self.queue.pop_front();
-            if request.speech_turn.is_some() && self.mode.talk_moods() != 0 {
-                self.return_pose = None;
-            }
             return self.play(request, false, false);
         }
 
@@ -807,51 +495,32 @@ impl Sequencer {
             if let Some(step) = route_step(self.pose, target) {
                 return self.transition(step, false);
             }
-            if self.sound_intro && self.pose == Pose::Uncrossed {
-                self.sound_intro = false;
-                self.sound_entry_after_intro = true;
-                return self.play(Request::new(clip("Silly_up/cat-mouth")), false, false);
-            }
-            self.sound_intro = false;
             if self.mode.ambient_clip().is_none() {
                 self.return_pose = None;
             }
         }
 
         self.previous = None;
-        let talk = self.mode.talk_moods();
         let ambient = self.mode.ambient_clip();
         if ambient.is_none() && !self.pose.arms_only() {
             return Playback::holding(self.pose, false);
         }
-        let deadline = *self.idle_at_ms.get_or_insert_with(|| {
-            if talk != 0 {
-                now_ms + TALK_IDLE_MS
-            } else {
-                now_ms + 3000 + self.rng.usize_below(2001) as u64
-            }
-        });
+        let deadline = *self
+            .idle_at_ms
+            .get_or_insert_with(|| now_ms + 3000 + self.rng.usize_below(2001) as u64);
         if now_ms < deadline {
             return Playback::holding(self.pose, false);
         }
         if let Some(clip) = ambient {
             return self.play(Request::new(clip), false, false);
         }
-        if talk != 0 {
-            let Some(requests) = self.talk_requests(talk) else {
-                self.idle_at_ms = None;
-                return Playback::holding(self.pose, false);
-            };
-            self.queue.extend(requests);
-        } else {
-            let index = rotation(
-                &mut self.rng,
-                IDLES.len(),
-                &mut self.idle_draws,
-                &mut self.last_idle,
-            );
-            self.queue.push_back(Request::new(clip(IDLES[index])));
-        }
+        let index = rotation(
+            &mut self.rng,
+            IDLES.len(),
+            &mut self.idle_draws,
+            &mut self.last_idle,
+        );
+        self.queue.push_back(Request::new(clip(IDLES[index])));
         self.next(now_ms, false)
     }
 }
