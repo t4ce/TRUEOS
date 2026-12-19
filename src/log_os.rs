@@ -43,7 +43,7 @@ pub(crate) mod flags {
 
     /// Laptop USB + Tiger Lake bring-up. This must precede every narrower
     /// profile: rejected records never reach the TCP drain, even at Trace.
-    pub(crate) const LAPTOP_BRINGUP_DIAG_PROFILE_ENABLED: bool = true;
+    pub(crate) const LAPTOP_BRINGUP_DIAG_PROFILE_ENABLED: bool = false;
 
     /// Finite-page GPU-first capture for the 9A49 laptop investigation.
     /// This build-wide override wins over the other diagnostic profiles below;

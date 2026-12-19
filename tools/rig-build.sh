@@ -31,5 +31,10 @@ if [[ $1 == --release ]]; then
 fi
 bash tools/trueos-boot/prepare.sh "$@"
 
+# Cycle the bare-metal log drain into the next slot (latest of 3) after a successful build.
+if [[ -f tools/baremetal-log-drain.sh ]]; then
+    bash tools/baremetal-log-drain.sh start || echo "warning: baremetal-log-drain rotation failed" >&2
+fi
+
 # PXE runs separately and automatically notices the published files.
 bash tools/rig-reset.sh

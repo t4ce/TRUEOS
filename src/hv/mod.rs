@@ -3033,6 +3033,12 @@ fn classify_blueprint_memory(
         return BlueprintMemoryClass::HeavyGraphics;
     }
 
+    // `mic_stt.bp` loads `ggml-tiny.bin` (~63 MiB on disk) into owned tensor
+    // buffers and an inference workspace; give it at least a 512 MiB heap.
+    if archive_has(archive, "mic_stt.bp") {
+        return BlueprintMemoryClass::NetworkClient;
+    }
+
     let tokio_signal = archive_has(archive, "tokio")
         || import_name_has(imports, "trueos_tokio_")
         || import_name_has(imports, "tokio_");
