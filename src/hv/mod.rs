@@ -351,6 +351,18 @@ fn clear_active_eptp_for_vm(vm_id: u8) {
     }
 }
 
+#[cfg(feature = "wc3")]
+fn active_eptp_for_vm(vm_id: u8) -> Result<u64, &'static str> {
+    let eptp = ACTIVE_EPTP_BY_VM
+        .get(vm_id as usize)
+        .ok_or("active eptp owner out of range")?
+        .load(Ordering::Acquire);
+    if eptp == 0 {
+        return Err("active eptp unavailable");
+    }
+    Ok(eptp)
+}
+
 fn prepare_vmx_control_registers() -> Result<u32, &'static str> {
     let (compatible, has_msr, _, locked, _) = vmx_caps();
     if compatible && has_msr && !locked {
@@ -648,6 +660,8 @@ pub enum StartError {
 pub enum VmBootMode {
     Hull,
     Full,
+    #[cfg(feature = "wc3")]
+    Wc3Probe,
 }
 
 #[derive(Copy, Clone)]
@@ -4560,6 +4574,8 @@ async fn vm_task(vm_id: u8, mut lane_lease: crate::hv::lane::LaneLease) {
     if let Some(pending) = &pending_blueprint { pending.queued_timing.finish(launch_timing::Status::Ok); }
     let guest = crate::limine::guest_kernel_bytes();
     match boot_mode {
+        #[cfg(feature = "wc3")]
+        VmBootMode::Wc3Probe => {}
         VmBootMode::Full => {
             let guest_len = guest.map(|b| b.len()).unwrap_or(0);
             hvlogf(format_args!("hv: vm{} lifecycle: full guest bytes={}", vm_id, guest_len));
@@ -5104,6 +5120,8 @@ async fn vmx_launch_once_with_ept_vpid(
         eptp,
         lineage_record,
         boot_mode_for_vm(vm_id),
+        #[cfg(feature = "wc3")]
+        None,
     )?;
     let preemption_timer_ticks = preemption_timer_enabled.then(|| {
         let (ticks, rate_shift) =
@@ -5713,6 +5731,8 @@ fn setup_vmcs_host_and_controls(
     eptp: u64,
     lineage_record: LineageRecord,
     boot_mode: VmBootMode,
+    #[cfg(feature = "wc3")]
+    protected32: Option<Protected32GuestInput>,
 ) -> Result<bool, &'static str> {
     if vpid == Some(0) {
         return Err("zero VPID is forbidden");
@@ -6039,6 +6059,26 @@ fn setup_vmcs_host_and_controls(
             vmwrite(VMCS_HOST_IA32_PAT, pat)?;
             vmwrite(VMCS_HOST_IA32_EFER, efer)?;
             vmwrite(VMCS_HOST_IA32_PERF_GLOBAL_CTRL, perf_global)?;
+            #[cfg(feature = "wc3")]
+            if let Some(input) = protected32 {
+                setup_vmcs_protected32_guest(
+                    input,
+                    host_cr0,
+                    host_cr4,
+                    tr_sel,
+                    tr_base,
+                    gdtr.base.as_u64(),
+                    gdtr.limit,
+                    idtr.base.as_u64(),
+                    idtr.limit,
+                    gs_base,
+                    sysenter_cs,
+                    sysenter_esp,
+                    sysenter_eip,
+                    pat,
+                )?;
+                return Ok(preemption_timer_enabled);
+            }
 
             let restored = active_restore_meta(vm_id);
             let guest_rip = restored
@@ -6347,4 +6387,366 @@ fn vmx_preemption_timer_ticks(quantum_ms: u64) -> (u32, u8) {
     // Some Intel parts document an erratum for a programmed value of one.
     let timer_ticks = timer_ticks.clamp(2, u32::MAX as u128) as u32;
     (timer_ticks, rate_shift)
+}
+
+#[cfg(feature = "wc3")]
+#[derive(Copy, Clone)]
+struct Protected32GuestInput {
+    cr3: u64,
+    eip: u32,
+    esp: u32,
+    eflags: u32,
+    fs_base: u32,
+    debug_registers: v::xpapp_wc3_abi::TrueosX86DebugRegistersV1,
+}
+#[cfg(feature = "wc3")]
+pub(crate) struct TransientProtected32Exit {
+    pub launch: LaunchResult,
+    pub instruction_len: u64,
+    pub registers: crate::hv::vmx::GuestRegisters,
+    pub rsp: u64,
+    pub rflags: u64,
+    pub fs_base: u64,
+    pub debug_registers: v::xpapp_wc3_abi::TrueosX86DebugRegistersV1,
+    pub cr3: u64,
+    pub guest_physical: u64,
+    pub guest_linear: u64,
+    pub interruption_info: u64,
+    pub interruption_error_code: u64,
+    /// Captured by the VM-exit wrapper before the scratch VMCS is reused.
+    pub guest_cr2: u64,
+}
+
+/// The host's live DR0–DR3/DR6 state is not virtualized by VMCS guest-state
+/// fields. Keep it in a small carrier snapshot while a logical x86 context is
+/// transiently running, so it cannot leak across Tokio carrier migration.
+#[cfg(feature = "wc3")]
+struct CarrierDebugRegisters;
+
+#[cfg(feature = "wc3")]
+impl CarrierDebugRegisters {
+    fn capture() -> v::xpapp_wc3_abi::TrueosX86DebugRegistersV1 {
+        let (dr0, dr1, dr2, dr3, dr6, dr7): (u64, u64, u64, u64, u64, u64);
+        unsafe {
+            core::arch::asm!(
+                "mov {dr0}, dr0",
+                "mov {dr1}, dr1",
+                "mov {dr2}, dr2",
+                "mov {dr3}, dr3",
+                "mov {dr6}, dr6",
+                "mov {dr7}, dr7",
+                dr0 = out(reg) dr0,
+                dr1 = out(reg) dr1,
+                dr2 = out(reg) dr2,
+                dr3 = out(reg) dr3,
+                dr6 = out(reg) dr6,
+                dr7 = out(reg) dr7,
+                options(nostack, preserves_flags),
+            );
+        }
+        v::xpapp_wc3_abi::TrueosX86DebugRegistersV1 {
+            dr0: dr0 as u32,
+            dr1: dr1 as u32,
+            dr2: dr2 as u32,
+            dr3: dr3 as u32,
+            dr6: dr6 as u32,
+            dr7: dr7 as u32,
+        }
+    }
+
+    fn install(registers: v::xpapp_wc3_abi::TrueosX86DebugRegistersV1) {
+        // Disable data/instruction breakpoints until all address/status state
+        // is coherent, then restore the intended DR7 as the final write.
+        unsafe {
+            core::arch::asm!(
+                "mov dr7, {disabled}",
+                "mov dr0, {dr0}",
+                "mov dr1, {dr1}",
+                "mov dr2, {dr2}",
+                "mov dr3, {dr3}",
+                "mov dr6, {dr6}",
+                "mov dr7, {dr7}",
+                disabled = in(reg) 0x400u64,
+                dr0 = in(reg) u64::from(registers.dr0),
+                dr1 = in(reg) u64::from(registers.dr1),
+                dr2 = in(reg) u64::from(registers.dr2),
+                dr3 = in(reg) u64::from(registers.dr3),
+                dr6 = in(reg) u64::from(registers.dr6),
+                dr7 = in(reg) u64::from(registers.dr7 | 0x400),
+                options(nostack, preserves_flags),
+            );
+        }
+    }
+}
+
+/// Install the already-proven host/control and protected-32 guest VMCS state
+/// on this lane's scratch VMCS, then launch one logical x86 execution slice.
+/// A resume of the logical context deliberately creates another VMCS and uses
+/// VMLAUNCH: Tokio service lanes have no stable current-VMCS affinity.
+#[cfg(feature = "wc3")]
+pub(crate) fn run_transient_protected32(
+    owner: u8,
+    cr3: u64,
+    eip: u32,
+    esp: u32,
+    eflags: u32,
+    fs_base: u32,
+    debug_registers: v::xpapp_wc3_abi::TrueosX86DebugRegistersV1,
+    registers: crate::hv::vmx::GuestRegisters,
+    extended_state: &mut crate::hv::vmx::VmxExtendedState,
+) -> Result<TransientProtected32Exit, &'static str> {
+    let timing_start = wc3::exec_timing::cycles();
+    if !current_vmx_root_active()? {
+        return Err("vmx core contract inactive");
+    }
+    let eptp = active_eptp_for_vm(owner)?;
+    // With EPT enabled, VM entry loads a PAE guest's cached PDPTE registers
+    // from the VMCS guest-state fields rather than walking them from CR3.
+    // Every transient slice uses a fresh VMCS, so publish all four roots on
+    // every entry.
+    let pdpt_phys = cr3 & !0x1f;
+    if pdpt_phys >= (1u64 << 32) {
+        return Err("protected32 pdpt above 4g");
+    }
+    let pdpt = crate::phys::phys_to_virt(pdpt_phys as usize) as *const u64;
+    let pdptes = unsafe {
+        [
+            pdpt.read_volatile(),
+            pdpt.add(1).read_volatile(),
+            pdpt.add(2).read_volatile(),
+            pdpt.add(3).read_volatile(),
+        ]
+    };
+    let basic = unsafe { Msr::new(crate::hv::vmx::IA32_VMX_BASIC).read() };
+    let revision = (basic & 0x7fff_ffff) as u32;
+    let vmcs_va = current_vmcs_page()?;
+    unsafe {
+        core::ptr::write_bytes(vmcs_va, 0, VMX_PAGE_SIZE);
+        *(vmcs_va as *mut u32) = revision;
+    }
+    let vmcs_pa = kernel_va_to_pa(vmcs_va as u64).ok_or("vmcs pa")?;
+    if !crate::hv::vmx::vmclear(vmcs_pa) {
+        return Err("vmclear");
+    }
+    if !crate::hv::vmx::vmptrld(vmcs_pa) {
+        return Err("vmptrld");
+    }
+
+    // Reuse the Hull's complete host/control setup and Gate-0's known-good
+    // 32-bit protected guest descriptor state.  VPID is intentionally absent
+    // because this VMCS is discarded after every slice.
+    let preemption_timer_enabled = match setup_vmcs_host_and_controls(
+        owner,
+        None,
+        eptp,
+        LineageRecord::new(),
+        VmBootMode::Wc3Probe,
+        Some(Protected32GuestInput {
+            cr3,
+            eip,
+            esp,
+            eflags,
+            fs_base,
+            debug_registers,
+        }),
+    ) {
+        Ok(enabled) => enabled,
+        Err(error) => {
+            let _ = crate::hv::vmx::vmclear(vmcs_pa);
+            return Err(error);
+        }
+    };
+    for (field, value) in [
+        VMCS_GUEST_PDPTE0,
+        VMCS_GUEST_PDPTE1,
+        VMCS_GUEST_PDPTE2,
+        VMCS_GUEST_PDPTE3,
+    ]
+    .into_iter()
+    .zip(pdptes)
+    {
+        vmwrite(field, value)?;
+    }
+    if preemption_timer_enabled {
+        let (ticks, _) =
+            vmx_preemption_timer_ticks(crate::allcaps::hv::VMX_WC3_TRANSIENT_PREEMPTION_QUANTUM_MS);
+        vmwrite(VMCS_GUEST_VMCS_PREEMPT_TIMER, ticks as u64)?;
+    }
+    // The Hull needs external-interrupt exits for lifecycle control.  A
+    // transient x86 slice does not: an already-pending host interrupt would
+    // otherwise exit before its first instruction.  Its preemption timer is
+    // the bounded, carrier-local return path.
+    let pin = vmread(VMCS_CTRL_PIN_BASED).ok_or("transient pin controls")?;
+    vmwrite(VMCS_CTRL_PIN_BASED, pin & !PIN_BASED_EXTERNAL_INTERRUPT_EXITING)?;
+    let exit_controls = vmread(VMCS_CTRL_EXIT).ok_or("transient exit controls")?;
+    vmwrite(VMCS_CTRL_EXIT, exit_controls & !EXIT_CTL_ACKNOWLEDGE_INTERRUPT_ON_EXIT)?;
+    crate::hv::vmx::set_guest_registers(registers);
+    // VMX saves/restores only DR7 through the VMCS. DR0–DR3 and DR6 are live
+    // carrier state, so make the transient context own them explicitly.
+    let carrier_debug_registers = CarrierDebugRegisters::capture();
+    CarrierDebugRegisters::install(debug_registers);
+
+    let mut launch = LaunchResult::default();
+    let timing_enter = wc3::exec_timing::cycles();
+    crate::hv::vmx::vmlaunch_once_wrapper_with_extended_state(&mut launch, extended_state);
+    let timing_leave = wc3::exec_timing::cycles();
+    let mut captured_debug_registers = CarrierDebugRegisters::capture();
+    captured_debug_registers.dr7 = vmread(VMCS_GUEST_DR7)
+        .map(|value| value as u32)
+        .unwrap_or(debug_registers.dr7);
+    CarrierDebugRegisters::install(carrier_debug_registers);
+    let (interruption_info, interruption_error_code, guest_cr2) =
+        transient_exception_capture(&launch);
+    merge_transient_debug_exception(&mut captured_debug_registers, &launch);
+    let exit = TransientProtected32Exit {
+        launch,
+        instruction_len: vmread(VMCS_VMEXIT_INSTRUCTION_LEN).unwrap_or(0),
+        registers: crate::hv::vmx::guest_registers(),
+        rsp: vmread(VMCS_GUEST_RSP).unwrap_or(esp as u64),
+        rflags: vmread(VMCS_GUEST_RFLAGS).unwrap_or(eflags as u64),
+        fs_base: vmread(VMCS_GUEST_FS_BASE).unwrap_or(fs_base as u64),
+        debug_registers: captured_debug_registers,
+        cr3: vmread(VMCS_GUEST_CR3).unwrap_or(cr3),
+        guest_physical: vmread(VMCS_GUEST_PHYSICAL_ADDRESS).unwrap_or(0),
+        guest_linear: vmread(VMCS_GUEST_LINEAR_ADDRESS).unwrap_or(0),
+        interruption_info,
+        interruption_error_code,
+        guest_cr2,
+    };
+    if !crate::hv::vmx::vmclear(vmcs_pa) {
+        return Err("transient vmclear");
+    }
+    wc3::exec_timing::record(
+        owner,
+        timing_start,
+        timing_enter,
+        timing_leave,
+        wc3::exec_timing::cycles(),
+        exit.launch.exit_reason as u64,
+        exit.launch.guest_rip,
+    );
+    Ok(exit)
+}
+
+/// The transient exit consumes wrapper-captured exception facts rather than
+/// rereading a scratch VMCS after it may have been disturbed or recycled.
+#[cfg(feature = "wc3")]
+fn transient_exception_capture(launch: &LaunchResult) -> (u64, u64, u64) {
+    (launch.interruption_info, launch.interruption_error_code, launch.guest_cr2)
+}
+
+/// A debug exception intercepted by VMX has not been delivered to the guest,
+/// so the carrier's live DR6 does not contain the condition bits yet.  The
+/// exit qualification supplies the architectural B0-B3/BD/BS/BT result that
+/// the logical context must observe when its exception is dispatched.
+#[cfg(feature = "wc3")]
+fn merge_transient_debug_exception(
+    debug_registers: &mut v::xpapp_wc3_abi::TrueosX86DebugRegistersV1,
+    launch: &LaunchResult,
+) {
+    const DR6_DEBUG_CONDITION_MASK: u32 = 0x0000_e00f;
+    let interruption_info = launch.interruption_info;
+    let valid = interruption_info & (1 << 31) != 0;
+    let vector = interruption_info & 0xff;
+    if valid && vector == 1 {
+        debug_registers.dr6 |= (launch.exit_qualification as u32) & DR6_DEBUG_CONDITION_MASK;
+    }
+}
+
+/// Complete Gate-0-compatible 32-bit protected guest state.  This deliberately
+/// accepts the x86 context's CR3 and registers, never Hull mappings or state.
+fn setup_vmcs_protected32_guest(
+    input: Protected32GuestInput,
+    host_cr0: u64,
+    host_cr4: u64,
+    tr_sel: u16,
+    tr_base: u64,
+    gdtr_base: u64,
+    gdtr_limit: u16,
+    idtr_base: u64,
+    idtr_limit: u16,
+    gs_base: u64,
+    sysenter_cs: u64,
+    sysenter_esp: u64,
+    sysenter_eip: u64,
+    pat: u64,
+) -> Result<(), &'static str> {
+    const CR4_PAE: u64 = 1 << 5;
+    const CR4_LA57: u64 = 1 << 12;
+    const CR4_PCIDE: u64 = 1 << 17;
+    let guest_cr4 = (host_cr4 | CR4_PAE) & !(CR4_LA57 | CR4_PCIDE);
+
+    vmwrite(VMCS_GUEST_CR0, host_cr0)?;
+    vmwrite(VMCS_GUEST_CR3, input.cr3)?;
+    vmwrite(VMCS_GUEST_CR4, guest_cr4)?;
+    vmwrite(VMCS_GUEST_RFLAGS, (input.eflags as u64 | RFLAGS_RESERVED_BIT1) & !RFLAGS_IF)?;
+    vmwrite(VMCS_GUEST_RIP, input.eip as u64)?;
+    vmwrite(VMCS_GUEST_RSP, input.esp as u64)?;
+    // DR7 bit 10 is architecturally fixed to one. Keep that VMX-boundary
+    // normalization here; the logical x86 context retains its supplied value.
+    vmwrite(VMCS_GUEST_DR7, u64::from(input.debug_registers.dr7 | 0x400))?;
+    vmwrite(VMCS_GUEST_IA32_DEBUGCTL, 0)?;
+    vmwrite(VMCS_GUEST_SYSENTER_CS, sysenter_cs)?;
+    vmwrite(VMCS_GUEST_SYSENTER_ESP, sysenter_esp)?;
+    vmwrite(VMCS_GUEST_SYSENTER_EIP, sysenter_eip)?;
+    vmwrite(VMCS_GUEST_IA32_PAT, pat)?;
+    vmwrite(VMCS_GUEST_IA32_EFER, 0)?;
+    vmwrite(VMCS_GUEST_IA32_PERF_GLOBAL_CTRL, 0)?;
+    vmwrite(VMCS_GUEST_ACTIVITY_STATE, 0)?;
+    vmwrite(VMCS_GUEST_INTERRUPTIBILITY, 0)?;
+    vmwrite(VMCS_GUEST_PENDING_DBG, 0)?;
+    vmwrite(VMCS_GUEST_VMCS_PREEMPT_TIMER, 0)?;
+    for field in [
+        VMCS_GUEST_CS_LIMIT,
+        VMCS_GUEST_SS_LIMIT,
+        VMCS_GUEST_DS_LIMIT,
+        VMCS_GUEST_ES_LIMIT,
+        VMCS_GUEST_FS_LIMIT,
+        VMCS_GUEST_GS_LIMIT,
+    ] {
+        vmwrite(field, 0xffff_ffff)?;
+    }
+    vmwrite(VMCS_GUEST_TR_LIMIT, 0xffff)?;
+    vmwrite(VMCS_GUEST_LDTR_LIMIT, 0)?;
+    vmwrite(VMCS_GUEST_GDTR_LIMIT, gdtr_limit as u64)?;
+    vmwrite(VMCS_GUEST_IDTR_LIMIT, idtr_limit as u64)?;
+    vmwrite(VMCS_GUEST_CS_SELECTOR, 0x08)?;
+    for field in [
+        VMCS_GUEST_SS_SELECTOR,
+        VMCS_GUEST_DS_SELECTOR,
+        VMCS_GUEST_ES_SELECTOR,
+    ] {
+        vmwrite(field, 0x10)?;
+    }
+    vmwrite(VMCS_GUEST_FS_SELECTOR, 0x18)?;
+    vmwrite(VMCS_GUEST_GS_SELECTOR, 0)?;
+    vmwrite(VMCS_GUEST_TR_SELECTOR, tr_sel as u64)?;
+    vmwrite(VMCS_GUEST_LDTR_SELECTOR, 0)?;
+    for field in [
+        VMCS_GUEST_CS_BASE,
+        VMCS_GUEST_SS_BASE,
+        VMCS_GUEST_DS_BASE,
+        VMCS_GUEST_ES_BASE,
+        VMCS_GUEST_LDTR_BASE,
+    ] {
+        vmwrite(field, 0)?;
+    }
+    vmwrite(VMCS_GUEST_FS_BASE, input.fs_base as u64)?;
+    vmwrite(VMCS_GUEST_GS_BASE, gs_base)?;
+    vmwrite(VMCS_GUEST_TR_BASE, tr_base)?;
+    vmwrite(VMCS_GUEST_GDTR_BASE, gdtr_base)?;
+    vmwrite(VMCS_GUEST_IDTR_BASE, idtr_base)?;
+    vmwrite(VMCS_GUEST_CS_AR, 0xC09B)?;
+    for field in [
+        VMCS_GUEST_SS_AR,
+        VMCS_GUEST_DS_AR,
+        VMCS_GUEST_ES_AR,
+        VMCS_GUEST_FS_AR,
+    ] {
+        vmwrite(field, 0xC093)?;
+    }
+    vmwrite(VMCS_GUEST_GS_AR, 0x10000)?;
+    vmwrite(VMCS_GUEST_TR_AR, 0x008B)?;
+    vmwrite(VMCS_GUEST_LDTR_AR, 0x10000)?;
+    Ok(())
 }

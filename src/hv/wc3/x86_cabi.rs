@@ -1,7 +1,7 @@
 //! WC3-private Blueprint ABI leaf functions and resolver.
 
 use super::x86_runtime as runtime;
-use v::bp_abi::{
+use v::xpapp_wc3_abi::{
     TrueosX86DebugRegistersV1, TrueosX86ExitV1, TrueosX86ExtendedStateV1, TrueosX86RegistersV1,
 };
 

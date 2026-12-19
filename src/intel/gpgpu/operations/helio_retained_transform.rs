@@ -402,7 +402,7 @@ impl GpgpuHelioRetainedTransformDispatch {
 
         for left in 0..range_count {
             for right in left + 1..range_count {
-                if ranges_overlap(ranges[left].unwrap(), ranges[right].unwrap()) {
+                if tuple_ranges_overlap(ranges[left].unwrap(), ranges[right].unwrap()) {
                     return Err(Error::AddressOverlap);
                 }
             }
@@ -412,7 +412,7 @@ impl GpgpuHelioRetainedTransformDispatch {
 
 }
 
-fn ranges_overlap(left: (u64, usize), right: (u64, usize)) -> bool {
+fn tuple_ranges_overlap(left: (u64, usize), right: (u64, usize)) -> bool {
     let left_end = left.0.saturating_add(left.1 as u64);
     let right_end = right.0.saturating_add(right.1 as u64);
     left.0 < right_end && right.0 < left_end

@@ -1368,6 +1368,8 @@ pub fn build_guest_cr3_for_vm_with_mode(
         }
         let mut pt_slot = 0usize;
         let (mapped_code_base, mapped_code_len) = match boot_mode {
+            #[cfg(feature = "wc3")]
+            crate::hv::VmBootMode::Wc3Probe => return Err("wc3 probe paging not wired yet"),
             crate::hv::VmBootMode::Hull => {
                 let layout = crate::hv::guest::hull_image_layout();
                 hvlogf(format_args!(

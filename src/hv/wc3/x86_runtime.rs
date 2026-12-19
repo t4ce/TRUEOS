@@ -14,7 +14,7 @@ use spin::Mutex;
 use crate::hv::memory::PAGE_SIZE_4K;
 use crate::phys::HeapArena;
 use crate::r::static_slots::StaticSlots;
-use v::bp_abi::{
+use v::xpapp_wc3_abi::{
     TrueosX86DebugRegistersV1, TrueosX86ExitV1, TrueosX86ExtendedStateV1, TrueosX86RegistersV1,
 };
 

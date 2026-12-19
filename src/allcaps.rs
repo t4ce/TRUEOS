@@ -109,6 +109,8 @@ pub mod wls {
 }
 
 pub mod hv {
+    #[cfg(feature = "wc3")]
+    pub const VMX_WC3_TRANSIENT_PREEMPTION_QUANTUM_MS: u64 = 500;
     pub const LOG_LINE_BYTES: usize = 200;
 
     pub const VM_ID_LIMIT: usize = 64;

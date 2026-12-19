@@ -7674,7 +7674,7 @@ pub(crate) fn begin_skybox_rgb565_upload(
     {
         return ERROR_INVALID;
     }
-    let Some((phys, virt)) = crate::dma::alloc(bytes, crate::intel::WARM_ALIGN) else {
+    let Some((phys, virt)) = crate::dma::alloc_ppgtt(bytes, crate::intel::WARM_ALIGN) else {
         return ERROR_UI4;
     };
     unsafe {

@@ -60,6 +60,9 @@ pub mod vshell;
 pub mod vsys;
 #[doc(hidden)]
 pub mod worker_abi;
+#[cfg(feature = "wc3-x86")]
+#[doc(hidden)]
+pub mod xpapp_wc3_abi;
 
 #[macro_export]
 macro_rules! shell_line {

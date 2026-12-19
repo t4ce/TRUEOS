@@ -16,6 +16,7 @@ trueos-crypto = { path = "../trueos-crypto" }
 
 [features]
 default = []
+wc3-x86 = []
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("trueos", "zkvm"))'] }

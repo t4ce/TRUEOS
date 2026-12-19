@@ -363,10 +363,10 @@ fn validate_helio_transform_encoder_ranges(
     let state = (state_gpu, GPGPU_HELIO_TRANSFORM_STATE_BLOB_BYTES);
     let artifact_range = (artifact.gpu, artifact.mapped_bytes);
     let buffers = helio_transform_surfaces(dispatch).map(|surface| (surface.gpu, surface.bytes));
-    if ranges_overlap(state, artifact_range)
+    if tuple_ranges_overlap(state, artifact_range)
         || buffers
             .into_iter()
-            .any(|buffer| ranges_overlap(state, buffer) || ranges_overlap(artifact_range, buffer))
+            .any(|buffer| tuple_ranges_overlap(state, buffer) || tuple_ranges_overlap(artifact_range, buffer))
     {
         return Err(GpgpuHelioTransformError::AddressOverlap);
     }

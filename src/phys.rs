@@ -194,6 +194,23 @@ pub fn reserve_heap_arena(size: usize, align: usize) -> Option<HeapArena> {
     })
 }
 
+/// Reserve a sub-4 GiB arena for legacy 32-bit PAE PDPT roots.
+#[cfg(feature = "wc3")]
+pub fn reserve_legacy_pae_root_arena(size: usize, align: usize) -> Option<HeapArena> {
+    const LEGACY_PAE_PHYS_END: u64 = 1u64 << 32;
+    if size == 0 || HHDM_BASE.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+
+    let align = align.max(32);
+    let phys = alloc_phys_range(size, align, MIN_USABLE_BASE, Some(LEGACY_PAE_PHYS_END))?;
+    Some(HeapArena {
+        phys_start: phys,
+        virt_start: phys_to_virt(phys as usize),
+        length: size,
+    })
+}
+
 
 
 /// Attempts to reserve and install a heap arena from a list of candidate sizes.
