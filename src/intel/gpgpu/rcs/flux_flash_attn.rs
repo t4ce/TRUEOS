@@ -10,7 +10,7 @@ const _: () = {
     let c = FLUX_FLASH_ATTN_F32_ADLS_CPP_ABI_CONTRACT;
     assert!(matches!(c.validate(), Ok(())));
     assert!(matches!(FLUX_FLASH_ATTN_F32_RPLS_CPP_ABI_CONTRACT.validate(), Ok(())));
-    assert!(c.simd_width == 16 && c.scratch_bytes == 0 && c.slm_bytes == 0);
+    assert!(c.simd_width == 16 && c.scratch_bytes == 0 && c.slm_bytes == 8192);
     assert!(c.cross_thread_data_bytes == 96 && c.per_thread_data_bytes == 96);
     assert!(c.bindings.len() == 4 && c.payload_args.len() == 8);
     let mut i = 0;
@@ -56,13 +56,16 @@ fn encode_flux_flash_attn_batch(
         core::ptr::write_bytes(state.batch_virt, 0, DIRECT_RCS_BATCH_BYTES);
         core::ptr::write_bytes(state.result_virt, 0, DIRECT_RCS_RESULT_BYTES);
     }
-    if !direct_rcs_write_interface_descriptor_at(
+    if !direct_rcs_write_interface_descriptor_with_group_at(
         state,
         FLUX_ATTN_IDD,
         FLUX_ATTN_BINDING,
         contract.entry_offset as u64,
         contract.bindings.len() as u32,
         contract.cross_thread_data_bytes / 32,
+        FLUX_FLASH_ATTN_GROUP_THREADS,
+        contract.slm_bytes,
+        true,
     ) {
         return false;
     }
@@ -96,9 +99,9 @@ fn encode_flux_flash_attn_batch(
 
     unsafe {
         let payload = state.batch_virt.add(FLUX_ATTN_PAYLOAD).cast::<u32>();
-        // Implicit LocalSize at offset 12 bytes (dword 3..6) = [16, 1, 1]
+        // Implicit LocalSize at offset 12 bytes (dword 3..6) = [16, 4, 1]
         core::ptr::write_volatile(payload.add(3), 16);
-        core::ptr::write_volatile(payload.add(4), 1);
+        core::ptr::write_volatile(payload.add(4), FLUX_FLASH_ATTN_GROUP_THREADS);
         core::ptr::write_volatile(payload.add(5), 1);
         // Scalar args at offsets 64, 68, 72, 76 bytes (dwords 16, 17, 18, 19)
         core::ptr::write_volatile(payload.add(16), heads);
@@ -106,12 +109,17 @@ fn encode_flux_flash_attn_batch(
         core::ptr::write_volatile(payload.add(18), q_triples_per_group);
         core::ptr::write_volatile(payload.add(19), scale.to_bits());
 
-        let ids = state
+        let per_thread = state
             .batch_virt
-            .add(FLUX_ATTN_PAYLOAD + contract.cross_thread_data_bytes as usize)
-            .cast::<u16>();
-        for lane in 0..16 {
-            core::ptr::write_volatile(ids.add(lane), lane as u16);
+            .add(FLUX_ATTN_PAYLOAD + contract.cross_thread_data_bytes as usize);
+        for sg in 0..FLUX_FLASH_ATTN_GROUP_THREADS {
+            let ids = per_thread
+                .add(sg as usize * contract.per_thread_data_bytes as usize)
+                .cast::<u16>();
+            for lane in 0..16 {
+                core::ptr::write_volatile(ids.add(lane), lane as u16);      // r1: local_id(0)
+                core::ptr::write_volatile(ids.add(16 + lane), sg as u16);   // r2: local_id(1)
+            }
         }
     }
 
@@ -151,13 +159,16 @@ fn encode_flux_flash_attn_batch(
     ok &= direct_rcs_push(batch, &mut cursor, 32);
     ok &= direct_rcs_push(batch, &mut cursor, FLUX_ATTN_IDD as u32);
     ok &= direct_rcs_push_store_marker_at(batch, &mut cursor, state.gpu_va.result, 0, 0x464C_5840);
-    ok &= direct_rcs_push_gpgpu_walker_2d(
+    let indirect_bytes = contract.cross_thread_data_bytes as usize
+        + FLUX_FLASH_ATTN_GROUP_THREADS as usize * contract.per_thread_data_bytes as usize;
+    ok &= direct_rcs_push_gpgpu_walker_2d_with_threads(
         batch,
         &mut cursor,
         FLUX_ATTN_PAYLOAD,
-        (contract.cross_thread_data_bytes + contract.per_thread_data_bytes) as usize,
+        indirect_bytes,
         groups_q,
         heads,
+        FLUX_FLASH_ATTN_GROUP_THREADS,
         GPGPU_WALKER_SIMD16_MASK,
     );
     ok &= direct_rcs_push(batch, &mut cursor, MEDIA_STATE_FLUSH_CMD);

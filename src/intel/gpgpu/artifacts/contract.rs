@@ -235,12 +235,12 @@ impl GpgpuKernelAbiContract {
         if self.grf_count == 0 || self.grf_count > 256 || self.grf_count % 32 != 0 {
             return Err(GpgpuKernelAbiContractError::InvalidGrfCount);
         }
-        // Scratch and SLM programming are intentionally not inferred.  The
-        // present RCS path does not allocate either resource.
+        // Scratch programming is not inferred; SLM up to 64 KiB is supported
+        // by `direct_rcs_write_interface_descriptor_with_group_at` (IDD DW6).
         if self.scratch_bytes != 0 {
             return Err(GpgpuKernelAbiContractError::UnsupportedScratch);
         }
-        if self.slm_bytes != 0 {
+        if self.slm_bytes > 65536 {
             return Err(GpgpuKernelAbiContractError::UnsupportedSlm);
         }
         if self.cross_thread_data_bytes == 0

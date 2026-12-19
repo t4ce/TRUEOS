@@ -42,7 +42,8 @@ pub(crate) const FLUX_FLASH_ATTN_MAX_ARENA_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const FLUX_FLASH_ATTN_HEAD_DIM: usize = 128;
 pub(crate) const FLUX_FLASH_ATTN_MAX_HEADS: u32 = 24;
 pub(crate) const FLUX_FLASH_ATTN_MAX_SEQ_LEN: u32 = 8192;
-const FLUX_FLASH_ATTN_Q_TRIPLES_PER_GROUP: u32 = 4; // 12 queries per SIMD16 workgroup
+const FLUX_FLASH_ATTN_Q_TRIPLES_PER_GROUP: u32 = 16; // 48 queries per 16x16 workgroup
+const FLUX_FLASH_ATTN_GROUP_THREADS: u32 = 16;       // 16 SIMD16 subgroups sharing 8 KiB SLM
 
 const _: () = assert!(
     LZ4_DECODE_KERNEL_GPU + LZ4_DECODE_BIN.len().next_multiple_of(4096) as u64

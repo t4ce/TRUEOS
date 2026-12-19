@@ -5,11 +5,11 @@
       "class": 64,
       "endianness": "little",
       "machine": 205,
-      "sha256": "063249dc8dc0823cd79b57d54ea0da371c4cfbecfb130820d4c9e80f829d5410",
-      "size_bytes": 52488,
+      "sha256": "b4de3196bb7ce1b1ff0587d811c4fa0526991e01933d630c9ed4dd09eb3cfc29",
+      "size_bytes": 55952,
       "type": "relocatable",
-      "ze_info_section_offset": 47160,
-      "ze_info_section_size": 4508
+      "ze_info_section_offset": 50568,
+      "ze_info_section_size": 4563
     },
     "kernels": [
       {
@@ -33,15 +33,17 @@
         ],
         "cross_thread_data_bytes": 96,
         "execution_env": {
+          "barrier_count": 1,
           "eu_thread_count": 7,
           "grf_count": 128,
           "has_no_stateless_write": true,
           "required_work_group_size": [
             16,
-            1,
+            16,
             1
           ],
           "simd_size": 16,
+          "slm_size": 8192,
           "subgroup_independent_forward_progress": true
         },
         "grf_count": 128,
@@ -178,7 +180,7 @@
         ],
         "scratch_bytes": 0,
         "simd_width": 16,
-        "slm_bytes": 0,
+        "slm_bytes": 8192,
         "source_arg_info": [
           {
             "access_qualifier": "NONE",
@@ -247,13 +249,13 @@
         ],
         "text": {
           "entry_offset": 64,
-          "entry_size": 7032,
+          "entry_size": 8136,
           "section_alignment": 0,
           "section_name": ".text.flux_flash_attn_f32",
           "section_offset": 64,
-          "section_size": 7168,
-          "sha256": "1a753aa6767ae04d4d751de8bc5150a544451bd138f0d7591bd55b1e40034b6a",
-          "symbol_size": 7032,
+          "section_size": 8320,
+          "sha256": "a9465140607d9ddf48620552741ad7e0df055119456e6e2c0246405444462d54",
+          "symbol_size": 8136,
           "symbol_value": 0
         },
         "user_attributes": {
@@ -265,7 +267,7 @@
           ],
           "reqd_work_group_size": [
             16,
-            1,
+            16,
             1
           ]
         },
@@ -274,10 +276,10 @@
       }
     ],
     "spirv": {
-      "embedded_section_offset": 7304,
-      "embedded_section_size": 39780,
-      "sha256": "96069b7cc2343a30db1244e7dd0d78e28425168cda856923a0007040c1ff3cdb",
-      "size_bytes": 39780
+      "embedded_section_offset": 8456,
+      "embedded_section_size": 42036,
+      "sha256": "e35e0835510c35303832cdc2a2b462de3a769174970c99b195abc41738f30754",
+      "size_bytes": 42036
     }
   },
   "provenance": {
@@ -477,8 +479,8 @@
     "inputs": [
       {
         "path": "crates/trueos-shader/gpgpu/kernels/flux_flash_attn_f32.clcpp",
-        "sha256": "e5c650bfc1d7d1dbf27e6854ffba11cb76da3498b72b0ba297011f2eca6610dd",
-        "size_bytes": 10542
+        "sha256": "91617beea4de7dc6190cd7eb1d59d46e013f5f51dd83489180305983d378c428",
+        "size_bytes": 11065
       },
       {
         "path": "crates/trueos-shader/gpgpu/kernels/include/trueos_clcpp.hpp",

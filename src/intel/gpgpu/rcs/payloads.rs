@@ -30,20 +30,46 @@ fn direct_rcs_write_copy_rect_interface_descriptor_at_with_cross_thread_grfs(
     )
 }
 
-fn direct_rcs_write_interface_descriptor_at(
+fn direct_rcs_encode_slm_size(slm_bytes: u32) -> Option<u32> {
+    // Gen12 INTERFACE_DESCRIPTOR_DATA DW6[20:16]:
+    // 0=0K, 1=1K, 2=2K, 3=4K, 4=8K, 5=16K, 6=32K, 7=64K.
+    match slm_bytes {
+        0 => Some(0),
+        1..=1024 => Some(1),
+        1025..=2048 => Some(2),
+        2049..=4096 => Some(3),
+        4097..=8192 => Some(4),
+        8193..=16384 => Some(5),
+        16385..=32768 => Some(6),
+        32769..=65536 => Some(7),
+        _ => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn direct_rcs_write_interface_descriptor_with_group_at(
     state: DirectRcsState,
     idd_offset: usize,
     binding_table_offset: usize,
     text_offset_bytes: u64,
     binding_count: u32,
     cross_thread_grfs: u32,
+    group_threads: u32,
+    slm_bytes: u32,
+    barrier_enable: bool,
 ) -> bool {
+    let Some(slm_enc) = direct_rcs_encode_slm_size(slm_bytes) else {
+        return false;
+    };
     if idd_offset + COPY_RECT_IDD_BYTES > DIRECT_RCS_BATCH_BYTES
         || binding_table_offset >= 0x10000
         || (binding_table_offset & 0x1F) != 0
+        || group_threads == 0
+        || group_threads > 64
     {
         return false;
     }
+    let dw6 = group_threads | (slm_enc << 16) | (u32::from(barrier_enable) << 21);
     let idd = unsafe { state.batch_virt.add(idd_offset) as *mut u32 };
     unsafe {
         core::ptr::write_volatile(idd, text_offset_bytes as u32);
@@ -55,10 +81,31 @@ fn direct_rcs_write_interface_descriptor_at(
             (binding_table_offset as u32) | binding_count.min(31),
         );
         core::ptr::write_volatile(idd.add(5), 3 << 16);
-        core::ptr::write_volatile(idd.add(6), GPGPU_WALKER_GROUP_THREADS);
+        core::ptr::write_volatile(idd.add(6), dw6);
         core::ptr::write_volatile(idd.add(7), cross_thread_grfs);
     }
     true
+}
+
+fn direct_rcs_write_interface_descriptor_at(
+    state: DirectRcsState,
+    idd_offset: usize,
+    binding_table_offset: usize,
+    text_offset_bytes: u64,
+    binding_count: u32,
+    cross_thread_grfs: u32,
+) -> bool {
+    direct_rcs_write_interface_descriptor_with_group_at(
+        state,
+        idd_offset,
+        binding_table_offset,
+        text_offset_bytes,
+        binding_count,
+        cross_thread_grfs,
+        GPGPU_WALKER_GROUP_THREADS,
+        0,
+        false,
+    )
 }
 
 fn direct_rcs_write_copy_rect_surface_states_at(

@@ -1,18 +1,15 @@
-// Cooperative SIMD16 FlashAttention (head_dim = 128, FP16 Q/K/V, FP32 online softmax + accum)
-// for FLUX.2, with Bc = 16 KV-block tiling.
+// Cooperative 16-subgroup (16x16 = 256 work-items) SIMD16 FlashAttention (head_dim = 128,
+// FP16 Q/K/V, FP32 online softmax + accum) for FLUX.2, with Bc = 16 SLM KV-block tiling.
 //
-// Storing Q/K/V as packed binary16 pairs (`uint` = 2 x fp16 in standard row-major order)
-// halves buffer footprint and cache/DRAM bandwidth while fitting 3 query rows (q0..q2) per
-// SIMD16 work-group in <=128 GRFs with zero scratch and zero SLM.
+// Each work-group handles `q_triples_per_group` (16) triples = 48 queries, one triple per
+// subgroup (`sg = get_local_id(1)` in 0..15). All 16 subgroups cooperatively load one row
+// each of the 16-row K tile (4 KiB) and 16-row V tile (4 KiB) into 8 KiB SLM once per tile,
+// giving 16x K/V reuse per work-group (4x less global/L3 traffic than 4-subgroup B2.2)
+// and saturating all 7 HW thread slots/EU across both UHD 770 subslices (100% occupancy).
 //
-// Tiling the KV sweep in blocks of Bc = 16 stores one block's 16 attention scores across the
-// 16 SIMD lanes (3 GRFs total for q0..q2), computing all 16 softmax weights in parallel with
-// a single SIMD16 `native_exp2` per query and rescaling `o0..o2` once per 16 KV tokens.
-//
-// Each lane loads one contiguous `uint4` (4 x packed fp16 pairs = 8 dims = 16 B) so a full
+// Each lane loads one contiguous `uint4` (4 x packed fp16 pairs = 8 dims = 16 B) so each
 // 128-dim (256 B) Q/K/V row transfers in a single coalesced `send.dc1 xyzw` message across
-// the SIMD16 subgroup, and IGC lowers all 24 PV accumulators to compacted SIMD16 FP32 FMAs
-// with zero register spills (grf_count = 128, scratch_bytes = 0, slm_bytes = 0).
+// the SIMD16 subgroup.
 
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #include "include/trueos_clcpp.hpp"
@@ -20,10 +17,11 @@
 namespace trueos::gpgpu::flux_attn {
 
 inline constexpr uint head_dim = 128u;
-inline constexpr uint row_words = head_dim / 2u; // 64 uints = 128 fp16s
-inline constexpr uint row_u4 = row_words / 4u;    // 16 uint4s per row (1 per lane)
-inline constexpr uint row_out_f4 = head_dim / 4u; // 32 float4s per row (2 per lane)
+inline constexpr uint row_words = head_dim / 2u;  // 64 uints = 128 fp16s
+inline constexpr uint row_u4 = row_words / 4u;     // 16 uint4s per row (1 per lane)
+inline constexpr uint row_out_f4 = head_dim / 4u;  // 32 float4s per row (2 per lane)
 inline constexpr uint kv_tile = 16u;
+inline constexpr uint tile_u4 = kv_tile * row_u4;  // 256 uint4s = 4 KiB
 inline constexpr uint max_heads = 64u;
 inline constexpr uint max_seq_len = 8192u;
 inline constexpr float neg_inf = -3.402823466e+38f;
@@ -48,7 +46,7 @@ __attribute__((always_inline)) inline float f16_hi(uint packed) {
 } // namespace trueos::gpgpu::flux_attn
 
 TRUEOS_REQD_SUB_GROUP_SIZE_16
-__attribute__((reqd_work_group_size(16, 1, 1)))
+__attribute__((reqd_work_group_size(16, 16, 1)))
 __kernel void flux_flash_attn_f32(
     __global const uint *q_f16x2,
     __global const uint *k_f16x2,
@@ -64,9 +62,21 @@ __kernel void flux_flash_attn_f32(
     const uint group_q = uint(get_group_id(0));
     const uint head = uint(get_group_id(1));
     const uint lane = uint(get_local_id(0));
+    const uint sg = uint(get_local_id(1));
+
+    // 4 KiB K tile + 4 KiB V tile = 8 KiB SLM total.
+    // On UHD 770 (64 KiB SLM/subslice, 16 EUs x 7 threads = 112 threads/subslice),
+    // 7 concurrent WGs x 16 threads = 112 threads (56 KiB/64 KiB SLM, 100% EU occupancy).
+    __local uint4 smem_k[tile_u4];
+    __local uint4 smem_v[tile_u4];
 
     if (heads == 0u || heads > max_heads || seq_len == 0u || seq_len > max_seq_len
         || q_triples_per_group == 0u || head >= heads) {
+        return;
+    }
+
+    const uint q_group_start = group_q * (q_triples_per_group * 3u);
+    if (q_group_start >= seq_len) {
         return;
     }
 
@@ -76,54 +86,60 @@ __kernel void flux_flash_attn_f32(
     const __global uint4 *k4 = reinterpret_cast<const __global uint4 *>(k_f16x2);
     const __global uint4 *v4 = reinterpret_cast<const __global uint4 *>(v_f16x2);
     __global float4 *out4 = reinterpret_cast<__global float4 *>(out_f32x2);
-    const uint q_group_start = group_q * (q_triples_per_group * 3u);
-    if (q_group_start >= seq_len) {
-        return;
-    }
     const float q_scale = scale * log2_e;
 
-    for (uint tri = 0u; tri < q_triples_per_group; ++tri) {
-        const uint q0_idx = q_group_start + tri * 3u;
-        if (q0_idx >= seq_len) {
-            break;
+    // One triple (3 queries) per subgroup. Inactive tail subgroups still participate
+    // in cooperative SLM loads and work-group barriers to avoid divergence deadlocks.
+    const uint q0_idx = q_group_start + sg * 3u;
+    const bool has_q0 = (sg < q_triples_per_group) && (q0_idx < seq_len);
+    const uint q0_safe = has_q0 ? q0_idx : q_group_start;
+    const uint q1_idx = q0_safe + 1u;
+    const uint q2_idx = q0_safe + 2u;
+    const bool has_q1 = has_q0 && (q1_idx < seq_len);
+    const bool has_q2 = has_q0 && (q2_idx < seq_len);
+
+    const uint4 qr0 = q4[head_u4_base + q0_safe * row_u4 + lane];
+    const uint4 qr1 = q4[head_u4_base + (has_q1 ? q1_idx : q0_safe) * row_u4 + lane];
+    const uint4 qr2 = q4[head_u4_base + (has_q2 ? q2_idx : q0_safe) * row_u4 + lane];
+
+    const half2 q0_0 = u32_to_h2(qr0.x), q0_1 = u32_to_h2(qr0.y),
+                q0_2 = u32_to_h2(qr0.z), q0_3 = u32_to_h2(qr0.w);
+    const half2 q1_0 = u32_to_h2(qr1.x), q1_1 = u32_to_h2(qr1.y),
+                q1_2 = u32_to_h2(qr1.z), q1_3 = u32_to_h2(qr1.w);
+    const half2 q2_0 = u32_to_h2(qr2.x), q2_1 = u32_to_h2(qr2.y),
+                q2_2 = u32_to_h2(qr2.z), q2_3 = u32_to_h2(qr2.w);
+
+    float o0_0 = 0.0f, o0_1 = 0.0f, o0_2 = 0.0f, o0_3 = 0.0f,
+          o0_4 = 0.0f, o0_5 = 0.0f, o0_6 = 0.0f, o0_7 = 0.0f;
+    float o1_0 = 0.0f, o1_1 = 0.0f, o1_2 = 0.0f, o1_3 = 0.0f,
+          o1_4 = 0.0f, o1_5 = 0.0f, o1_6 = 0.0f, o1_7 = 0.0f;
+    float o2_0 = 0.0f, o2_1 = 0.0f, o2_2 = 0.0f, o2_3 = 0.0f,
+          o2_4 = 0.0f, o2_5 = 0.0f, o2_6 = 0.0f, o2_7 = 0.0f;
+
+    float m0 = neg_inf, l0 = 0.0f;
+    float m1 = neg_inf, l1 = 0.0f;
+    float m2 = neg_inf, l2 = 0.0f;
+
+    for (uint kv_base = 0u; kv_base < seq_len; kv_base += kv_tile) {
+        const uint bc = min(kv_tile, seq_len - kv_base);
+
+        // Cooperatively load 16 rows of K and V into SLM (1 row per subgroup).
+        if (sg < bc) {
+            const uint g_idx = head_u4_base + (kv_base + sg) * row_u4 + lane;
+            const uint s_idx = sg * row_u4 + lane;
+            smem_k[s_idx] = k4[g_idx];
+            smem_v[s_idx] = v4[g_idx];
         }
-        const uint q1_idx = q0_idx + 1u;
-        const uint q2_idx = q0_idx + 2u;
-        const bool has_q1 = q1_idx < seq_len;
-        const bool has_q2 = q2_idx < seq_len;
+        barrier(CLK_LOCAL_MEM_FENCE);
 
-        const uint4 qr0 = q4[head_u4_base + q0_idx * row_u4 + lane];
-        const uint4 qr1 = q4[head_u4_base + (has_q1 ? q1_idx : q0_idx) * row_u4 + lane];
-        const uint4 qr2 = q4[head_u4_base + (has_q2 ? q2_idx : q0_idx) * row_u4 + lane];
-
-        const half2 q0_0 = u32_to_h2(qr0.x), q0_1 = u32_to_h2(qr0.y),
-                    q0_2 = u32_to_h2(qr0.z), q0_3 = u32_to_h2(qr0.w);
-        const half2 q1_0 = u32_to_h2(qr1.x), q1_1 = u32_to_h2(qr1.y),
-                    q1_2 = u32_to_h2(qr1.z), q1_3 = u32_to_h2(qr1.w);
-        const half2 q2_0 = u32_to_h2(qr2.x), q2_1 = u32_to_h2(qr2.y),
-                    q2_2 = u32_to_h2(qr2.z), q2_3 = u32_to_h2(qr2.w);
-
-        float o0_0 = 0.0f, o0_1 = 0.0f, o0_2 = 0.0f, o0_3 = 0.0f,
-              o0_4 = 0.0f, o0_5 = 0.0f, o0_6 = 0.0f, o0_7 = 0.0f;
-        float o1_0 = 0.0f, o1_1 = 0.0f, o1_2 = 0.0f, o1_3 = 0.0f,
-              o1_4 = 0.0f, o1_5 = 0.0f, o1_6 = 0.0f, o1_7 = 0.0f;
-        float o2_0 = 0.0f, o2_1 = 0.0f, o2_2 = 0.0f, o2_3 = 0.0f,
-              o2_4 = 0.0f, o2_5 = 0.0f, o2_6 = 0.0f, o2_7 = 0.0f;
-
-        float m0 = neg_inf, l0 = 0.0f;
-        float m1 = neg_inf, l1 = 0.0f;
-        float m2 = neg_inf, l2 = 0.0f;
-
-        for (uint kv_base = 0u; kv_base < seq_len; kv_base += kv_tile) {
-            const uint bc = min(kv_tile, seq_len - kv_base);
-
-            // Pass 1: compute Bc scores for q0..q2 and pack lane j = score(kv_base + j).
+        if (has_q0) {
+            // Pass 1: compute Bc scores for q0..q2 from SLM K tile.
             float s0_blk = neg_inf;
             float s1_blk = neg_inf;
             float s2_blk = neg_inf;
 
             for (uint j = 0u; j < bc; ++j) {
-                const uint4 kr = k4[head_u4_base + (kv_base + j) * row_u4 + lane];
+                const uint4 kr = smem_k[j * row_u4 + lane];
                 const half2 k0 = u32_to_h2(kr.x);
                 const half2 k1 = u32_to_h2(kr.y);
                 const half2 k2 = u32_to_h2(kr.z);
@@ -142,7 +158,7 @@ __kernel void flux_flash_attn_f32(
                 s2_blk = (lane == j) ? s2 : s2_blk;
             }
 
-            // Online softmax update once per Bc = 16 KV tokens, with all 16 exp2s in parallel.
+            // Online softmax update once per Bc = 16 KV tokens.
             const float m0_new = fmax(m0, sub_group_reduce_max(s0_blk));
             const float a0 = native_exp2(m0 - m0_new);
             const float w0_blk = (lane < bc) ? native_exp2(s0_blk - m0_new) : 0.0f;
@@ -161,19 +177,16 @@ __kernel void flux_flash_attn_f32(
             m2 = m2_new;
             l2 = fma(l2, a2, sub_group_reduce_add(w2_blk));
 
-            // Rescale output accumulators once per Bc = 16 KV tokens.
             o0_0 *= a0; o0_1 *= a0; o0_2 *= a0; o0_3 *= a0;
             o0_4 *= a0; o0_5 *= a0; o0_6 *= a0; o0_7 *= a0;
-
             o1_0 *= a1; o1_1 *= a1; o1_2 *= a1; o1_3 *= a1;
             o1_4 *= a1; o1_5 *= a1; o1_6 *= a1; o1_7 *= a1;
-
             o2_0 *= a2; o2_1 *= a2; o2_2 *= a2; o2_3 *= a2;
             o2_4 *= a2; o2_5 *= a2; o2_6 *= a2; o2_7 *= a2;
 
-            // Pass 2: accumulate weighted V rows with one coalesced uint4 load and SIMD16 FMAs.
+            // Pass 2: accumulate weighted V rows from SLM V tile with SIMD16 FMAs.
             for (uint j = 0u; j < bc; ++j) {
-                const uint4 vr = v4[head_u4_base + (kv_base + j) * row_u4 + lane];
+                const uint4 vr = smem_v[j * row_u4 + lane];
                 const float w0 = sub_group_broadcast(w0_blk, j);
                 const float w1 = sub_group_broadcast(w1_blk, j);
                 const float w2 = sub_group_broadcast(w2_blk, j);
@@ -204,24 +217,25 @@ __kernel void flux_flash_attn_f32(
                 }
             }
         }
+        barrier(CLK_LOCAL_MEM_FENCE);
+    }
 
-        {
-            const float inv = l0 > 0.0f ? (1.0f / l0) : 0.0f;
-            __global float4 *dst = out4 + head_out_f4_base + q0_idx * row_out_f4 + lane * 2u;
-            dst[0] = (float4)(o0_0 * inv, o0_1 * inv, o0_2 * inv, o0_3 * inv);
-            dst[1] = (float4)(o0_4 * inv, o0_5 * inv, o0_6 * inv, o0_7 * inv);
-        }
-        if (has_q1) {
-            const float inv = l1 > 0.0f ? (1.0f / l1) : 0.0f;
-            __global float4 *dst = out4 + head_out_f4_base + q1_idx * row_out_f4 + lane * 2u;
-            dst[0] = (float4)(o1_0 * inv, o1_1 * inv, o1_2 * inv, o1_3 * inv);
-            dst[1] = (float4)(o1_4 * inv, o1_5 * inv, o1_6 * inv, o1_7 * inv);
-        }
-        if (has_q2) {
-            const float inv = l2 > 0.0f ? (1.0f / l2) : 0.0f;
-            __global float4 *dst = out4 + head_out_f4_base + q2_idx * row_out_f4 + lane * 2u;
-            dst[0] = (float4)(o2_0 * inv, o2_1 * inv, o2_2 * inv, o2_3 * inv);
-            dst[1] = (float4)(o2_4 * inv, o2_5 * inv, o2_6 * inv, o2_7 * inv);
-        }
+    if (has_q0) {
+        const float inv = l0 > 0.0f ? (1.0f / l0) : 0.0f;
+        __global float4 *dst = out4 + head_out_f4_base + q0_safe * row_out_f4 + lane * 2u;
+        dst[0] = (float4)(o0_0 * inv, o0_1 * inv, o0_2 * inv, o0_3 * inv);
+        dst[1] = (float4)(o0_4 * inv, o0_5 * inv, o0_6 * inv, o0_7 * inv);
+    }
+    if (has_q1) {
+        const float inv = l1 > 0.0f ? (1.0f / l1) : 0.0f;
+        __global float4 *dst = out4 + head_out_f4_base + q1_idx * row_out_f4 + lane * 2u;
+        dst[0] = (float4)(o1_0 * inv, o1_1 * inv, o1_2 * inv, o1_3 * inv);
+        dst[1] = (float4)(o1_4 * inv, o1_5 * inv, o1_6 * inv, o1_7 * inv);
+    }
+    if (has_q2) {
+        const float inv = l2 > 0.0f ? (1.0f / l2) : 0.0f;
+        __global float4 *dst = out4 + head_out_f4_base + q2_idx * row_out_f4 + lane * 2u;
+        dst[0] = (float4)(o2_0 * inv, o2_1 * inv, o2_2 * inv, o2_3 * inv);
+        dst[1] = (float4)(o2_4 * inv, o2_5 * inv, o2_6 * inv, o2_7 * inv);
     }
 }

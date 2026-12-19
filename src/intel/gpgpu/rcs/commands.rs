@@ -115,26 +115,34 @@ fn direct_rcs_push_store_marker_at(
         && direct_rcs_push(batch, cursor, value)
 }
 
-fn direct_rcs_push_gpgpu_walker_2d(
+#[allow(clippy::too_many_arguments)]
+fn direct_rcs_push_gpgpu_walker_2d_with_threads(
     batch: &mut [u32],
     cursor: &mut usize,
     payload_offset: usize,
     indirect_bytes: usize,
     group_x: u32,
     group_y: u32,
+    group_threads: u32,
     right_mask: u32,
 ) -> bool {
-    if group_x == 0 || group_y == 0 || right_mask == 0 {
+    if group_x == 0
+        || group_y == 0
+        || group_threads == 0
+        || group_threads > 64
+        || right_mask == 0
+    {
         return false;
     }
+    let aligned_indirect = indirect_bytes.next_multiple_of(64) as u32;
     direct_rcs_push(batch, cursor, GPGPU_WALKER_CMD)
         && direct_rcs_push(batch, cursor, 0)
-        && direct_rcs_push(batch, cursor, indirect_bytes as u32)
+        && direct_rcs_push(batch, cursor, aligned_indirect)
         && direct_rcs_push(batch, cursor, payload_offset as u32)
         && direct_rcs_push(
             batch,
             cursor,
-            (GPGPU_WALKER_SIMD16_SELECT << 30) | (GPGPU_WALKER_GROUP_THREADS - 1),
+            (GPGPU_WALKER_SIMD16_SELECT << 30) | (group_threads - 1),
         )
         && direct_rcs_push(batch, cursor, 0)
         && direct_rcs_push(batch, cursor, 0)
@@ -146,6 +154,27 @@ fn direct_rcs_push_gpgpu_walker_2d(
         && direct_rcs_push(batch, cursor, GPGPU_WALKER_GROUP_Z_DIM)
         && direct_rcs_push(batch, cursor, right_mask)
         && direct_rcs_push(batch, cursor, GPGPU_WALKER_BOTTOM_MASK)
+}
+
+fn direct_rcs_push_gpgpu_walker_2d(
+    batch: &mut [u32],
+    cursor: &mut usize,
+    payload_offset: usize,
+    indirect_bytes: usize,
+    group_x: u32,
+    group_y: u32,
+    right_mask: u32,
+) -> bool {
+    direct_rcs_push_gpgpu_walker_2d_with_threads(
+        batch,
+        cursor,
+        payload_offset,
+        indirect_bytes,
+        group_x,
+        group_y,
+        GPGPU_WALKER_GROUP_THREADS,
+        right_mask,
+    )
 }
 
 fn direct_rcs_push_gpgpu_walker_3d(
