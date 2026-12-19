@@ -415,6 +415,21 @@ pub fn build_ept_identity_4g() -> Result<u64, &'static str> {
         )?;
     }
 
+    #[cfg(feature = "wc3")]
+    {
+        let (carrier_pdpt_pa, carrier_pdpt_bytes) =
+            crate::hv::wc3::carrier_pdpt_span(current_vm_id_for_log())?;
+        map_ept_identity_span(
+            pdpt,
+            &mut next_pd,
+            &mut next_pt,
+            &mut leaf_2m,
+            carrier_pdpt_pa,
+            carrier_pdpt_bytes as u64,
+            "wc3-carrier-pdpt",
+        )?;
+    }
+
     if let Some(comm_pa) = crate::hv::vmcall::pa_for_vm(current_vm_id_for_log()) {
         map_ept_identity_span(
             pdpt,
@@ -862,6 +877,14 @@ fn patch_guest_hull_rw_dynamic_state(vm_id: u8, arena_virt: usize, guest_start: 
         }
     }
 
+    #[cfg(feature = "wc3")]
+    if let Some((guest_addr, len)) = crate::hv::wc3::shared_x86_runtime_state_span(vm_id) {
+        hvlogf(format_args!(
+            "hv: vm{} reporting: hull rw shared x86-runtime-state guest=0x{:016X} bytes={}",
+            vm_id, guest_addr, len
+        ));
+    }
+
     if crate::hv::blueprint_launch_active(vm_id) {
         let (guest_addr, len) = crate::hv::blueprint_launch_states_span();
         patch_guest_hull_rw_bytes(arena_virt, guest_start, bytes, guest_addr, len);
@@ -929,6 +952,8 @@ fn guest_hull_rw_page_uses_kernel_backing(vm_id: u8, page_va: u64) -> bool {
     [
         crate::allocators::hv_guest_allocator_state_span(vm_id),
         crate::r::native_process::span(vm_id),
+        #[cfg(feature = "wc3")]
+        crate::hv::wc3::shared_x86_runtime_state_span(vm_id),
     ]
     .into_iter()
     .flatten()

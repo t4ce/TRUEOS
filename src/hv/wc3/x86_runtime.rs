@@ -711,11 +711,22 @@ pub(super) fn context_execute(
     let owner = owner()?;
     let (registers, debug_registers, address_space, cancelled, admitted, mut extended_state) = {
         let runtime = runtime_for(owner)?.lock();
-        let context = runtime
+        let context = match runtime
             .contexts
             .iter()
             .find(|context| context.handle == handle && context.owner == owner)
-            .ok_or(ERR_NOT_FOUND)?;
+        {
+            Some(c) => c,
+            None => {
+                crate::log!(
+                    "wc3: context_execute ERR_NOT_FOUND owner={} handle={} contexts={}\n",
+                    owner,
+                    handle,
+                    runtime.contexts.len()
+                );
+                return Err(ERR_NOT_FOUND);
+            }
+        };
         (
             context.registers,
             context.debug_registers,
@@ -738,22 +749,11 @@ pub(super) fn context_execute(
     }
 
     let mut runtime = runtime_for(owner)?.lock();
-    let context_index = match runtime
+    let context_index = runtime
         .contexts
         .iter()
         .position(|context| context.handle == handle && context.owner == owner)
-    {
-        Some(idx) => idx,
-        None => {
-            crate::log!(
-                "wc3: context_run ERR_NOT_FOUND owner={} handle={} contexts={}\n",
-                owner,
-                handle,
-                runtime.contexts.len()
-            );
-            return Err(ERR_NOT_FOUND);
-        }
-    };
+        .ok_or(ERR_NOT_FOUND)?;
     let space = runtime
         .spaces
         .iter()
