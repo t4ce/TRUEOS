@@ -496,18 +496,6 @@ pub(super) fn spirit_cursor_arm(
     crate::intel::mmio_write(dev, regs.base, base);
 
     channel_state.pending = Some(access.surface);
-    let was_visible = channel_state.visible;
-    crate::log_trace!(
-        target: "gfx";
-        "trueos-spirit: arm fence={} pipe={} buffer={} pos_owner=spirit-cursor-task ctl=0x{:08X} base=0x{:08X} ddb=0x{:08X} first={}\n",
-        access.channel,
-        PIPES[channel_index].name,
-        access.surface,
-        ctl,
-        base,
-        buf_cfg,
-        (!was_visible) as u8,
-    );
 
     Ok(SpiritCursorFlip {
         channel: access.channel,

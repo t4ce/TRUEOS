@@ -625,20 +625,23 @@ fn pick_service_lane_from_tier(
     }
     // A leased lane is not necessarily an executor that can run promptly: a
     // cooperative workload may already have several ready tasks on that AP.
-    // Prefer a started executor with no ready work, then retain the original
-    // round-robin scan as a capacity fallback when every executor is busy.
-    for idle_executor_only in [true, false] {
-        for slot in candidates.clone().cycle().skip(start % count).take(count) {
-            if !SERVICE_LANE_STARTED
-                .get(slot as usize)
-                .map(|started| started.load(Ordering::Acquire))
-                .unwrap_or(false)
-                || (idle_executor_only && service_lane_executor_counts(slot).1 != 0)
-            {
-                continue;
-            }
-            if let Some(lease) = crate::hv::lane::try_lease_tokio_blocking_lane_for_slot(slot) {
-                return Some((slot, lease));
+    // Also prefer slots not hosting latency-sensitive OS services (NIC/HDA),
+    // then retain the full scan as a capacity fallback when saturated.
+    for avoid_system in [true, false] {
+        for idle_executor_only in [true, false] {
+            for slot in candidates.clone().cycle().skip(start % count).take(count) {
+                if !SERVICE_LANE_STARTED
+                    .get(slot as usize)
+                    .map(|started| started.load(Ordering::Acquire))
+                    .unwrap_or(false)
+                    || (avoid_system && crate::workers::is_system_service_slot(slot))
+                    || (idle_executor_only && service_lane_executor_counts(slot).1 != 0)
+                {
+                    continue;
+                }
+                if let Some(lease) = crate::hv::lane::try_lease_tokio_blocking_lane_for_slot(slot) {
+                    return Some((slot, lease));
+                }
             }
         }
     }

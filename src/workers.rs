@@ -31,6 +31,11 @@ static CORE_KIND_BY_SLOT: [AtomicU8; WORKER_SLOT_LIMIT] =
 // global registry lock or a second copy of the same topology state.
 static REGISTERED_SLOTS: [AtomicU64; REGISTERED_SLOT_WORDS] =
     [const { AtomicU64::new(0) }; REGISTERED_SLOT_WORDS];
+// Soft-protected slots hosting latency-sensitive OS services (NIC IRQ/service,
+// HDA audio). Compute workers and service-lane jobs prefer non-system slots
+// first and only fall back to these when no other slot is available.
+static SYSTEM_SERVICE_SLOTS: [AtomicU64; REGISTERED_SLOT_WORDS] =
+    [const { AtomicU64::new(0) }; REGISTERED_SLOT_WORDS];
 // Exclusive end of the registered slot span. This keeps placement scans bounded
 // by discovered topology rather than the full 256-slot policy ceiling.
 static REGISTERED_SLOT_END: AtomicU32 = AtomicU32::new(0);
@@ -302,6 +307,24 @@ pub fn is_last_ap_service_slot(cpu_slot: u32) -> bool {
 
 pub fn is_general_background_worker_slot(cpu_slot: u32) -> bool {
     is_background_worker_slot(cpu_slot) && !is_last_ap_service_slot(cpu_slot)
+}
+
+pub fn mark_system_service_slot(cpu_slot: u32) {
+    let idx = cpu_slot as usize;
+    let word = idx / REGISTERED_SLOT_WORD_BITS;
+    let bit = idx % REGISTERED_SLOT_WORD_BITS;
+    if let Some(entry) = SYSTEM_SERVICE_SLOTS.get(word) {
+        entry.fetch_or(1u64 << bit, Ordering::Release);
+    }
+}
+
+pub fn is_system_service_slot(cpu_slot: u32) -> bool {
+    let idx = cpu_slot as usize;
+    let word = idx / REGISTERED_SLOT_WORD_BITS;
+    let bit = idx % REGISTERED_SLOT_WORD_BITS;
+    SYSTEM_SERVICE_SLOTS
+        .get(word)
+        .is_some_and(|entry| (entry.load(Ordering::Acquire) & (1u64 << bit)) != 0)
 }
 
 /// Reservation is decided from topology before ordinary worker admission.

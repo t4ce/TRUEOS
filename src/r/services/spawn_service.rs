@@ -528,6 +528,7 @@ fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
         match crate::net::adapter::net_service_task(idx) {
             Ok(token) => {
                 if let Some((slot, kind, worker_spawner)) = workers.first() {
+                    crate::workers::mark_system_service_slot(*slot);
                     let lapic = crate::net::interrupts::retarget_r8125_cpu(idx, *slot);
                     crate::log_important!(target: "net";
                         "net-r8125-service: dev={} executor=ecore-preferred cpu_slot={} core_kind={} lapic={:?}\n",
@@ -546,6 +547,7 @@ fn spawn_net_r8125_service(spawner: Spawner) -> SpawnAttempt {
                 {
                     match crate::net::adapter::net_r8125_q1_task(idx) {
                         Ok(q1_token) => {
+                            crate::workers::mark_system_service_slot(*slot1);
                             let lapic1 = crate::net::interrupts::retarget_r8125_q1_cpu(idx, *slot1);
                             crate::log_important!(target: "net";
                                 "net-r8125-service: dev={} q=1 executor=ecore-distinct cpu_slot={} core_kind={} lapic={:?}\n",
@@ -912,11 +914,12 @@ fn spawn_hda_service(spawner: Spawner) -> SpawnAttempt {
     if !crate::workers::all_topology_spawners_registered() {
         return SpawnAttempt::Skipped;
     }
-    if let Some((_slot, _kind, worker)) =
+    if let Some((slot, _kind, worker)) =
         crate::workers::pick_eff_background_spawner_with_slot()
     {
         match crate::r::services::hda_service::hda_service_task() {
             Ok(token) => {
+                crate::workers::mark_system_service_slot(slot);
                 worker.spawn(token);
                 SpawnAttempt::Spawned
             }

@@ -565,11 +565,28 @@ fn submit(stack: usize, job: Job, vm_id: Option<u8>, id: usize, role: ThreadRole
         crate::workers::spawner_for_slot(selected)
             .ok_or_else(|| admission_rejected(vm_id, id, stack, "codex_carrier_unavailable"))?
     } else {
-        let slots = crate::workers::background_worker_slots()
+        let all_slots = crate::workers::background_worker_slots()
             .into_iter()
             .filter(|slot| crate::workers::is_general_background_worker_slot(*slot))
             .filter(|slot| (*slot as usize) < crate::allcaps::wls::CPU_TRACK_COUNT)
             .collect::<alloc::vec::Vec<_>>();
+        let free_slots = all_slots
+            .iter()
+            .copied()
+            .filter(|slot| crate::hv::lane::is_carrier_lane_free(*slot))
+            .collect::<alloc::vec::Vec<_>>();
+        let non_system_free = free_slots
+            .iter()
+            .copied()
+            .filter(|slot| !crate::workers::is_system_service_slot(*slot))
+            .collect::<alloc::vec::Vec<_>>();
+        let slots = if !non_system_free.is_empty() {
+            non_system_free
+        } else if !free_slots.is_empty() {
+            free_slots
+        } else {
+            all_slots
+        };
         if slots.is_empty() {
             return Err(admission_rejected(vm_id, id, stack, "carrier_unavailable"));
         }

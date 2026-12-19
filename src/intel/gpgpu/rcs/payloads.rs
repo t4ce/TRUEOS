@@ -38,7 +38,10 @@ fn direct_rcs_write_interface_descriptor_at(
     binding_count: u32,
     cross_thread_grfs: u32,
 ) -> bool {
-    if idd_offset + COPY_RECT_IDD_BYTES > DIRECT_RCS_BATCH_BYTES {
+    if idd_offset + COPY_RECT_IDD_BYTES > DIRECT_RCS_BATCH_BYTES
+        || binding_table_offset >= 0x10000
+        || (binding_table_offset & 0x1F) != 0
+    {
         return false;
     }
     let idd = unsafe { state.batch_virt.add(idd_offset) as *mut u32 };

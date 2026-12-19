@@ -20,18 +20,8 @@
     ]
   },
   "autostart": [
-    { "action": "skip", "archive": "hull.bp", "slot": "hull", "settle_ms": 25 },
     { "action": "skip", "archive": "swarm.bp", "online_selector": "swarm", "slot": "swm", "settle_ms": 250 },
     { "action": "skip", "archive": "img.bp", "online_selector": "img", "slot": "img", "settle_ms": 250 },
-    { "action": "skip", "archive": "cubes.bp", "slot": "cub", "settle_ms": 750 },
-    { "action": "skip", "archive": "cubesrv.bp", "slot": "crv", "settle_ms": 750 },
-    { "action": "skip", "archive": "horizon.bp", "slot": "hor", "settle_ms": 250 },
-    { "action": "skip", "archive": "mandelbrot.bp", "slot": "man", "settle_ms": 750 },
-    { "action": "skip", "archive": "xpapp.bp", "slot": "app", "settle_ms": 3000 },
-    { "action": "skip", "archive": "weather.bp", "slot": "wth", "settle_ms": 750 },
-    { "action": "skip", "archive": "chart.bp", "slot": "chr", "settle_ms": 750 },
-    { "action": "skip", "archive": "voxy.bp", "slot": "voxy", "settle_ms": 2050 },
-    { "action": "skip", "archive": "websys.bp", "slot": "fs", "settle_ms": 750 },
-    { "action": "launch", "archive": "flux.bp", "slot": "flu", "settle_ms": 750 }
+    { "action": "launch", "archive": "flux.bp", "slot": "flu", "settle_ms": 2500 }
   ]
 }

@@ -3,7 +3,10 @@ const FLUX_Q8_POST_MARKER_SLOT: usize = 4;
 const FLUX_CONV_POST_MARKER: u32 = 0x464C_4333;
 const FLUX_CONV_POST_MARKER_SLOT: usize = 6;
 const FLUX_BATCH_POST_MARKER_SLOT: usize = 8;
-const FLUX_BATCH_STATE_BASE: usize = 64 * 1024;
+// Keep every descriptor's binding table offset (`base + 64`) strictly below 64 KiB:
+// Gen12 INTERFACE_DESCRIPTOR_DATA DW4 Binding Table Pointer is only bits [15:5],
+// so putting state at >= 64 KiB truncates into the command stream and triggers MemoryCat.
+const FLUX_BATCH_STATE_BASE: usize = 16 * 1024;
 const FLUX_BATCH_STATE_STRIDE: usize = 1024;
 const FLUX_BATCH_MAX_DESCS: usize = 32;
 
@@ -11,6 +14,7 @@ const _: () = {
     assert!(FLUX_Q8_POST_MARKER_SLOT & 1 == 0);
     assert!(FLUX_CONV_POST_MARKER_SLOT & 1 == 0);
     assert!(FLUX_BATCH_POST_MARKER_SLOT & 1 == 0);
+    assert!(FLUX_BATCH_STATE_BASE + FLUX_BATCH_MAX_DESCS * FLUX_BATCH_STATE_STRIDE <= 0x10000);
     assert!(FLUX_BATCH_STATE_BASE + FLUX_BATCH_MAX_DESCS * FLUX_BATCH_STATE_STRIDE <= DIRECT_RCS_BATCH_BYTES);
     assert!(FLUX_BATCH_POST_MARKER_SLOT * 4 + 8 <= DIRECT_RCS_RESULT_BYTES);
     let cq = FLUX_Q8_MATMUL_DP4A_ADLS_CPP_ABI_CONTRACT;
@@ -504,10 +508,12 @@ fn encode_flux_batch(
         }
 
         if idx > 0 {
+            ok &= direct_rcs_push(batch, &mut cursor, MEDIA_STATE_FLUSH_CMD);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
             ok &= direct_rcs_push_pipe_control(
                 batch,
                 &mut cursor,
-                PIPE_CONTROL_INVALIDATE_BITS | PIPE_CONTROL_CS_STALL,
+                PIPE_CONTROL_FLUSH_BITS | PIPE_CONTROL_INVALIDATE_BITS | PIPE_CONTROL_CS_STALL,
             );
         }
         if idx == 0 || d.op != prev_op {
@@ -523,24 +529,22 @@ fn encode_flux_batch(
                 &mut cursor,
                 PIPE_CONTROL_INVALIDATE_BITS | PIPE_CONTROL_CS_STALL,
             );
-            if idx == 0 {
-                ok &= direct_rcs_push(batch, &mut cursor, PIPELINE_SELECT_GPGPU);
-                ok &= direct_rcs_push_pipe_control_full(
-                    batch,
-                    &mut cursor,
-                    1 << 9,
-                    PIPE_CONTROL_CS_STALL,
-                );
-                ok &= direct_rcs_push(batch, &mut cursor, MEDIA_VFE_STATE_CMD);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-                ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW3_UOS);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-                ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW5_UOS);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-                ok &= direct_rcs_push(batch, &mut cursor, 0);
-            }
+            ok &= direct_rcs_push(batch, &mut cursor, PIPELINE_SELECT_GPGPU);
+            ok &= direct_rcs_push_pipe_control_full(
+                batch,
+                &mut cursor,
+                1 << 9,
+                PIPE_CONTROL_CS_STALL,
+            );
+            ok &= direct_rcs_push(batch, &mut cursor, MEDIA_VFE_STATE_CMD);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
+            ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW3_UOS);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
+            ok &= direct_rcs_push(batch, &mut cursor, GPGPU_VFE_DW5_UOS);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
+            ok &= direct_rcs_push(batch, &mut cursor, 0);
             prev_op = d.op;
         }
         ok &= direct_rcs_push(batch, &mut cursor, MEDIA_INTERFACE_DESCRIPTOR_LOAD_CMD);
