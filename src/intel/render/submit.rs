@@ -92,6 +92,14 @@ impl RenderSubmitRuntime {
 // walker and cannot introduce a recursive lock path.
 static RENDER_SUBMIT_RUNTIME: Mutex<RenderSubmitRuntime> = Mutex::new(RenderSubmitRuntime::new());
 
+pub(crate) static LAST_RESIDENT_SCENE_FAILED_SECONDARY_RETURN: core::sync::atomic::AtomicU32 =
+    core::sync::atomic::AtomicU32::new(0);
+
+#[inline]
+pub(crate) fn last_resident_scene_failed_secondary_return() -> u32 {
+    LAST_RESIDENT_SCENE_FAILED_SECONDARY_RETURN.swap(0, core::sync::atomic::Ordering::AcqRel)
+}
+
 const RENDER_CONTEXT_SAVE_TIMEOUT_NS: u64 = 2_000_000_000;
 const RENDER_CONTEXT_SAVE_POLL_LIMIT: u64 = 5_000_000;
 
@@ -594,11 +602,14 @@ fn submit_warm_render_batch(
             | (u64::from(crate::intel::mmio_read(dev, RCS_RING_ACTHD_UDW)) << 32);
         let batch_address = u64::from(crate::intel::mmio_read(dev, RCS_RING_BBADDR))
             | (u64::from(crate::intel::mmio_read(dev, RCS_RING_BBADDR_UDW)) << 32);
+        let secondary_return = read_result_dword(warm, RESULT_SLOT_SECONDARY_RETURN_DWORD);
+        LAST_RESIDENT_SCENE_FAILED_SECONDARY_RETURN
+            .store(secondary_return, core::sync::atomic::Ordering::Release);
         crate::log_error!(target: "render";
             "resident-scene retirement-backing batch_gpu=0x{:X} batch_phys=0x{:X} batch_page_matches={} result_gpu=0x{:X} result_phys=0x{:X} result_page_matches={} secondary_return=0x{:08X} pml4=0x{:X}\n",
             GPU_VA_BATCH_BASE, warm.batch_phys, render_ppgtt_maps_page(GPU_VA_BATCH_BASE, warm.batch_phys),
             GPU_VA_RESULT_BASE, warm.result_phys, render_ppgtt_maps_page(GPU_VA_RESULT_BASE, warm.result_phys),
-            read_result_dword(warm, RESULT_SLOT_SECONDARY_RETURN_DWORD), render_ppgtt_pml4_phys(),
+            secondary_return, render_ppgtt_pml4_phys(),
         );
         // Primary fetch and breadcrumb stores use GGTT, independently of the
         // Render0 PPGTT checked above. Observe both domains before containment.

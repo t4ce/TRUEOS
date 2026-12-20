@@ -312,8 +312,10 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
         }
     }
     if proven_release.is_none() {
+        let secondary_return = crate::intel::render::last_resident_scene_failed_secondary_return();
+        let completed_secondary = secondary_return.checked_sub(0xC0DE_7800).unwrap_or(0) as usize;
         crate::log_error!(target: "render";
-            "XPAPP GPU RASTER FAILED draws={} staged_bytes={} reason={:?} completed_draws={} requested_draws={} frame_complete={} release_present={} render_us={} action=device-lost+retain-unretired-storage\n",
+            "XPAPP GPU RASTER FAILED draws={} staged_bytes={} reason={:?} completed_draws={} requested_draws={} frame_complete={} release_present={} render_us={} secondary_return=0x{:08X} completed_secondary={} action=device-lost+retain-unretired-storage\n",
             count, staged_bytes,
             rendered.as_ref().err().copied().or_else(|| rendered.as_ref().ok().and_then(|r| r.completion_error())),
             rendered.as_ref().map_or(0, |r| r.completed_draws),
@@ -321,7 +323,40 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
             rendered.as_ref().is_ok_and(|r| r.frame_complete),
             rendered.as_ref().is_ok_and(|r| r.release_fence.is_some()),
             timing_rendered.saturating_sub(timing_mesh) / 1000,
+            secondary_return,
+            completed_secondary,
         );
+        let lo = completed_secondary.saturating_sub(2);
+        let hi = completed_secondary.saturating_add(2).min(decoded.len().saturating_sub(1));
+        for idx in lo..=hi {
+            if let Some(draw) = decoded.get(idx) {
+                let s = &draw.state;
+                let mut z_min = f32::INFINITY;
+                let mut z_max = f32::NEG_INFINITY;
+                let mut w_min = f32::INFINITY;
+                let mut w_max = f32::NEG_INFINITY;
+                for v in &draw.vertices {
+                    z_min = z_min.min(v[2]);
+                    z_max = z_max.max(v[2]);
+                    w_min = w_min.min(v[3]);
+                    w_max = w_max.max(v[3]);
+                }
+                crate::log_error!(target: "render";
+                    "XPAPP GPU RASTER DRAW[{}] verts={} indices={} flags=0x{:X} clear=0x{:08X} scissor=[{},{},{},{}] cull={} blend=[{},{},{},{},{}] env={} tex=[{}x{} mode={} mag={} max_lvl={}] wrap=[{},{}] alpha=[{},{},{:.3}] fog=[{},{:.4},{:.2},{:.2}] prep=[{},{},{:.3},{:.3}] z=[{:.4}..{:.4}] w=[{:.4}..{:.4}]\n",
+                    idx, draw.vertices.len(), draw.indices.len(), draw.flags, draw.clear_rgba8,
+                    s[116] as u32, s[117] as u32, s[118] as u32, s[119] as u32,
+                    s[114] as u32,
+                    s[352] as u32, s[353] as u32, s[354] as u32, s[356] as u32, s[357] as u32,
+                    s[100] as u32,
+                    s[120] as u32, s[121] as u32, s[122] as u32, s[123] as u32, s[124] as u32,
+                    s[102] as u32, s[103] as u32,
+                    s[125] as u32, s[126] as u32, s[127],
+                    s[92] as u32, s[93], s[94], s[95],
+                    s[360] as u32, s[361] as u32, s[362], s[363],
+                    z_min, z_max, w_min, w_max,
+                );
+            }
+        }
         // GPU completion was not established. Keep all referenced allocations
         // pinned and quarantine the owner rather than recycle them.
         core::mem::forget(meshes);
