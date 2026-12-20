@@ -92,6 +92,31 @@ impl RenderSubmitRuntime {
 // walker and cannot introduce a recursive lock path.
 static RENDER_SUBMIT_RUNTIME: Mutex<RenderSubmitRuntime> = Mutex::new(RenderSubmitRuntime::new());
 
+#[derive(Copy, Clone, Debug, Default)]
+pub(crate) struct ResidentSceneGtSummary {
+    pub(crate) min_nonzero_actual_mhz: u32,
+    pub(crate) max_actual_mhz: u32,
+    pub(crate) end_actual_mhz: u32,
+    pub(crate) end_requested_mhz: u32,
+    pub(crate) rp0_mhz: u32,
+    pub(crate) throttle_reasons_raw_or: u32,
+}
+
+static LAST_RESIDENT_SCENE_GT_SUMMARY: spin::Mutex<ResidentSceneGtSummary> =
+    spin::Mutex::new(ResidentSceneGtSummary {
+        min_nonzero_actual_mhz: 0,
+        max_actual_mhz: 0,
+        end_actual_mhz: 0,
+        end_requested_mhz: 0,
+        rp0_mhz: 0,
+        throttle_reasons_raw_or: 0,
+    });
+
+#[inline]
+pub(crate) fn last_resident_scene_gt_summary() -> ResidentSceneGtSummary {
+    *LAST_RESIDENT_SCENE_GT_SUMMARY.lock()
+}
+
 pub(crate) static LAST_RESIDENT_SCENE_FAILED_SECONDARY_RETURN: core::sync::atomic::AtomicU32 =
     core::sync::atomic::AtomicU32::new(0);
 
@@ -513,6 +538,16 @@ fn submit_warm_render_batch(
         RESIDENT_SCENE_LAST_GPU_POLL_US.store(poll_elapsed_us, Ordering::Release);
         RESIDENT_SCENE_LAST_GPU_POLL_ITERS.store(iter as u64, Ordering::Release);
         gt_probe.sample();
+        if gt_probe.available {
+            *LAST_RESIDENT_SCENE_GT_SUMMARY.lock() = ResidentSceneGtSummary {
+                min_nonzero_actual_mhz: gt_probe.min_nonzero_actual_mhz,
+                max_actual_mhz: gt_probe.max_actual_mhz,
+                end_actual_mhz: gt_probe.end_actual_mhz,
+                end_requested_mhz: gt_probe.end_requested_mhz,
+                rp0_mhz: gt_probe.rp0_mhz,
+                throttle_reasons_raw_or: gt_probe.throttle_reasons_raw_or,
+            };
+        }
         if runtime.submissions == 1 || runtime.submissions.is_power_of_two() {
             crate::log_info!(
                 target: "render";

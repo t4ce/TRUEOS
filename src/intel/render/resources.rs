@@ -4512,6 +4512,142 @@ fn validate_voxy_headless_raw_stream_shape(
     Ok(())
 }
 
+pub(crate) struct FixedGlArena {
+    pub(crate) storage_phys: u64,
+    pub(crate) storage_virt: *mut u8,
+    pub(crate) storage_bytes: usize,
+    pub(crate) gpu_base: u64,
+}
+
+unsafe impl Send for FixedGlArena {}
+unsafe impl Sync for FixedGlArena {}
+
+impl FixedGlArena {
+    pub(crate) fn bytes(&self) -> usize {
+        self.storage_bytes
+    }
+
+    pub(crate) fn flush_used(&self, used_bytes: usize) {
+        let len = used_bytes.min(self.storage_bytes);
+        if len != 0 {
+            crate::intel::dma_flush(self.storage_virt, len);
+        }
+    }
+
+    pub(crate) fn pack_draw_raw(
+        &self,
+        cursor: &mut usize,
+        vertex_src: *const u8,
+        vertex_bytes: usize,
+        state_src: *const u8,
+        index_src: *const u8,
+        index_bytes: usize,
+        vertex_count: u32,
+        index_count: u32,
+    ) -> Result<ResidentTriangleMesh, &'static str> {
+        let state_bytes = v::vgpu::WC3_FIXED_STATE_BYTES;
+        let vertex_off = crate::intel::align_up(*cursor, 64).ok_or("fixed-gl-arena-align")?;
+        let state_off = vertex_off
+            .checked_add(vertex_bytes)
+            .ok_or("fixed-gl-arena-overflow")?;
+        let index_off = state_off
+            .checked_add(state_bytes)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or("fixed-gl-arena-overflow")?;
+        let indirect_off = index_off
+            .checked_add(index_bytes)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or("fixed-gl-arena-overflow")?;
+        let next_cursor = indirect_off
+            .checked_add(DRAW_INDEXED_INDIRECT_BYTES)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or("fixed-gl-arena-overflow")?;
+        if next_cursor > self.storage_bytes {
+            return Err("fixed-gl-arena-full");
+        }
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                vertex_src,
+                self.storage_virt.add(vertex_off),
+                vertex_bytes,
+            );
+            core::ptr::copy_nonoverlapping(
+                state_src,
+                self.storage_virt.add(state_off),
+                state_bytes,
+            );
+            core::ptr::copy_nonoverlapping(
+                index_src,
+                self.storage_virt.add(index_off),
+                index_bytes,
+            );
+            for (index, value) in [index_count, 1, 0, 0, 0].into_iter().enumerate() {
+                core::ptr::copy_nonoverlapping(
+                    value.to_le_bytes().as_ptr(),
+                    self.storage_virt
+                        .add(indirect_off + index * core::mem::size_of::<u32>()),
+                    core::mem::size_of::<u32>(),
+                );
+            }
+        }
+        *cursor = next_cursor;
+        let gpu_base = self.gpu_base + vertex_off as u64;
+        Ok(ResidentTriangleMesh {
+            storage_phys: self.storage_phys + vertex_off as u64,
+            storage_virt: unsafe { self.storage_virt.add(vertex_off) },
+            storage_bytes: next_cursor - vertex_off,
+            gpu_base,
+            vertex_gpu_addr: gpu_base,
+            vertex_count,
+            vertex_bytes: u32::try_from(vertex_bytes).map_err(|_| "fixed-gl-vertex-bytes")?,
+            vertex_stride: 64,
+            vertex_format: TriangleVertexFormat::FixedGl,
+            index_gpu_addr: self.gpu_base + index_off as u64,
+            index_count,
+            index_bytes: u32::try_from(index_bytes).map_err(|_| "fixed-gl-index-bytes")?,
+            indirect_args_gpu_addr: self.gpu_base + indirect_off as u64,
+            indirect_args_offset: indirect_off - vertex_off,
+            carrier: None,
+        })
+    }
+}
+
+pub(crate) fn alloc_fixed_gl_arena(bytes: usize) -> Result<FixedGlArena, &'static str> {
+    if crate::intel::claimed_device().is_none() {
+        return Err("no-device");
+    }
+    let warm = warm_state().ok_or("render-boot-not-ready")?;
+    if render_ppgtt_pml4_phys() == 0 || warm.vertex_len == 0 {
+        return Err("render-ppgtt");
+    }
+    let storage_bytes = crate::intel::align_up(bytes.max(4096), 4096).ok_or("fixed-gl-arena-bytes")?;
+    let gpu_base = reserve_persistent_render_gpu_va(storage_bytes).ok_or("fixed-gl-arena-va")?;
+    let Some((storage_phys, storage_virt)) = crate::dma::alloc_ppgtt(storage_bytes, 4096) else {
+        recycle_persistent_render_gpu_va(gpu_base, storage_bytes);
+        return Err("fixed-gl-arena-alloc");
+    };
+    if !map_render_ppgtt_range(gpu_base, storage_phys, storage_bytes) {
+        crate::dma::dealloc(storage_virt, storage_bytes);
+        recycle_persistent_render_gpu_va(gpu_base, storage_bytes);
+        return Err("fixed-gl-arena-map");
+    }
+    Ok(FixedGlArena {
+        storage_phys,
+        storage_virt,
+        storage_bytes,
+        gpu_base,
+    })
+}
+
+pub(crate) fn release_fixed_gl_arena(arena: &FixedGlArena) -> bool {
+    if !unmap_render_ppgtt_range(arena.gpu_base, arena.storage_bytes) {
+        return false;
+    }
+    crate::dma::dealloc(arena.storage_virt, arena.storage_bytes);
+    recycle_persistent_render_gpu_va(arena.gpu_base, arena.storage_bytes);
+    true
+}
+
 /// State is appended to the resident vertex allocation and shares its fence/lifetime.
 pub(crate) fn create_resident_fixed_gl_mesh(
     vertices: &[[f32; 16]],

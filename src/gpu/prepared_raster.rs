@@ -73,6 +73,29 @@ const _: () = assert!(
         <= crate::intel::render::RESIDENT_SCENE_MAX_DRAWS
 );
 
+fn fixed_gl_arena_bytes_for_draws(draws: &[PreparedRasterDecoded]) -> Result<usize, VgpuError> {
+    let mut cursor = 0usize;
+    for draw in draws {
+        let vertex_off = crate::intel::align_up(cursor, 64).ok_or(VgpuError::Unsupported)?;
+        let state_off = vertex_off
+            .checked_add(draw.vertices.len().checked_mul(64).ok_or(VgpuError::Unsupported)?)
+            .ok_or(VgpuError::Unsupported)?;
+        let index_off = state_off
+            .checked_add(v::vgpu::WC3_FIXED_STATE_BYTES)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or(VgpuError::Unsupported)?;
+        let indirect_off = index_off
+            .checked_add(draw.indices.len().checked_mul(4).ok_or(VgpuError::Unsupported)?)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or(VgpuError::Unsupported)?;
+        cursor = indirect_off
+            .checked_add(20)
+            .and_then(|end| crate::intel::align_up(end, 64))
+            .ok_or(VgpuError::Unsupported)?;
+    }
+    crate::intel::align_up(cursor.max(4096), 4096).ok_or(VgpuError::Unsupported)
+}
+
 fn prepared_raster_texture(
     device: &mut VirtualDevice,
     desc: &v::vgpu::PreparedRasterDrawV1,
@@ -95,6 +118,11 @@ fn prepared_raster_texture(
         || desc.texture_pitch % 4 != 0 || byte_count > record.bytes
         || desc.sampler_flags != SAMPLER_ADDRESS_U_REPEAT | SAMPLER_ADDRESS_V_REPEAT
         || device.memory_used.saturating_add(byte_count) > device.quota.memory_bytes {
+        crate::log_error!(target: "vgpu";
+            "XPAPP GPU RASTER UNSUPPORTED reason=texture usage=0x{:X} size={}x{} pitch={} bytes={} record_bytes={} sampler=0x{:X} mem={}+{}/{}\n",
+            record.usage, desc.texture_width, desc.texture_height, desc.texture_pitch,
+            byte_count, record.bytes, desc.sampler_flags, device.memory_used, byte_count,
+            device.quota.memory_bytes);
         return Err(VgpuError::Unsupported);
     }
     let virt = match record.backing {
@@ -169,6 +197,14 @@ fn prepared_raster_decode(
     }
     if state[360] != 1.0 || !fixed_gl_state_valid(&state, width, height)
         || !fixed_gl_texture_state_valid(&state, desc.texture_width, desc.texture_height) {
+        crate::log_error!(target: "vgpu";
+            "XPAPP GPU RASTER UNSUPPORTED reason=state target={}x{} tex={}x{} prep={} scissor=[{},{},{},{}] alpha=[{},{},{:.3}] blend=[{},{},{},{},{}] env={} tex_state=[{},{},{},{},{}] wrap=[{},{}]\n",
+            width, height, desc.texture_width, desc.texture_height, state[360],
+            state[116], state[117], state[118], state[119],
+            state[125], state[126], state[127],
+            state[352], state[353], state[354], state[356], state[357],
+            state[100], state[120], state[121], state[122], state[123], state[124],
+            state[102], state[103]);
         return Err(VgpuError::Unsupported);
     }
     let mut vertices = Vec::with_capacity(vertex_count);
@@ -180,7 +216,12 @@ fn prepared_raster_decode(
         }
         vertices.push(vertex);
     }
-    if vertices.iter().flatten().any(|v| !v.is_finite()) { return Err(VgpuError::Unsupported); }
+    if vertices.iter().flatten().any(|v| !v.is_finite()) {
+        crate::log_error!(target: "vgpu";
+            "XPAPP GPU RASTER UNSUPPORTED reason=non-finite-vertex verts={} indices={}\n",
+            vertex_count, index_count);
+        return Err(VgpuError::Unsupported);
+    }
     let texture = prepared_raster_texture(device, desc)?;
     Ok(PreparedRasterDecoded {
         vertices, indices, state, texture,
@@ -201,7 +242,7 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
         return Err(VgpuError::Unsupported);
     }
     let surface_handle = SurfaceHandle::from_raw(batch.surface);
-    let (window_id, phys, producer_gpu, bytes, width, height, pitch, decoded, depth) = {
+    let (window_id, phys, bytes, width, height, pitch, decoded, depth, destination, arena) = {
         let mut broker = BROKER.lock();
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
         ensure_live(device)?;
@@ -221,10 +262,39 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
         let (window_id, phys, producer_gpu, bytes, width, height, pitch) =
             (surface.window_id, surface.phys, surface.producer_gpu, surface.bytes,
              surface.width, surface.height, surface.pitch);
+        let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
+            phys, producer_gpu, bytes, width, height, pitch,
+        ).ok_or(VgpuError::Unsupported)?;
         // Do all descriptor bounds checks and snapshots before taking a GPU lease.
         let mut decoded = Vec::with_capacity(count);
         for desc in &batch.draws[..count] {
             decoded.push(prepared_raster_decode(device, &batch, desc, width, height)?);
+        }
+        let arena_needed = fixed_gl_arena_bytes_for_draws(&decoded)?;
+        let current_arena_bytes = device.prepared_raster_arena.as_ref().map_or(0, |a| a.bytes());
+        if current_arena_bytes < arena_needed {
+            let target_bytes = crate::intel::align_up(arena_needed.max(4 * 1024 * 1024), 1024 * 1024)
+                .ok_or(VgpuError::Unsupported)?;
+            let projected = device
+                .memory_used
+                .saturating_sub(current_arena_bytes)
+                .checked_add(target_bytes)
+                .ok_or(VgpuError::QuotaExceeded)?;
+            if projected > device.quota.memory_bytes {
+                return Err(VgpuError::QuotaExceeded);
+            }
+            if let Some(old) = device.prepared_raster_arena.take() {
+                if !crate::intel::render::release_fixed_gl_arena(&old) {
+                    core::mem::forget(old);
+                    device.lost = true;
+                    return Err(VgpuError::DeviceLost);
+                }
+                device.memory_used = device.memory_used.saturating_sub(old.bytes());
+            }
+            let new_arena = crate::intel::render::alloc_fixed_gl_arena(target_bytes)
+                .map_err(|_| VgpuError::OutOfMemory)?;
+            device.memory_used += new_arena.bytes();
+            device.prepared_raster_arena = Some(new_arena);
         }
         let existing = device.drawable_depths.iter().position(|(id, _)| *id == window_id);
         if let Some(index) = existing {
@@ -251,28 +321,44 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
             device.drawable_depths.push((window_id, Arc::clone(&depth)));
             depth
         };
+        let arena = device.prepared_raster_arena.take().ok_or(VgpuError::OutOfMemory)?;
         lookup_queue_mut(device, queue_handle)?.in_flight = 1;
         lookup_surface_mut(device, surface_handle)?.in_flight = 2;
-        (window_id, phys, producer_gpu, bytes, width, height, pitch, decoded, depth)
+        (window_id, phys, bytes, width, height, pitch, decoded, depth, destination, arena)
     };
     let timing_decoded = crate::chronos::monotonic_nanos();
     let staged_bytes = decoded.iter().map(|draw|
         draw.vertices.len() * 64 + draw.indices.len() * 4 + v::vgpu::WC3_FIXED_STATE_BYTES
     ).sum::<usize>();
-    let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
-        phys, producer_gpu, bytes, width, height, pitch,
-    ).ok_or(VgpuError::Unsupported)?;
+    let arena_bytes = arena.bytes();
+    let mut cursor = 0usize;
     let mut meshes = Vec::with_capacity(decoded.len());
     for draw in &decoded {
-        match crate::intel::render::create_resident_fixed_gl_mesh(&draw.vertices, &draw.indices, &draw.state) {
+        match arena.pack_draw_raw(
+            &mut cursor,
+            draw.vertices.as_ptr().cast(),
+            draw.vertices.len() * 64,
+            draw.state.as_ptr().cast(),
+            draw.indices.as_ptr().cast(),
+            draw.indices.len() * 4,
+            draw.vertices.len() as u32,
+            draw.indices.len() as u32,
+        ) {
             Ok(mesh) => meshes.push(mesh),
             Err(_) => {
-                for mesh in &meshes { let _ = crate::intel::render::release_resident_triangle_mesh(mesh); }
+                let mut broker = BROKER.lock();
+                if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                    device.prepared_raster_arena = Some(arena);
+                } else {
+                    core::mem::forget(arena);
+                }
+                drop(broker);
                 rollback_indexed_submission_lease(principal, device_handle, queue_handle, surface_handle);
                 return Err(VgpuError::OutOfMemory);
             }
         }
     }
+    arena.flush_used(cursor);
     let draws = decoded.iter().zip(&meshes).map(|(draw, mesh)| {
         let state = &draw.state;
         crate::intel::render::ResidentSceneDraw {
@@ -306,17 +392,22 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
             && result.requested_draws == count && !result.present_copy_performed
             && release.matches(phys, bytes)));
     if transient_busy {
-        if meshes.iter().all(crate::intel::render::release_resident_triangle_mesh) {
-            rollback_indexed_submission_lease(principal, device_handle, queue_handle, surface_handle);
-            return Err(VgpuError::Busy);
+        let mut broker = BROKER.lock();
+        if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+            device.prepared_raster_arena = Some(arena);
+        } else {
+            core::mem::forget(arena);
         }
+        drop(broker);
+        rollback_indexed_submission_lease(principal, device_handle, queue_handle, surface_handle);
+        return Err(VgpuError::Busy);
     }
     if proven_release.is_none() {
         let secondary_return = crate::intel::render::last_resident_scene_failed_secondary_return();
         let completed_secondary = secondary_return.checked_sub(0xC0DE_7800).unwrap_or(0) as usize;
         crate::log_error!(target: "render";
-            "XPAPP GPU RASTER FAILED draws={} staged_bytes={} reason={:?} completed_draws={} requested_draws={} frame_complete={} release_present={} render_us={} secondary_return=0x{:08X} completed_secondary={} action=device-lost+retain-unretired-storage\n",
-            count, staged_bytes,
+            "XPAPP GPU RASTER FAILED draws={} staged_bytes={} arena_mb={} used_bytes={} reason={:?} completed_draws={} requested_draws={} frame_complete={} release_present={} render_us={} secondary_return=0x{:08X} completed_secondary={} action=device-lost+retain-unretired-storage\n",
+            count, staged_bytes, arena_bytes / (1024 * 1024), cursor,
             rendered.as_ref().err().copied().or_else(|| rendered.as_ref().ok().and_then(|r| r.completion_error())),
             rendered.as_ref().map_or(0, |r| r.completed_draws),
             rendered.as_ref().map_or(0, |r| r.requested_draws),
@@ -357,28 +448,22 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
                 );
             }
         }
-        // GPU completion was not established. Keep all referenced allocations
-        // pinned and quarantine the owner rather than recycle them.
-        core::mem::forget(meshes);
+        // GPU completion was not established. Keep the backing arena and all
+        // referenced allocations pinned and quarantine the owner rather than recycle them.
+        core::mem::forget(arena);
         core::mem::forget(decoded);
         let mut broker = BROKER.lock();
         if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) { device.lost = true; }
         return Err(VgpuError::DeviceLost);
     }
     let release = proven_release.unwrap();
-    if !meshes.iter().all(crate::intel::render::release_resident_triangle_mesh) {
-        core::mem::forget(meshes);
-        core::mem::forget(decoded);
-        let mut broker = BROKER.lock();
-        if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) { device.lost = true; }
-        return Err(VgpuError::DeviceLost);
-    }
     let rendered = rendered.unwrap();
     depth.mark_initialized();
     let physical = require_physical()?;
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
     ensure_live(device)?;
+    device.prepared_raster_arena = Some(arena);
     let vm = match device.gpuvm { GpuVmBinding::Owned(vm) => vm, _ => return Err(VgpuError::DeviceLost) };
     let (slot, generation) = decode_handle(surface_handle.raw())?;
     let surface_slot = device.surfaces.get_mut(slot).ok_or(VgpuError::InvalidHandle)?;
@@ -401,16 +486,23 @@ pub(crate) fn submit_ui4_prepared_raster_batch_v1(
     static REPORTS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
     let report = REPORTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
     if report <= 8 || report.is_multiple_of(16) {
+        let gt = crate::intel::render::last_resident_scene_gt_summary();
         crate::log_important!(target: "vgpu";
-            "XPAPP GPU RASTER BATCH seq={} draws={} staged_bytes={} decode_texture_us={} mesh_us={} render_us={} gpu_poll_us={} retire_us={} total_us={} target={}x{} release={}\n",
-            report, count, staged_bytes,
+            "XPAPP GPU RASTER BATCH seq={} draws={} staged_bytes={} arena_mb={} used_bytes={} decode_texture_us={} mesh_us={} render_us={} gpu_poll_us={} retire_us={} total_us={} target={}x{} release={} gt_mhz={}:{}/end:{}/req:{}/rp0:{} throttle=0x{:X}\n",
+            report, count, staged_bytes, arena_bytes / (1024 * 1024), cursor,
             timing_decoded.saturating_sub(timing_start)/1000,
             timing_mesh.saturating_sub(timing_decoded)/1000,
             timing_rendered.saturating_sub(timing_mesh)/1000,
             rendered.gpu_poll_us,
             timing_done.saturating_sub(timing_rendered)/1000,
             timing_done.saturating_sub(timing_start)/1000,
-            width, height, release.sequence());
+            width, height, release.sequence(),
+            gt.min_nonzero_actual_mhz,
+            gt.max_actual_mhz,
+            gt.end_actual_mhz,
+            gt.end_requested_mhz,
+            gt.rp0_mhz,
+            gt.throttle_reasons_raw_or);
     }
     Ok(Ui4SurfaceIndexedCompletion {
         window_id,

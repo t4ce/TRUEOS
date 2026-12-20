@@ -1182,6 +1182,7 @@ struct VirtualDevice {
     retained_meshes: Vec<RetainedMeshSlot>,
     retained_textures: Vec<RetainedTextureSlot>,
     drawable_depths: Vec<(u32, Arc<crate::intel::render::DrawableDepth>)>,
+    prepared_raster_arena: Option<crate::intel::render::FixedGlArena>,
     indexed_stream: IndexedStream,
     emomodel_skin: emomodel_skin::Slot,
     /// Each source buffer pair retains its own physical GPU mesh.
@@ -1403,6 +1404,7 @@ pub(crate) fn open(
         retained_meshes: Vec::new(),
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
+        prepared_raster_arena: None,
         indexed_stream: IndexedStream::default(),
         emomodel_skin: emomodel_skin::Slot::default(),
         voxy_stream_mesh: None,
@@ -9260,6 +9262,7 @@ fn ensure_kernel_device(
         retained_meshes: Vec::new(),
         retained_textures: Vec::new(),
         drawable_depths: Vec::new(),
+        prepared_raster_arena: None,
         indexed_stream: IndexedStream::default(),
         emomodel_skin: emomodel_skin::Slot::default(),
         voxy_stream_mesh: None,
@@ -9478,6 +9481,15 @@ fn destroy_device_resources(
             return Err(VgpuError::DeviceLost);
         }
         device.drawable_depths.pop();
+    }
+    if let Some(arena) = device.prepared_raster_arena.take() {
+        if !crate::intel::render::release_fixed_gl_arena(&arena) {
+            core::mem::forget(arena);
+            device.picasso_carrier_quarantined = true;
+            device.lost = true;
+            return Err(VgpuError::DeviceLost);
+        }
+        device.memory_used = device.memory_used.saturating_sub(arena.bytes());
     }
 
     for slot in &mut device.retained_meshes {
