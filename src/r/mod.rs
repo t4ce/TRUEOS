@@ -3,6 +3,7 @@ mod archive_limits;
 pub mod blocking;
 pub(crate) mod cabi_codes;
 pub mod codec;
+pub(crate) mod compute_budget;
 pub mod cursor;
 pub mod disc;
 pub mod fs;

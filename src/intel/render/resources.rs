@@ -654,6 +654,7 @@ fn prepare_triangle_draw_resources_for_geometry(
 
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -759,6 +760,7 @@ fn prepare_triangle_draw_resources_for_vertex_slice_with_state_clear(
 
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -848,6 +850,7 @@ fn prepare_triangle_draw_resources_for_indexed_vertex_slice(
 
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -3171,6 +3174,7 @@ fn prepare_resident_churn_forward_draw(
     };
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -3254,6 +3258,7 @@ fn prepare_resident_churn_expanded_draw(
     }
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -3825,6 +3830,7 @@ fn prepare_triangle_draw_resources_for_resident_font_mesh_with_state_clear(
     }
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -3887,6 +3893,7 @@ fn prepare_triangle_draw_resources_for_vf_vue_vertex_slice(
 
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -4298,6 +4305,7 @@ fn prepare_vf_streamout_proof_resources(
 
     Some(TriangleDrawPrep {
         vue_capture: false,
+        fixed_gl: None,
 
         voxy_headless: false,
         voxy_figure: false,
@@ -4502,6 +4510,33 @@ fn validate_voxy_headless_raw_stream_shape(
         index_end = offset + bytes.len();
     }
     Ok(())
+}
+
+/// State is appended to the resident vertex allocation and shares its fence/lifetime.
+pub(crate) fn create_resident_fixed_gl_mesh(
+    vertices: &[[f32; 16]],
+    indices: &[u32],
+    state: &[f32; 384],
+) -> Result<ResidentTriangleMesh, &'static str> {
+    if vertices.is_empty()
+        || indices.is_empty()
+        || indices.len() % 3 != 0
+        || vertices.iter().flatten().chain(state.iter()).any(|v| !v.is_finite())
+        || indices.iter().any(|i| *i as usize >= vertices.len())
+    {
+        return Err("fixed-gl-mesh-shape");
+    }
+    let mut upload = vertices.to_vec();
+    for row in state.chunks_exact(16) {
+        upload.push(row.try_into().unwrap());
+    }
+    let mut mesh =
+        create_resident_triangle_mesh_typed(&upload, indices, TriangleVertexFormat::FixedGl, None)?;
+    mesh.vertex_count = vertices.len() as u32;
+    // The allocation also contains state, but VF and the state binding need
+    // the authored vertex extent. Otherwise BTI1/BTI2 point past the state.
+    mesh.vertex_bytes -= core::mem::size_of_val(state) as u32;
+    Ok(mesh)
 }
 
 /// Allocate the fixed native layout directly from admitted packed WGPU bytes.

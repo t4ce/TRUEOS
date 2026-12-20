@@ -86,7 +86,7 @@ enum TriangleVertexFormat {
     Float3,
     /// One Float32x3 clip-space position and one Float32x2 texture coordinate.
     PosUv,
-
+    FixedGl,
     /// Two float4 attributes: homogeneous position and authored RGBA.
     VoxyHeadless,
     /// Two packed Uint32 attributes of the original Voxy figure mesh.
@@ -164,7 +164,7 @@ struct TrianglePbrMaterial {
 struct TriangleDrawPrep {
     /// Internal one-shot pre-clip VUE observation; never part of the client ABI.
     vue_capture: bool,
-
+    fixed_gl: Option<[u32; 10]>,
     voxy_headless: bool,
     voxy_figure: bool,
     microfont_aa: bool,
@@ -855,6 +855,12 @@ enum TriangleBlendProbeMode {
     ExplicitRt0,
     StraightAlpha,
     PremultipliedAlpha,
+    FixedFunction {
+        source_color: u8,
+        destination_color: u8,
+        source_alpha: u8,
+        destination_alpha: u8,
+    },
     MesaZeroedState,
     MesaZeroedNoBlendPointer,
 }
@@ -893,6 +899,7 @@ impl TriangleBlendProbeMode {
             Self::ExplicitRt0 => "explicit-rt0",
             Self::StraightAlpha => "straight-alpha",
             Self::PremultipliedAlpha => "premultiplied-alpha",
+            Self::FixedFunction { .. } => "fixed-function",
             Self::MesaZeroedState => "mesa-zeroed",
             Self::MesaZeroedNoBlendPointer => "mesa-zeroed-no-blend-ptr",
         }

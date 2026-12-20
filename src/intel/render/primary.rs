@@ -144,6 +144,7 @@ pub(crate) enum ResidentSceneFragmentContract {
     VoxyFigure,
     VoxyFlatCloud,
     // scissor xyxy, cull enable, blend enable, then RGB/alpha source/dest factors.
+    FixedGl([u32; 10]),
 }
 
 fn resident_scene_shader_pipeline(
@@ -188,6 +189,11 @@ fn resident_scene_shader_pipeline(
             if vertex_format == TriangleVertexFormat::VoxyFigure && vertex_stride == 8 =>
         {
             crate::intel::shader::voxy_figure_pipeline()
+        }
+        (ResidentSceneFragmentContract::FixedGl(_), true)
+            if vertex_format == TriangleVertexFormat::FixedGl && vertex_stride == 64 =>
+        {
+            Ok(crate::intel::shader::wc3_fixed_pipeline())
         }
 
         _ => Err("scene-fragment-contract-texture-mismatch"),
@@ -1557,6 +1563,9 @@ fn stage_resident_scene_secondary(
     } else if draw.voxy_headless && !crate::intel::voxy_headless_target_active() {
         return Err("voxy-headless-target");
     }
+    if let ResidentSceneFragmentContract::FixedGl(state) = fragment_contract {
+        draw.fixed_gl = Some(state);
+    }
 
     draw.microfont_aa = matches!(
         fragment_contract,
@@ -1694,6 +1703,8 @@ fn stage_resident_scene_secondary(
         TriangleFrontEndContract {
             two_sided: fragment_contract
                 == ResidentSceneFragmentContract::ClipPosition3UvTextureTwoSided,
+            vs_urb_read_length: if draw.fixed_gl.is_some() { 2 } else { TRIANGLE_DEFAULT_FRONT_END_CONTRACT.vs_urb_read_length },
+            sbe_read_length: if draw.fixed_gl.is_some() { 2 } else { TRIANGLE_DEFAULT_FRONT_END_CONTRACT.sbe_read_length },
             ..TRIANGLE_DEFAULT_FRONT_END_CONTRACT
         },
         viewport_translation_px,
@@ -1728,7 +1739,7 @@ fn stage_resident_scene_secondary(
             pipeline.ps.meta.kernel.code_size_bytes,
             pipeline.ps.meta.kernel.grf_start_register,
             pipeline.ps.meta.num_varying_inputs,
-            if false { 2 } else { 1 },
+            if draw.fixed_gl.is_some() { 2 } else { 1 },
         );
     }
     Ok(bytes)
@@ -3381,6 +3392,10 @@ fn submit_resident_scene_geometry_batched(
         } else {
             (TriangleBlendProbeMode::StraightAlpha, None)
         };
+        let preserve_depth_clear_color = draw_flags.is_some_and(|flags| {
+            flags & (v::vgpu::INDEXED_DRAW_GEOMETRY_CLEAR | v::vgpu::INDEXED_DRAW_LOAD_COLOR)
+                == (v::vgpu::INDEXED_DRAW_GEOMETRY_CLEAR | v::vgpu::INDEXED_DRAW_LOAD_COLOR)
+        });
         let blend_mode = match scene_draw.fragment_contract {
             ResidentSceneFragmentContract::VoxyFigure
             | ResidentSceneFragmentContract::ConstantRgbaCopy
@@ -3389,6 +3404,18 @@ fn submit_resident_scene_geometry_batched(
             ResidentSceneFragmentContract::MicrofontMask(_) => {
                 TriangleBlendProbeMode::StraightAlpha
             }
+            ResidentSceneFragmentContract::FixedGl(_) if preserve_depth_clear_color => {
+                TriangleBlendProbeMode::StraightAlpha
+            }
+            ResidentSceneFragmentContract::FixedGl(state) if state[5] != 0 => {
+                TriangleBlendProbeMode::FixedFunction {
+                    source_color: state[6] as u8,
+                    destination_color: state[7] as u8,
+                    source_alpha: state[8] as u8,
+                    destination_alpha: state[9] as u8,
+                }
+            }
+            ResidentSceneFragmentContract::FixedGl(_) => TriangleBlendProbeMode::MesaZeroedState,
 
             _ => blend_mode,
         };

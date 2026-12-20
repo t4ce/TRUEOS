@@ -3478,6 +3478,7 @@ pub(crate) fn create_shader_module(
 ) -> Result<ShaderModuleHandle, VgpuError> {
     if package_digest != SHADER_PACKAGE_CLIP_POSITION3_RGBA_FNV1A64
         && package_digest != SHADER_PACKAGE_CLIP_POSITION3_IMMEDIATE_RGBA_FNV1A64
+        && package_digest != v::vgpu::SHADER_PACKAGE_WC3_FIXED_FNV1A64
         && package_digest != SHADER_PACKAGE_CLIP_POSITION3_UV_TEXTURE_FNV1A64
         && package_digest != v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_FNV1A64
         && package_digest != v::vgpu::SHADER_PACKAGE_VOXY_HEADLESS_TEXTURE_FNV1A64
@@ -3584,6 +3585,9 @@ fn figure_position_transforms_finite(state: &[u8; v::vgpu::VOXY_FIGURE_STATE_BYT
 }
 
 fn render_vertex_layout_supported(package: u64, stride: u32, position_offset: u32) -> bool {
+    if package == v::vgpu::SHADER_PACKAGE_WC3_FIXED_FNV1A64 {
+        return stride == 64 && position_offset == 0;
+    }
     if package == v::vgpu::SHADER_PACKAGE_VOXY_FLAT_CLOUD_FNV1A64 {
         return stride == 20 && position_offset == 0;
     }
@@ -7425,6 +7429,8 @@ fn rollback_indexed_submission_lease(
         }
     }
 }
+
+include!("prepared_raster.rs");
 
 /// Undo the three in-broker reservations made before a retained frame's
 /// material descriptor is fully validated. This is deliberately local to the

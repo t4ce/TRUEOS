@@ -490,6 +490,7 @@ const fn ordinary_vf_vertex_element_count(vertex_format: TriangleVertexFormat) -
         TriangleVertexFormat::PosUv
         | TriangleVertexFormat::VoxyHeadless
         | TriangleVertexFormat::VoxyFigure => 2,
+        TriangleVertexFormat::FixedGl => 4,
 
         TriangleVertexFormat::PosNormal | TriangleVertexFormat::PosNormalUv => 3,
         TriangleVertexFormat::PosNormalUvTangent => 5,
@@ -529,6 +530,8 @@ const fn mesa_vf_component_packing(vertex_format: TriangleVertexFormat) -> [u32;
         [0x11, 0, 0, 0]
     } else if matches!(vertex_format, TriangleVertexFormat::VoxyHeadless) {
         [0xff, 0, 0, 0]
+    } else if matches!(vertex_format, TriangleVertexFormat::FixedGl) {
+        [0xffff, 0, 0, 0]
     } else if matches!(vertex_format, TriangleVertexFormat::PosUv) {
         // SIMD8 VS payload: xyz from element 0, then uv from element 1.
         [0x0000_0037, 0, 0, 0]
@@ -1277,8 +1280,11 @@ fn write_triangle_probe_state_with_flush(
     let ribbon_sampled = draw.sampled_texture.is_some_and(|texture| texture.ribbon.is_some());
     let native_pbr = native_sampled && draw.pbr_material.is_some();
     let native_metallic_roughness = native_sampled && draw.metallic_roughness_texture.is_some();
+    let fixed_gl = draw.fixed_gl.is_some();
     let binding_table_entries = if draw.voxy_figure {
         5usize
+    } else if fixed_gl {
+        2usize
     } else if draw.voxy_headless {
         voxy_headless_shared_binding_table_entries(draw.sampled_texture.is_some())
     } else if draw.native.is_some() {
@@ -1288,7 +1294,9 @@ fn write_triangle_probe_state_with_flush(
     } else {
         1usize
     };
-    let ps_binding_table_entries = if native_pbr {
+    let ps_binding_table_entries = if fixed_gl {
+        4usize
+    } else if native_pbr {
         9usize
     } else if native_metallic_roughness {
         4usize
@@ -1297,7 +1305,9 @@ fn write_triangle_probe_state_with_flush(
     } else {
         0usize
     };
-    let surface_state_count = if native_pbr {
+    let surface_state_count = if fixed_gl {
+        3usize
+    } else if native_pbr {
         10usize
     } else if native_metallic_roughness {
         6usize
@@ -1308,7 +1318,7 @@ fn write_triangle_probe_state_with_flush(
     };
     let mut cursor = shader_layout.state_region_offset_bytes as usize;
     let binding_table_offset = cursor;
-    let ps_binding_table_offset = if native_sampled {
+    let ps_binding_table_offset = if native_sampled || fixed_gl {
         crate::intel::align_up(
             binding_table_offset
                 .checked_add(binding_table_entries * core::mem::size_of::<u32>())
@@ -1323,7 +1333,7 @@ fn write_triangle_probe_state_with_flush(
         ps_binding_table_offset
             .checked_add(
                 ps_binding_table_entries
-                    .max(if native_sampled {
+                    .max(if native_sampled || fixed_gl {
                         0
                     } else {
                         binding_table_entries
@@ -1453,6 +1463,20 @@ fn write_triangle_probe_state_with_flush(
             TriangleStorageBufferBinding {
                 gpu_addr: (draw.vertex_gpu_addr + u64::from(draw.vertex_buffer_bytes) + 31) & !31,
                 byte_len: 96,
+            },
+        )?;
+    }
+    if fixed_gl {
+        for (entry, surface_index) in fixed_gl_ps_surface_indices().into_iter().enumerate() {
+            dwords[ps_binding_table_offset / 4 + entry] =
+                (surface_state_offset + surface_index * 64 - binding_table_entry_base_offset) as u32;
+        }
+        let start = surface_state_offset / 4 + 16;
+        write_triangle_raw_buffer_surface_state(
+            &mut dwords[start..start + 16],
+            TriangleStorageBufferBinding {
+                gpu_addr: fixed_gl_state_gpu_addr(draw.vertex_gpu_addr, draw.vertex_buffer_bytes),
+                byte_len: v::vgpu::WC3_FIXED_STATE_BYTES as u32,
             },
         )?;
     }
@@ -1676,6 +1700,22 @@ fn write_triangle_probe_state_with_flush(
                 | (BLEND_FUNCTION_ADD << 5);
             blend[2] = 0;
         }
+        TriangleBlendProbeMode::FixedFunction {
+            source_color,
+            destination_color,
+            source_alpha,
+            destination_alpha,
+        } => {
+            blend[0] = 1 << 30;
+            blend[1] = (1 << 31)
+                | (u32::from(source_color) << 26)
+                | (u32::from(destination_color) << 21)
+                | (BLEND_FUNCTION_ADD << 18)
+                | (u32::from(source_alpha) << 13)
+                | (u32::from(destination_alpha) << 8)
+                | (BLEND_FUNCTION_ADD << 5);
+            blend[2] = 0;
+        }
         // Mesa's trivial path mainly relies on PS_BLEND HasWriteableRT with a
         // boring zeroed blend-state payload.
         TriangleBlendProbeMode::MesaZeroedState
@@ -1719,7 +1759,7 @@ fn write_triangle_probe_state_with_flush(
     );
 
     let scissor_rect = &mut dwords[scissor_rect_offset / 4..scissor_rect_offset / 4 + 2];
-    let bounds = [0, 0, draw.target_w, draw.target_h, 0, 0, 1, 17, 1, 17];
+    let bounds = draw.fixed_gl.unwrap_or([0, 0, draw.target_w, draw.target_h, 0, 0, 1, 17, 1, 17]);
     scissor_rect[0] = bounds[0] | (bounds[1] << 16);
     scissor_rect[1] = (bounds[2] - 1) | ((bounds[3] - 1) << 16);
 
@@ -1908,6 +1948,21 @@ fn triangle_ps_blend_dw1(
         || backend_probe_mode.disable_ps_blend_writeable_rt()
     {
         return 0;
+    }
+    if let TriangleBlendProbeMode::FixedFunction {
+        source_color,
+        destination_color,
+        source_alpha,
+        destination_alpha,
+    } = blend_mode
+    {
+        return WRITABLE_RT
+            | (1 << 29)
+            | (u32::from(source_alpha) << 24)
+            | (u32::from(destination_alpha) << 19)
+            | (u32::from(source_color) << 14)
+            | (u32::from(destination_color) << 9)
+            | (1 << 7);
     }
     let source = match blend_mode {
         TriangleBlendProbeMode::StraightAlpha => BLEND_FACTOR_SRC_ALPHA,
@@ -3676,7 +3731,7 @@ fn encode_triangle_probe_batch(
     // that identity routing out; an all-zero payload aliases both inputs to
     // attribute 0.
     let sbe_swiz = sbe_swiz_payload(
-        artifact_native_fixed_function || draw.voxy_headless || draw.voxy_figure,
+        artifact_native_fixed_function || draw.fixed_gl.is_some() || draw.voxy_headless || draw.voxy_figure,
         pipeline.ps.meta.num_varying_inputs,
     );
     let sbe_dw1 = (sbe_vertex_read_offset << 5)
@@ -3846,6 +3901,8 @@ fn encode_triangle_probe_batch(
     } else if draw.voxy_figure {
         // The negative framebuffer Y scale maps authored CCW to screen CW.
         native_raster_dw1(false, true)
+    } else if let Some(state) = draw.fixed_gl {
+        native_raster_dw1(state[4] == 0, true) | (1 << 1)
     } else if artifact_native_fixed_function {
         native_raster_dw1(
             draw.native.is_some_and(|native| native.double_sided) || diagnostic_cull_off,
@@ -4179,12 +4236,17 @@ fn encode_triangle_probe_batch(
             * PS_EXTRA_SIMPLE_PS_HINT)
         | (u32::from(backend_probe_mode.force_ps_dependency_on_cpsize_change())
             * PS_EXTRA_ENABLE_PS_DEPENDENCY_ON_CPSIZE_CHANGE)
-        | ps_source_depth_w_bits(backend_probe_mode.force_ps_source_depth_w(), rounded_line_ends)
+        | ps_source_depth_w_bits(
+            backend_probe_mode.force_ps_source_depth_w(),
+            (draw.fixed_gl.is_some() && pipeline.ps.meta.computed_depth_mode != 0) || rounded_line_ends,
+        )
         | (u32::from(backend_probe_mode.force_ps_bary_planes())
             * (PS_EXTRA_REQUIRES_NONPERSPECTIVE_BARY_PLANE
                 | PS_EXTRA_REQUIRES_PERSPECTIVE_BARY_PLANE))
         | ((pipeline.ps.meta.computed_depth_mode as u32) << 26)
-        | (u32::from(rounded_line_ends) << 28)
+        // The fixed GL fragment program contains conditional alpha discard.
+        // Advertise kills even on draws where the alpha-test branch is off.
+        | (u32::from(draw.fixed_gl.is_some() || rounded_line_ends) << 28)
         | PS_EXTRA_PIXEL_SHADER_VALID;
     let ps_extra_dw1 = if backend_probe_mode.disable_ps_contract() {
         ps_extra_dw1 & !PS_EXTRA_PIXEL_SHADER_VALID
@@ -4687,6 +4749,21 @@ fn encode_triangle_probe_batch(
                     )?;
                 }
             }
+            TriangleVertexFormat::FixedGl => {
+                for offset in [0, 16, 32, 48] {
+                    push_vertex_element_state(
+                        batch_dwords,
+                        &mut cursor,
+                        0,
+                        offset,
+                        SURFACE_FORMAT_R32G32B32A32_FLOAT,
+                        VFCOMP_STORE_SRC,
+                        VFCOMP_STORE_SRC,
+                        VFCOMP_STORE_SRC,
+                        VFCOMP_STORE_SRC,
+                    )?;
+                }
+            }
 
             TriangleVertexFormat::PosUv => {
                 push_vertex_element_state(
@@ -4921,6 +4998,7 @@ fn encode_triangle_probe_batch(
         && matches!(
             draw.vertex_format,
             TriangleVertexFormat::PosUv
+                | TriangleVertexFormat::FixedGl
                 | TriangleVertexFormat::VoxyHeadless
                 | TriangleVertexFormat::VoxyFigure
         );
@@ -6818,6 +6896,14 @@ mod triangle_face_culling_tests {
 /// Validated gfx12 Xe-LP raster state. glTF's sole culling switch is material
 /// `doubleSided`, which maps to cull-none while preserving the selected front
 /// winding and all unrelated native state bits.
+const fn fixed_gl_ps_surface_indices() -> [usize; 4] {
+    [0, 0, 2, 1]
+}
+
+const fn fixed_gl_state_gpu_addr(vertex_gpu_addr: u64, vertex_buffer_bytes: u32) -> u64 {
+    vertex_gpu_addr + vertex_buffer_bytes as u64
+}
+
 const fn native_raster_dw1(double_sided: bool, front_face_clockwise: bool) -> u32 {
     const CULL_BACK_CCW: u32 = 0x04A3_1003;
     let raster = if front_face_clockwise {
