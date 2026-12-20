@@ -176,7 +176,6 @@ fn shadertoy_render_pass(
     let region = pass.dispatch_region(dst);
     let mut first_row = region.y as u32;
     let end_row = first_row + region.height;
-    let mut ppgtt_generation = None;
     let mut timing = (params.shader_id == SHADERTOY_SHADER_LICO && params.frame.is_multiple_of(120))
         .then(ShaderToyDispatchTiming::default);
     while first_row < end_row {
@@ -192,7 +191,6 @@ fn shadertoy_render_pass(
             pass,
             first_row,
             rows,
-            &mut ppgtt_generation,
             timing.as_mut(),
         );
         if outcome.observed != SHADERTOY_POST_MARKER {
@@ -265,13 +263,22 @@ impl ShaderToyFocusScratch {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ShaderToyPpgttCache {
+    generation: u64,
+    kernel: (u64, u64, usize),
+    dst: (u64, u64, usize, bool),
+    source: Option<(u64, u64, usize)>,
+}
+
+static SHADERTOY_PPGTT_CACHE: Mutex<Option<ShaderToyPpgttCache>> = Mutex::new(None);
+
 fn submit_shadertoy_rgba8_rows(
     dst: GpgpuRgba8Surface,
     params: ShaderToyFrameParams,
     pass: ShaderToyPass<'_>,
     first_row: u32,
     rows: u32,
-    ppgtt_generation: &mut Option<u64>,
     mut timing: Option<&mut ShaderToyDispatchTiming>,
 ) -> DirectRcsDispatchOutcome {
     if !dst.is_valid()
@@ -298,21 +305,33 @@ fn submit_shadertoy_rgba8_rows(
 
     let forcewake_ok = direct_rcs_forcewake(dev);
     let mapped_ok = forcewake_ok && direct_rcs_map_state(dev, state);
-    // Every strip in this pass uses the same pinned destination and kernel.
-    // A shared-lane writer can run between strips. Its PTE changes invalidate
-    // the generation before we resume, forcing the usual rebuild and remap.
-    let reuse_ppgtt = ppgtt_generation.is_some_and(|generation| {
-        generation == DIRECT_RCS_PPGTT_GENERATION.load(Ordering::Relaxed)
-    });
-    let ppgtt_ok = mapped_ok && (reuse_ppgtt || direct_rcs_init_ppgtt(state));
+    let kernel_key = (upload.gpu, upload.phys, upload.mapped_bytes);
+    let direct_scanout = pass.phase != 1;
+    let dst_key = (dst.gpu, dst.phys, dst.bytes, direct_scanout);
+    let source_key = match (params.shader_id, pass.phase) {
+        (SHADERTOY_SHADER_BFLY_CELESTIAL, _) | (_, 2) => {
+            Some((pass.source.gpu, pass.source.phys, pass.source.bytes))
+        }
+        _ => None,
+    };
+    let current_gen = DIRECT_RCS_PPGTT_GENERATION.load(Ordering::Relaxed);
+    let cached = *SHADERTOY_PPGTT_CACHE.lock();
+    let reuse_base = cached.is_some_and(|entry| entry.generation == current_gen);
+    let reuse_kernel = reuse_base && cached.is_some_and(|entry| entry.kernel == kernel_key);
+    let reuse_dst = reuse_base && cached.is_some_and(|entry| entry.dst == dst_key);
+    let reuse_source = reuse_base && cached.is_some_and(|entry| entry.source == source_key);
+    let reuse_ppgtt = reuse_base && reuse_kernel && reuse_dst && reuse_source;
+    let dst_isolated = !ranges_overlap(dst.gpu, dst.bytes, upload.gpu, upload.mapped_bytes)
+        && source_key.is_none_or(|(sg, _, sl)| !ranges_overlap(dst.gpu, dst.bytes, sg, sl));
+    let ppgtt_ok = mapped_ok && (reuse_base || direct_rcs_init_ppgtt(state));
     let kernel_ppgtt_ok = ppgtt_ok
-        && (reuse_ppgtt
+        && (reuse_kernel
             || direct_rcs_map_ppgtt_kernel(state, upload.gpu, upload.phys, upload.mapped_bytes));
     let dst_ppgtt_ok = kernel_ppgtt_ok
-        && (reuse_ppgtt
-            || direct_rcs_map_ppgtt_destination(state, dst.gpu, dst.phys, dst.bytes, pass.phase != 1));
+        && (reuse_dst
+            || direct_rcs_map_ppgtt_destination(state, dst.gpu, dst.phys, dst.bytes, direct_scanout));
     let source_ppgtt_ok = dst_ppgtt_ok && match (params.shader_id, pass.phase) {
-        (SHADERTOY_SHADER_BFLY_CELESTIAL, _) => reuse_ppgtt
+        (SHADERTOY_SHADER_BFLY_CELESTIAL, _) => reuse_source
             || direct_rcs_map_ppgtt_region_and_publish(
                 state,
                 pass.source.gpu,
@@ -320,7 +339,8 @@ fn submit_shadertoy_rgba8_rows(
                 pass.source.bytes,
                 super::GEN8_PAGE_PRESENT,
             ),
-        (_, 2) => direct_rcs_map_ppgtt_kernel(
+        (_, 2) => reuse_source
+            || direct_rcs_map_ppgtt_kernel(
                 state,
                 pass.source.gpu,
                 pass.source.phys,
@@ -328,10 +348,22 @@ fn submit_shadertoy_rgba8_rows(
             ),
         _ => true,
     };
-    if source_ppgtt_ok
-        && matches!(params.shader_id, SHADERTOY_SHADER_LICO | SHADERTOY_SHADER_BFLY_CELESTIAL)
     {
-        *ppgtt_generation = Some(DIRECT_RCS_PPGTT_GENERATION.load(Ordering::Relaxed));
+        let mut cache = SHADERTOY_PPGTT_CACHE.lock();
+        if source_ppgtt_ok {
+            if reuse_base && !reuse_dst && !dst_isolated {
+                *cache = None;
+            } else {
+                *cache = Some(ShaderToyPpgttCache {
+                    generation: DIRECT_RCS_PPGTT_GENERATION.load(Ordering::Relaxed),
+                    kernel: kernel_key,
+                    dst: dst_key,
+                    source: source_key,
+                });
+            }
+        } else {
+            *cache = None;
+        }
     }
     let batch_ok = source_ppgtt_ok
         && direct_rcs_encode_shadertoy_batch(state, upload, dst, params, pass, first_row, rows);

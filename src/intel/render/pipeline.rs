@@ -5912,7 +5912,10 @@ fn encode_triangle_probe_batch(
         pre3d_value,
     )?;
 
-    if depth_config.is_some() && !matches!(backend_probe_mode, BackendProbeMode::WmLateReemit) {
+    if depth_config.is_some()
+        && !matches!(backend_probe_mode, BackendProbeMode::WmLateReemit)
+        && draw.fixed_gl.is_none()
+    {
         log_batch_offset(cursor, "PIPE_CONTROL resident-scene-depth-pre-draw");
         push_pipe_control_full(
             warm.device_id,
