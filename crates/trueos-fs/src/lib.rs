@@ -242,19 +242,7 @@ pub const CONTENT_TYPE_ID_OFF: usize = RECORD_KEY_HEADER_MIN_BYTES;
 /// Minimum V3 record header. All TRUEOSFS block devices must accommodate this.
 pub const RECORD_HEADER_MIN_BYTES: usize = CONTENT_TYPE_ID_OFF + 4;
 
-/// Exactly one native access identity stored in each TRUEOSFS file header.
-///
-/// Many files may share this identity. `Ffa` is the legacy standard/default
-/// identity, not an implicit grant. [`access::AccessKeyDb`] separately evaluates
-/// account-qualified app/workspace grants; the kernel currently reports denied
-/// decisions without blocking its development workflow. Provider authorization
-/// and stream encryption remain later layers. `KeyRef` has no private material.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum RecordKey {
-    #[default]
-    Ffa,
-    Key(KeyRef),
-}
+pub use v::vkey::RecordKey;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

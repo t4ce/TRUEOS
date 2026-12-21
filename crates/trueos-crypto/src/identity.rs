@@ -2,8 +2,7 @@
 
 use core::ops::{BitOr, BitOrAssign};
 
-pub const KEY_HANDLE_BYTES: usize = 32;
-pub const PROVIDER_ID_BYTES: usize = 16;
+pub use v::vkey::{KEY_HANDLE_BYTES, KeyHandle, KeyRef, PROVIDER_ID_BYTES, ProviderId};
 pub const MACHINE_ID_BYTES: usize = 32;
 pub const BOOT_ID_BYTES: usize = 16;
 
@@ -34,51 +33,6 @@ impl AlgorithmId {
     #[inline]
     pub const fn is_quantum_resistant(self) -> bool {
         matches!(self, Self::ML_DSA_65)
-    }
-}
-
-/// Opaque key identifier meaningful only inside its owning provider.
-///
-/// Providers should generate handles from a cryptographically strong random
-/// source. The all-zero value is reserved and rejected.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[repr(transparent)]
-pub struct KeyHandle([u8; KEY_HANDLE_BYTES]);
-
-impl KeyHandle {
-    #[inline]
-    pub fn new(bytes: [u8; KEY_HANDLE_BYTES]) -> Option<Self> {
-        if bytes.iter().all(|byte| *byte == 0) {
-            None
-        } else {
-            Some(Self(bytes))
-        }
-    }
-
-    #[inline]
-    pub const fn as_bytes(&self) -> &[u8; KEY_HANDLE_BYTES] {
-        &self.0
-    }
-}
-
-/// Stable identifier for the provider that owns a key.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-#[repr(transparent)]
-pub struct ProviderId([u8; PROVIDER_ID_BYTES]);
-
-impl ProviderId {
-    #[inline]
-    pub fn new(bytes: [u8; PROVIDER_ID_BYTES]) -> Option<Self> {
-        if bytes.iter().all(|byte| *byte == 0) {
-            None
-        } else {
-            Some(Self(bytes))
-        }
-    }
-
-    #[inline]
-    pub const fn as_bytes(&self) -> &[u8; PROVIDER_ID_BYTES] {
-        &self.0
     }
 }
 
@@ -150,20 +104,6 @@ pub enum MachineRole {
     User = 0,
     Administrator = 1,
     Root = 2,
-}
-
-/// Globally unambiguous reference to a provider-owned key.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct KeyRef {
-    pub provider: ProviderId,
-    pub handle: KeyHandle,
-}
-
-impl KeyRef {
-    #[inline]
-    pub const fn new(provider: ProviderId, handle: KeyHandle) -> Self {
-        Self { provider, handle }
-    }
 }
 
 /// Algorithms that must participate in an operation for this key.
