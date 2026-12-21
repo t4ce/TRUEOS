@@ -29,7 +29,7 @@ impl VNetBridge {
     ) -> Result<(), ()> {
         match &self.backend {
             VNetBridgeBackend::LocalVnet(vnet) => vnet.submit_for_actor(command, actor),
-            VNetBridgeBackend::Vmx(_) => Err(()),
+            VNetBridgeBackend::Vmx(vmx) => vmx.submit(command),
         }
     }
 

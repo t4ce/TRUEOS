@@ -72,6 +72,7 @@ struct SocketState {
     socket_type: i32,
     protocol: i32,
     vnet: Option<VNetBridge>,
+    mio_socket_id: Option<u32>,
     handle: Option<api::NetHandle>,
     remote: Option<RemoteAddr>,
     local_v4: Option<([u8; 4], u16)>,
@@ -104,6 +105,7 @@ impl SocketState {
             socket_type,
             protocol,
             vnet: None,
+            mio_socket_id: None,
             handle: None,
             remote: None,
             local_v4: None,
@@ -381,6 +383,27 @@ fn guest_call_i32_payload(op: u32, arg0: u64, arg1: u64, req: &[u8]) -> i32 {
     }
 }
 
+fn map_mio_status(rc: i32) -> i32 {
+    match rc {
+        -2 => -EAGAIN,
+        -3 => -ENOTCONN,
+        -4 => -EINVAL,
+        -6 => -EIO,
+        -8 => -ENETUNREACH,
+        -9 => -ENOBUFS,
+        -10 => -EPIPE,
+        other => other,
+    }
+}
+
+fn map_mio_io_result(rc: isize) -> isize {
+    if rc < 0 {
+        map_mio_status(rc as i32) as isize
+    } else {
+        rc
+    }
+}
+
 fn connect_inner(socket_id: u32, remote: RemoteAddr, nonblocking: bool) -> Result<(), i32> {
     with_socket_mut(socket_id, |socket| {
         if socket.connected {
@@ -388,6 +411,45 @@ fn connect_inner(socket_id: u32, remote: RemoteAddr, nonblocking: bool) -> Resul
         }
         if !Caller::current().is_some_and(|caller| caller.permits_outbound(Transport::Tcp, remote.socket_addr())) {
             return Err(-EACCES);
+        }
+        if remote.socket_addr().ip().is_loopback() {
+            let raw = match remote {
+                RemoteAddr::V4(addr, port) => {
+                    let mut octets = [0u8; 16];
+                    octets[..4].copy_from_slice(&addr);
+                    crate::mio_compat::TrueosMioSocketAddr {
+                        family: 4,
+                        reserved: 0,
+                        port,
+                        addr: octets,
+                    }
+                }
+                RemoteAddr::V6(addr, port) => crate::mio_compat::TrueosMioSocketAddr {
+                    family: 6,
+                    reserved: 0,
+                    port,
+                    addr,
+                },
+            };
+            let mut mio_id = 0u32;
+            let rc = unsafe { crate::mio_compat::mio_tcp_stream_connect_host(raw, &mut mio_id) };
+            if rc != 0 {
+                return Err(if rc == -2 && nonblocking {
+                    -EINPROGRESS
+                } else {
+                    map_mio_status(rc)
+                });
+            }
+            socket.mio_socket_id = Some(mio_id);
+            socket.remote = Some(remote);
+            socket.connected = true;
+            socket.connect_submitted = true;
+            socket.closed = false;
+            socket.read_shutdown = false;
+            socket.write_shutdown = false;
+            socket.peer_eof = false;
+            socket.last_error = 0;
+            return Ok(());
         }
         socket.ensure_vnet()?;
         socket.remote = Some(remote);
@@ -440,6 +502,9 @@ fn connect_inner(socket_id: u32, remote: RemoteAddr, nonblocking: bool) -> Resul
 
 fn close_socket_state(socket: &mut SocketState) {
     crate::allocators::with_host_alloc_domain_strong(|| {
+        if let Some(mio_id) = socket.mio_socket_id.take() {
+            let _ = unsafe { crate::mio_compat::mio_socket_close_host(mio_id) };
+        }
         if let (Some(vnet), Some(handle)) = (socket.vnet.as_ref(), socket.handle.take()) {
             let _ = vnet.submit(api::Command::Close { handle });
         }
@@ -632,6 +697,12 @@ pub(crate) fn socket_tcp_send_host(socket_id: u32, data: &[u8]) -> isize {
         return 0;
     }
 
+    if let Ok(Some(mio_id)) = with_socket_mut(socket_id, |socket| Ok(socket.mio_socket_id)) {
+        return map_mio_io_result(unsafe {
+            crate::mio_compat::mio_tcp_stream_write_host(mio_id, data.as_ptr(), data.len())
+        });
+    }
+
     let mut sent = 0usize;
     while sent < data.len() {
         let end = (sent + api::MAX_MSG).min(data.len());
@@ -688,6 +759,33 @@ pub(crate) fn socket_tcp_recv_host(
         return 0;
     }
 
+    if let Ok(Some(mio_id)) = with_socket_mut(socket_id, |socket| Ok(socket.mio_socket_id)) {
+        let rc = map_mio_io_result(unsafe {
+            crate::mio_compat::mio_tcp_stream_read_host(mio_id, out.as_mut_ptr(), out.len())
+        });
+        if rc != -(EAGAIN as isize) || nonblocking != 0 {
+            return rc;
+        }
+        let mut result = -ETIMEDOUT as isize;
+        let timeout = if timeout_ms == u64::MAX {
+            None
+        } else {
+            Some(timeout_ms)
+        };
+        let ready = wait_until(timeout, || {
+            let n = map_mio_io_result(unsafe {
+                crate::mio_compat::mio_tcp_stream_read_host(mio_id, out.as_mut_ptr(), out.len())
+            });
+            if n == -(EAGAIN as isize) {
+                false
+            } else {
+                result = n;
+                true
+            }
+        });
+        return if ready { result } else { -ETIMEDOUT as isize };
+    }
+
     match recv_inner(socket_id, out, flags) {
         Ok(Some(count)) => return count as isize,
         Ok(None) => {}
@@ -729,6 +827,9 @@ pub(crate) fn socket_tcp_recv_host(
 pub(crate) fn socket_tcp_shutdown_host(socket_id: u32, how: u32) -> i32 {
     if how > 2 {
         return -EINVAL;
+    }
+    if let Ok(Some(mio_id)) = with_socket_mut(socket_id, |socket| Ok(socket.mio_socket_id)) {
+        return crate::mio_compat::mio_socket_shutdown_host(mio_id, how);
     }
     let result = with_socket_mut(socket_id, |socket| {
         pump_socket(socket);

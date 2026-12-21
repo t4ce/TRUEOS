@@ -418,7 +418,7 @@ enum LicoMcpParty {
 
 fn lico_mcp_party(app: &AppId) -> Option<LicoMcpParty> {
     match app.as_str() {
-        "codex" | "codex-check" => Some(LicoMcpParty::Codex),
+        "codex" | "codex-check" | "hello_world" => Some(LicoMcpParty::Codex),
         "lico" => Some(LicoMcpParty::Lico),
         _ => None,
     }
