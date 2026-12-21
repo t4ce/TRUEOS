@@ -28,7 +28,6 @@ members = [
     "crates/trueos-lily-pack",
     "crates/trueos-math",
     "crates/trueos-terminal",
-    "crates/trueos-v",
     "crates/trueos-vm",
     "crates/trueos-wall",
     "vendor/microemoji",
@@ -166,7 +165,7 @@ crab-usb = { path = "vendor/CrabUSB/usb-host", default-features = false }
 trueos-math = { path = "crates/trueos-math", features = ["alloc"] }
 trueos-fs = { path = "crates/trueos-fs" }
 infer = { path = "vendor/infer", default-features = false }
-v = { path = "crates/trueos-v" }
+v = { path = "../TRUEOS-V" }
 trueos-vm = { path = "crates/trueos-vm" }
 trueos-wall = { path = "crates/trueos-wall" }
 trueos-locale = { path = "crates/trueos-locale", default-features = false }

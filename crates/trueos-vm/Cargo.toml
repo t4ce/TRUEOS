@@ -5,4 +5,4 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-v = { path = "../trueos-v" }
+v = { path = "../../../TRUEOS-V" }
