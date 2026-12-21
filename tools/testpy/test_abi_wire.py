@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-V_ABI = ROOT / "crates/trueos-v/src/bp_abi.rs"
+V_ABI = ROOT.parent / "TRUEOS-V/src/bp_abi.rs"
 KERNEL_ABI = ROOT / "src/r/keyboard.rs"
 UI4_ABI = ROOT / "src/ui4/blueprint_ui4.rs"
 INPUT_BROKER = ROOT / "src/ui4/input_broker.rs"

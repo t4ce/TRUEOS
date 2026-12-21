@@ -178,7 +178,7 @@ def main():
     operations = sorted(set(re.findall(r"trueos_vm::vmcall::(OP_[A-Z0-9_]+)", SOURCE.read_text())))
     constants = "\n".join(f"pub const {name}: u32 = {i};" for i, name in enumerate(operations, 1))
     harness = HARNESS.replace("@SOURCE@", json.dumps(str(SOURCE))).replace(
-        "@VNET@", json.dumps(str(ROOT / "crates/trueos-v/src/vnet.rs"))
+        "@VNET@", json.dumps(str(ROOT.parent / "TRUEOS-V/src/vnet.rs"))
     ).replace("@CONSTANTS@", constants)
     with tempfile.TemporaryDirectory(prefix="trueos-socket-ownership-") as temporary:
         directory = Path(temporary)

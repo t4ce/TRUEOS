@@ -8,8 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = (
-    ROOT / "crates/trueos-v/src/vfs_async.rs",
-    ROOT.parent / "TRUEOS-Buildins/vendor/trueos-v/src/vfs_async.rs",
+    ROOT.parent / "TRUEOS-V/src/vfs_async.rs",
+    ROOT.parent / "TRUEOS-V/src/vfs_async.rs",
 )
 
 

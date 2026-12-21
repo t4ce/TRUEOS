@@ -23,7 +23,7 @@ def main():
     channel = re.search(r'^channel\s*=\s*"([^"]+)"',
                         (ROOT / "rust-toolchain.toml").read_text(), re.MULTILINE)
     assert channel
-    vinput = (ROOT / "crates/trueos-v/src/vinput.rs").read_text()
+    vinput = (ROOT.parent / "TRUEOS-V/src/vinput.rs").read_text()
     # Keep production source kinds and palette definitions without linking the
     # kernel ABI or VLayer's unrelated hardware-facing modules.
     definitions = vinput[vinput.index("/// Origin of an input collection."):

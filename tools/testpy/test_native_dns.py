@@ -63,7 +63,7 @@ def main():
     assert not list((output/'target/trueos-object-native/release/deps').glob('libstd-*.rlib'))
     known={}
     for path in [ROOT/'src/unix_compat.rs',ROOT/'src/hv/blueprint/blueprint.rs']:known.update(contracts.resolver_arms(path))
-    cabi=set(re.findall(r'\bfn\s+(\w+)\(', (ROOT/'crates/trueos-v/src/bp_abi.rs').read_text()))
+    cabi=set(re.findall(r'\bfn\s+(\w+)\(', (ROOT.parent/'TRUEOS-V/src/bp_abi.rs').read_text()))
     unknown=sorted(set(symbols)-known.keys()-cabi);assert not unknown,unknown
     receipt={'scope':__doc__,'checks':checks,'undefined':symbols,'unix_imports':[],'unknown_source_contracts':unknown,'kernel_fragments_sha256':hashlib.sha256(body.encode()).hexdigest(),'kernel_source_sha256':hashlib.sha256(source.encode()).hexdigest(),'object_sha256':hashlib.sha256(module.read_bytes()).hexdigest(),'object_bytes':module.stat().st_size,'classifier':legacy}
     (output/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');print(f'Native DNS SDK/production-adapter behaviors and native release object passed; {len(symbols)} imports, zero Unix imports, zero unknown source contracts.')

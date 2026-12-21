@@ -163,7 +163,7 @@ tokio={{path={tokio},default-features=false}}
         direct = {}
         for source in [ROOT / "src/unix_compat.rs", ROOT / "src/hv/blueprint/blueprint.rs"]:
             direct.update(contracts.resolver_arms(source))
-        abi = ROOT / "crates/trueos-v/src/bp_abi.rs"
+        abi = ROOT.parent / "TRUEOS-V/src/bp_abi.rs"
         declared = set(re.findall(r"\bfn\s+(\w+)\(", abi.read_text()))
         # build.rs generates each declared-and-defined CABI resolver arm. A
         # prototype alone cannot establish a live import binding.

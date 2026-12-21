@@ -137,7 +137,7 @@ panic="abort"
     known = {}
     for path in [ROOT / 'src/unix_compat.rs', ROOT / 'src/hv/blueprint/blueprint.rs']:
         known.update(contracts.resolver_arms(path))
-    declared = set(re.findall(r'\bfn\s+(\w+)\(', (ROOT / 'crates/trueos-v/src/bp_abi.rs').read_text()))
+    declared = set(re.findall(r'\bfn\s+(\w+)\(', (ROOT.parent / 'TRUEOS-V/src/bp_abi.rs').read_text()))
     unknown = sorted(set(symbols) - known.keys() - declared)
     assert not unknown, unknown
     classifier = (ROOT / 'src/unix_compat.rs').read_text().split('pub(crate) fn is_unix_import', 1)[1].split('pub(crate) fn resolve_import', 1)[0]

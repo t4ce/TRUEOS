@@ -36,7 +36,7 @@ def vm_arm(source, name):
 def production():
     https = (ROOT / "src/r/net/https.rs").read_text()
     vmcall = (ROOT / "src/hv/vmcall.rs").read_text()
-    wrapper = (ROOT / "crates/trueos-v/src/vnetfs.rs").read_text()
+    wrapper = (ROOT.parent / "TRUEOS-V/src/vnetfs.rs").read_text()
     codes = (ROOT / "src/r/cabi_codes.rs").read_text()
     constants = [
         "COMM_PAGE_BYTES", "PAYLOAD_CAP", "STATUS_OK", "STATUS_BAD_ARG",

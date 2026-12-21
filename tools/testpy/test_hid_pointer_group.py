@@ -24,12 +24,12 @@ def main():
                         (ROOT / "rust-toolchain.toml").read_text(), re.MULTILINE)
     assert channel
     source = (ROOT / "src/usb3/hid/mod.rs").read_text()
-    wire = (ROOT / "crates/trueos-v/src/vinput.rs").read_text()
+    wire = (ROOT.parent / "TRUEOS-V/src/vinput.rs").read_text()
     definitions = wire[wire.index("/// Origin of an input collection."):
                        wire.index("/// Address of one independently clocked input device.")]
     flag = re.search(r"^pub const INPUT_COMBO_FLAG_AUTO_ASSIGNED:.*?;$", wire, re.MULTILINE)
     assert flag
-    abi = (ROOT / "crates/trueos-v/src/bp_abi.rs").read_text()
+    abi = (ROOT.parent / "TRUEOS-V/src/bp_abi.rs").read_text()
     items = [rust_item(source, "pub(crate) struct HidRuntime {"),
              rust_item(source, "impl HidRuntime {")]
     for name in ("ZERO_CURSOR_EVENT", "HID_MOUSE_NORM_PER_DELTA", "HID_KIND_KEYBOARD",

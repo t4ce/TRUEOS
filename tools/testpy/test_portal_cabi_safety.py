@@ -9,7 +9,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-ABI = ROOT / "crates/trueos-v/src/bp_abi.rs"
+ABI = ROOT.parent / "TRUEOS-V/src/bp_abi.rs"
 BUILD_RS = ROOT / "build.rs"
 LOCK = ROOT / "abi/portal-cabi-v2.sha256"
 

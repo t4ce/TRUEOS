@@ -198,7 +198,7 @@ def main():
     paths={name:ROOT/path for name,path in {'mio':'src/mio_compat.rs','adapter':'src/net/adapter.rs','dispatch':'src/hv/vmcall.rs','protocol':'crates/trueos-vm/src/vmcall.rs'}.items()}
     sources={name:path.read_text() for name,path in paths.items()}; fragments={}
     def keep(name,source):fragments[name]=source;return source
-    subs={'@VNET@':json.dumps(str(ROOT/'crates/trueos-v/src/vnet.rs')),
+    subs={'@VNET@':json.dumps(str(ROOT.parent/'TRUEOS-V/src/vnet.rs')),
       '@VM_CONSTANTS@':'\n'.join(keep(name,constant(sources['protocol'],name)) for name in ['OP_BP_MIO_SOCKET_OPTION','OP_BP_MIO_UDP_SOCKET_RECV_FROM','MIO_UDP_READ_PEEK']),
       '@ADAPTER_OPTION@':keep('adapter::socket_option',function(sources['adapter'],'socket_option')),
       '@OPTION_DISPATCH@':keep('option dispatch',item(sources['dispatch'],'OP_BP_MIO_SOCKET_OPTION => \\{')),

@@ -8,8 +8,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = (
-    ROOT / "crates/trueos-v/src/vnetfs.rs",
-    ROOT.parent / "TRUEOS-Buildins/vendor/trueos-v/src/vnetfs.rs",
+    ROOT.parent / "TRUEOS-V/src/vnetfs.rs",
+    ROOT.parent / "TRUEOS-V/src/vnetfs.rs",
 )
 
 

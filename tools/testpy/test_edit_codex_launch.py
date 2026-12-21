@@ -250,7 +250,7 @@ def main():
     text = HARNESS.replace('@PARSER@', json.dumps(str(ROOT / 'src/r/io/launch_request.rs')))
     kernel = function(ROOT / 'src/r/io/fs_cabi.rs', 'fn launch_script_request(')
     text = text.replace('@KERNEL@', kernel.replace('fn launch_script_request', 'pub(super) fn launch_script_request', 1))
-    text = text.replace('@SDK@', function(ROOT.parent / 'TRUEOS-Buildins/vendor/trueos-v/src/vshell.rs', 'pub fn launch_with_destination('))
+    text = text.replace('@SDK@', function(ROOT.parent / 'TRUEOS-V/src/vshell.rs', 'pub fn launch_with_destination('))
     text = text.replace('@INITIALIZE@', function(ROOT.parent / 'codex/codex-rs/core/src/trueos_ide.rs', 'pub async fn initialize_launch_script('))
     for marker, name in [('@START@', 'pub fn start_codex('), ('@STARTING@', 'pub fn is_starting_codex('), ('@POLL@', 'fn poll_codex_download('), ('@LAUNCH@', 'fn launch_codex(')]:
         source = function(EDIT, name)

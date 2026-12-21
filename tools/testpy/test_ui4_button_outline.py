@@ -9,7 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 def main():
-    abi = (ROOT / 'crates/trueos-v/src/bp_abi.rs').read_text()
+    abi = (ROOT.parent / 'TRUEOS-V/src/bp_abi.rs').read_text()
     record = re.search(r'pub struct TrueosUi4ButtonRegionV1 \{[^}]+\}', abi).group()
     harness = (Path(__file__).parent / 'ui4_button_outline/harness.rs').read_text()
     harness = harness.replace('REGION_RECORD', record).replace('GEOMETRY_PATH', str(ROOT / 'src/ui4/button_outline_geometry.rs')).replace('STATE_PATH', str(ROOT / 'src/ui4/button_outline.rs'))

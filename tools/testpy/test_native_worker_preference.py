@@ -145,7 +145,7 @@ def main():
         "fn core_preference_from_raw(", "pub(crate) fn service_lane_preference_from_payload(",
         'pub extern "Rust" fn trueos_service_lane_submit_job_with_preference(',
     ])
-    harness = SOURCE.replace("extern crate alloc;", "extern crate alloc;\nextern crate self as v;\n#[path=" + repr(str(ROOT / "crates/trueos-v/src/worker_abi.rs")).replace("'", '"') + "] pub mod worker_abi;")
+    harness = SOURCE.replace("extern crate alloc;", "extern crate alloc;\nextern crate self as v;\n#[path=" + repr(str(ROOT.parent / "TRUEOS-V/src/worker_abi.rs")).replace("'", '"') + "] pub mod worker_abi;")
     harness = harness.replace("    pub fn background_slot_range()", "    pub fn background_worker_slots() -> Vec<u32> { (2..16).filter(|slot| is_general_background_worker_slot(*slot)).collect() }\n    pub fn background_slot_range()")
     harness += HARNESS.replace("@PRODUCTION@", production)
     channel = re.search(r'^channel\s*=\s*"([^"]+)"', (ROOT / "rust-toolchain.toml").read_text(), re.M).group(1)

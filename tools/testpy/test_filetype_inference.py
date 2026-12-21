@@ -18,7 +18,7 @@ def item(source, signature):
 def main():
     codec = (ROOT / 'src/r/codec.rs').read_text()
     abi = (ROOT / 'src/r/io/async_fs_cabi.rs').read_text()
-    helper = (ROOT / 'crates/trueos-v/src/content_identity.rs').read_text()
+    helper = (ROOT.parent / 'TRUEOS-V/src/content_identity.rs').read_text()
     harness = '''#![allow(dead_code)]
 extern crate alloc;
 use alloc::vec::Vec;

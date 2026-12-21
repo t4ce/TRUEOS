@@ -16,7 +16,7 @@ for byte in source:
     digest = ((digest ^ byte) * 0x100000001b3) & 0xffffffffffffffff
 assert int(meta['package_fnv1a64'], 16) == digest
 for base in (ROOT, ROOT.parent / 'TRUEOS-Blueprints'):
-    api = (base / 'crates/trueos-v/src/vgpu.rs').read_text()
+    api = (base.parent / 'TRUEOS-V/src/vgpu.rs').read_text()
     value, = re.findall(r'SHADER_PACKAGE_WC3_FIXED_FNV1A64: u64 = (0x[0-9a-fA-F_]+);', api)
     assert int(value.replace('_',''),16) == digest
 rust = (ROOT / 'crates/trueos-shader/generated_wc3_fixed.rs').read_text()

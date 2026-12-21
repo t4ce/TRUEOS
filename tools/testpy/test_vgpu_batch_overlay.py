@@ -20,13 +20,13 @@ def block(source, start):
 
 
 def main():
-    wire = (ROOT / 'crates/trueos-v/src/vgpu.rs').read_text()
+    wire = (ROOT.parent / 'TRUEOS-V/src/vgpu.rs').read_text()
     broker = (ROOT / 'src/r/io/vgpu_cabi.rs').read_text()
     hull = (ROOT.parent / 'TRUEOS-Buildins/hull/xxx/gpu.rs').read_text()
     hull_geometry = (ROOT.parent / 'TRUEOS-Buildins/hull/xxx/mod.rs').read_text()
     renderer = (ROOT / 'src/intel/render/constants.rs').read_text()
     resident_limit = int(re.search(r'RESIDENT_SCENE_MAX_DRAWS: usize = (\d+)', renderer)[1])
-    vendored_wire = (ROOT.parent / 'TRUEOS-Buildins/vendor/trueos-v/src/vgpu.rs').read_text()
+    vendored_wire = (ROOT.parent / 'TRUEOS-V/src/vgpu.rs').read_text()
     for facade in [wire, vendored_wire]:
         assert int(re.search(r'MAX_INDEXED_BATCH_V2_SUBMIT_DRAWS: usize = (\d+)', facade)[1]) == resident_limit
     line_width_flag = r'^pub const INDEXED_BATCH_V2_LINE_WIDTH_1PX: u32 = [^;]+;'

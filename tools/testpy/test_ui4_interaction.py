@@ -23,7 +23,7 @@ def main() -> None:
     toolchain = (ROOT / "rust-toolchain.toml").read_text()
     channel = re.search(r'^channel\s*=\s*"([^"]+)"', toolchain, re.MULTILINE)
     assert channel, "repository Rust toolchain channel missing"
-    abi_source = (ROOT / "crates/trueos-v/src/bp_abi.rs").read_text()
+    abi_source = (ROOT.parent / "TRUEOS-V/src/bp_abi.rs").read_text()
     abi_constants = re.findall(r"^pub const DOBBY_UI4_.*?;", abi_source, re.MULTILINE)
     vmcall_source = (ROOT / "crates/trueos-vm/src/vmcall.rs").read_text()
     vmcall_constants = re.findall(r"^pub const OP_BP_DOBBY_UI4_.*?;", vmcall_source, re.MULTILINE)

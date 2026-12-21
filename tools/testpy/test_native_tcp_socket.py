@@ -56,7 +56,7 @@ def main():
         if re.search(r'\bfn ' + candidate + r'\(', mio):
             methods.append(candidate)
     substitutions = {
-        '@VNET@': json.dumps(str(ROOT / 'crates/trueos-v/src/vnet.rs')),
+        '@VNET@': json.dumps(str(ROOT.parent / 'TRUEOS-V/src/vnet.rs')),
         '@PROGRESS@': json.dumps(str(ROOT / 'src/mio_compat/progress.rs')),
         '@TCP_SOCKET@': json.dumps(str(paths['socket'])),
         '@WALL@': json.dumps(str(paths['wall'])),

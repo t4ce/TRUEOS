@@ -23,7 +23,7 @@ def extract_item(source: str, start: str) -> str:
 
 
 def main() -> None:
-    abi = (ROOT / "crates/trueos-v/src/bp_abi.rs").read_text()
+    abi = (ROOT.parent / "TRUEOS-V/src/bp_abi.rs").read_text()
     record = re.search(
         r"#\[repr\(C\)\]\s*#\[derive\([^]]+\)\]\s*"
         r"pub struct TrueosUi4ButtonRegionV1 \{[^}]+\}",

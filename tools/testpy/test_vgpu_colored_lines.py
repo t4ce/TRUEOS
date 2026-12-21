@@ -15,7 +15,7 @@ def main():
     broker = (ROOT / "src/gpu/vgpu.rs").read_text()
     cabi = (ROOT / "src/r/io/vgpu_cabi.rs").read_text()
     resources = (ROOT / "src/intel/render/resources.rs").read_text()
-    wire = (ROOT / "crates/trueos-v/src/vgpu.rs").read_text()
+    wire = (ROOT.parent / "TRUEOS-V/src/vgpu.rs").read_text()
     constants = "\n".join(re.findall(
         r"^pub const (?:PRIMITIVE_TOPOLOGY_\w+|SHADER_PACKAGE_VOXY_HEADLESS(?:_TEXTURE)?_FNV1A64):[^;]+;",
         wire, re.M,

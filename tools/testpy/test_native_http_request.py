@@ -12,7 +12,7 @@ def main():
     kernel = (ROOT / 'src/r/net/http_request_cabi.rs').read_text().replace('#[trueos_executor::task]\n', '')
     fixture = (Path(__file__).with_name('fixtures') / 'native_http_request.rs').read_text()
     toolchain = re.search(r'channel\s*=\s*"([^"]+)"', (ROOT / 'rust-toolchain.toml').read_text())[1]
-    for sdk in [ROOT / 'crates/trueos-v/src', ROOT.parent / 'TRUEOS-Buildins/vendor/trueos-v/src']:
+    for sdk in [ROOT.parent / 'TRUEOS-V/src', ROOT.parent / 'TRUEOS-V/src']:
         with tempfile.TemporaryDirectory(prefix='trueos-native-http-request-') as temporary:
             path = Path(temporary)
             (path / 'kernel.rs').write_text(kernel + '\n' + (Path(__file__).with_name('fixtures') / 'native_http_request_tests.rs').read_text())

@@ -10,7 +10,7 @@ import tempfile
 import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
-SDK = ROOT.parent / "TRUEOS-Blueprints/crates/trueos-v/src/vprint2d.rs"
+SDK = ROOT.parent / "TRUEOS-V/src/vprint2d.rs"
 
 ADAPTERS = r'''
 mod vfs_async {

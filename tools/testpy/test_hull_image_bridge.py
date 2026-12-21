@@ -26,7 +26,7 @@ def main() -> None:
     bridge = (ROOT / 'src/ui4/blueprint_ui4/hull_image_api.rs').read_text()
     parent = (ROOT / 'src/ui4/blueprint_ui4.rs').read_text()
     surfaces = (ROOT / 'src/intel/gpgpu/types/surfaces.rs').read_text()
-    abi = (ROOT / 'crates/trueos-v/src/bp_abi.rs').read_text()
+    abi = (ROOT.parent / 'TRUEOS-V/src/bp_abi.rs').read_text()
     harness = (ROOT / 'tools/testpy/hull_image_bridge/harness.rs').read_text()
     tests = (ROOT / 'tools/testpy/hull_image_bridge/tests.rs').read_text()
     with tempfile.TemporaryDirectory(prefix='trueos-hull-image-bridge-') as temporary:

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    abi = (ROOT / "crates/trueos-v/src/bp_abi.rs").read_text()
+    abi = (ROOT.parent / "TRUEOS-V/src/bp_abi.rs").read_text()
     status = re.search(r"pub struct TrueosLumenStatus \{[^}]+\}", abi).group()
     phase = re.search(r"pub const LUMEN_PHASE_ERROR: u32 = [^;]+;", abi).group()
     harness = r'''

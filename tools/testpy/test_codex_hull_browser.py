@@ -101,7 +101,7 @@ fn usage_action_reports_a_launch_failure_instead_of_silent_success() {
 
 
 def main():
-    sdk = (ROOT.parent / "TRUEOS-Blueprints/crates/trueos-v/src/vshell.rs").read_text()
+    sdk = (ROOT.parent / "TRUEOS-V/src/vshell.rs").read_text()
     ui = (CODEX / "codex-rs/tui/src/app/history_ui.rs").read_text()
     text = FIXTURE.replace("@BROWSER@", json.dumps(str(CODEX / "codex-rs/utils/process/src/browser.rs")))
     text = text.replace("@DESTINATION@", item(sdk, "pub enum LaunchDestination"))

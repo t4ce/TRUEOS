@@ -176,7 +176,7 @@ mod audio_http {
 
 
 def main():
-    harness = HARNESS.replace('@VNET@', json.dumps(str(ROOT / 'crates/trueos-v/src/vnet.rs')))
+    harness = HARNESS.replace('@VNET@', json.dumps(str(ROOT.parent / 'TRUEOS-V/src/vnet.rs')))
     harness = harness.replace('@MIC@', json.dumps(str(ROOT / 'src/r/services/audio_http/rtp_mic.rs')))
     harness = harness.replace('@VOICE@', json.dumps(str(ROOT / 'src/r/services/audio_http/voice.rs')))
     harness = harness.replace('@CABI@', json.dumps(str(ROOT / 'src/r/cabi_codes.rs')))

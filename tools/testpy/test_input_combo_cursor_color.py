@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
-    palette = (ROOT / "crates/trueos-v/src/vinput.rs").read_text()
+    palette = (ROOT.parent / "TRUEOS-V/src/vinput.rs").read_text()
     broker = (ROOT / "src/ui4/input_broker.rs").read_text()
     source = r'''
 extern crate self as v;

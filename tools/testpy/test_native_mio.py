@@ -127,7 +127,7 @@ def main():
         known = {}
         for source in (ROOT / "src/unix_compat.rs", ROOT / "src/hv/blueprint/blueprint.rs"):
             known.update(contracts.resolver_arms(source))
-        cabi = set(re.findall(r"\bfn\s+(\w+)\(", (ROOT / "crates/trueos-v/src/bp_abi.rs").read_text()))
+        cabi = set(re.findall(r"\bfn\s+(\w+)\(", (ROOT.parent / "TRUEOS-V/src/bp_abi.rs").read_text()))
         unknown = sorted(set(symbols) - known.keys() - cabi)
         assert not unknown, unknown
         native_count = int(re.search(r"test result: ok\. (\d+) passed", (output / "native-behavior.log").read_text())[1])

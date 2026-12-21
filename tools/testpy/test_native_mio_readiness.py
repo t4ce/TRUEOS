@@ -505,7 +505,7 @@ def main() -> None:
         return body
 
     substitutions = {
-        "@VNET@": json.dumps(str(ROOT / "crates/trueos-v/src/vnet.rs")),
+        "@VNET@": json.dumps(str(ROOT.parent / "TRUEOS-V/src/vnet.rs")),
         "@PROGRESS@": json.dumps(str(ROOT / "src/mio_compat/progress.rs")),
         "@MIO_CONSTANTS@": "\n".join(keep(name, constant(sources["mio"], name)) for name in (
             "STATUS_OK", "STATUS_INVALID_INPUT", "STATUS_NOT_FOUND", "STATUS_IO",
