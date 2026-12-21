@@ -99,6 +99,7 @@ define_started_flags!(
     FACTORY_RAM_PROBE_STARTED,
     LOGTOTCP_STARTED,
     AUDIO_HTTP_STARTED,
+    HYPERV_MCP_HTTP_STARTED,
     AUDIO_PLAYBACK_CLOCK_STARTED,
     HDA_SERVICE_STARTED,
     GNA_SERVICE_STARTED,
@@ -904,6 +905,12 @@ fn spawn_audio_http(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_spawner| crate::r::services::audio_http::audio_http_task())
 }
 
+fn spawn_hyperv_mcp_http(spawner: Spawner) -> SpawnAttempt {
+    spawn_local(spawner, |_spawner| {
+        crate::r::services::hyperv_mcp_http::hyperv_mcp_http_task()
+    })
+}
+
 fn spawn_audio_playback_clock(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_| super::audio_playback::audio_playback_clock_task())
 }
@@ -1449,6 +1456,12 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
         crate::r::readiness::NET_ANY_CONFIGURED,
         &AUDIO_HTTP_STARTED,
         spawn_audio_http,
+    ),
+    TaskSpec::enabled(
+        "hyperv-mcp-http",
+        crate::r::readiness::NET_ANY_CONFIGURED,
+        &HYPERV_MCP_HTTP_STARTED,
+        spawn_hyperv_mcp_http,
     ),
     TaskSpec::enabled_gated(
         "user-input-record-writer",

@@ -35,6 +35,25 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_start_app(
     dock_corner: u8,
     out_handle: *mut u64,
 ) -> i32 {
+    unsafe {
+        trueos_cabi_hyperv_mcp_start_app_in_window(
+            app_id_ptr,
+            app_id_len,
+            dock_corner,
+            0,
+            out_handle,
+        )
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_start_app_in_window(
+    app_id_ptr: *const u8,
+    app_id_len: usize,
+    dock_corner: u8,
+    target_window: u32,
+    out_handle: *mut u64,
+) -> i32 {
     if app_id_ptr.is_null() || out_handle.is_null() {
         return -22;
     }
@@ -42,9 +61,29 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_start_app(
     let Ok(app_id) = str::from_utf8(bytes) else {
         return -22;
     };
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let arg1 = u64::from(target_window) | (u64::from(dock_corner) << 32);
+        let (status, rc) = trueos_vm::vmcall::call_with_payload(
+            trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1,
+            4,
+            arg1,
+            bytes,
+            &mut [],
+        );
+        if status != trueos_vm::vmcall::STATUS_OK {
+            return -3;
+        }
+        let rc = rc as i64;
+        if rc > 0 {
+            unsafe { *out_handle = rc as u64 };
+            return 0;
+        }
+        return rc as i32;
+    }
     let req = StartAppRequest {
         app_id: String::from(app_id),
         dock_corner: decode_dock_corner(dock_corner),
+        target_window: (target_window != 0).then_some(target_window),
     };
     match hyperv_mcp_service::start_app(req) {
         Ok(handle) => {

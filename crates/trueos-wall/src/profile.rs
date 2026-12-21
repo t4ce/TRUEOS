@@ -77,6 +77,7 @@ pub(crate) const KERNEL_SERVICES: &[AppProfile] = &[
         ],
     ),
     service("h264-stream", &[udp(Network, &[], &[9650])]),
+    service("hyperv-mcp", &[tcp(Local, &[42_129], &[])]),
 ];
 
 pub(crate) const BUILDIN_PROFILES: &[AppProfile] = &[
@@ -145,6 +146,7 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
     ),
     service("emomodel", &[HTTPS]),
     service("esp32_stt", &[ESP32_RTP]),
+    service("hello_world", &[tcp(Local, &[], &[42_127, 42_129])]),
     service("hello_world_replicatable", &[tcp(Network, &[48_080], &[])]),
     service("idedit_htmlbuild_srv", &[tcp(Local, &[IDEDIT_HTML], &[])]),
     service("ipp-printer", &[tcp(Network, &[], &[631])]),

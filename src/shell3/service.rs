@@ -82,15 +82,28 @@ impl ShellOwnership {
 static SHELL_OWNERSHIP: spin::Mutex<ShellOwnership> = spin::Mutex::new(ShellOwnership::new());
 static APPDB_NAMES: spin::Mutex<AppDbNames> = spin::Mutex::new(AppDbNames::new());
 
-/// Hand AppDB launches to the existing Matrix/VMX queue.
-pub(super) fn launch_appdb(
+/// Launch an app by name or configured `Aka` alias: use a locally cached
+/// `{name}.bp` archive if present, otherwise hand it to `apps.bp` (`pull {name}`)
+/// to download and launch online.
+pub(crate) fn launch_app(
     name: &str,
     frontend: super::tui::Frontend,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
-    launch_archive(alloc::format!("{name}.bp"), frontend)
+    let resolved = crate::r::restart::startup_alias_blueprint(name)
+        .unwrap_or_else(|| alloc::string::String::from(name));
+    let archive = if resolved.ends_with(".bp") {
+        resolved
+    } else {
+        alloc::format!("{resolved}.bp")
+    };
+    if let Some(bytes) = crate::app_db::get(&archive)? {
+        return launch_bytes(archive, bytes, frontend);
+    }
+    let selector = archive.strip_suffix(".bp").unwrap_or(&archive);
+    launch_appstore(selector, frontend)
 }
 
-pub(super) fn launch_alias(
+pub(crate) fn launch_alias(
     name: &str,
     frontend: super::tui::Frontend,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
@@ -225,7 +238,7 @@ pub fn refresh_appdb_names() {
     }
 }
 
-pub(super) fn appdb_names_snapshot() -> (u64, Vec<alloc::string::String>) {
+pub(crate) fn appdb_names_snapshot() -> (u64, Vec<alloc::string::String>) {
     let current = APPDB_NAMES.lock();
     (current.generation, current.names.clone())
 }
@@ -1144,5 +1157,30 @@ pub(crate) fn blueprint_window_close(vm_id: u8, raw_window: u32) -> i64 {
         0
     } else {
         -3
+    }
+}
+
+/// Dock a Blueprint-owned Shell3 window into screen quadrant 1..=4
+/// (1=TopLeft, 2=TopRight, 3=BottomLeft, 4=BottomRight).
+pub(crate) fn blueprint_window_dock_quadrant(vm_id: u8, raw_window: u32, quadrant: u8) -> i64 {
+    let target = match quadrant {
+        1 => crate::ui4::WindowDockTarget::TopLeft,
+        2 => crate::ui4::WindowDockTarget::TopRight,
+        3 => crate::ui4::WindowDockTarget::BottomLeft,
+        4 => crate::ui4::WindowDockTarget::BottomRight,
+        _ => return -1,
+    };
+    let Some(window) = crate::ui4::WindowId::from_raw(raw_window) else { return -1; };
+    let Some(run) = crate::hv::vm_run_generation(vm_id) else { return -3; };
+    let owned = BLUEPRINT_WINDOWS
+        .lock()
+        .iter()
+        .any(|entry| *entry == (vm_id, run, window));
+    if !owned { return -3; }
+    let Some((output_width, output_height)) = crate::ui4::output_dimensions() else { return -3; };
+    let owner = crate::ui4::WindowOwner::SHELL3_SERVICE;
+    match crate::ui4::dock_window(owner, window, target, output_width, output_height, None) {
+        Ok(_) => 0,
+        Err(_) => -3,
     }
 }

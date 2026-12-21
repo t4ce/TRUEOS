@@ -45,6 +45,7 @@ pub struct AppEntry {
 pub struct StartAppRequest {
     pub app_id: String,
     pub dock_corner: Option<DockCorner>,
+    pub target_window: Option<u32>,
 }
 
 /// Opaque handle returned by `start_app` for `stop_app`.
@@ -92,13 +93,15 @@ pub struct ProbeResult {
     pub refresh_seq: u64,
 }
 
-/// Running app record tracked by the HyperVMCP skeleton.
+/// Running app record tracked by the HyperVMCP service.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RunningApp {
     handle: AppHandle,
     app_id: String,
     state: AppRunState,
     dock_corner: Option<DockCorner>,
+    slot: String,
+    lifetime: u64,
 }
 
 struct State {
@@ -191,6 +194,42 @@ pub fn start_app(req: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
     if req.app_id.is_empty() {
         return Err(HyperVMcpError::NotFound);
     }
+    let (live_count, frontend) = if let Some(raw_window) = req.target_window
+        && let Some(window_id) = crate::ui4::WindowId::from_raw(raw_window)
+        && let Some(bound) = crate::shell3::tui::frontend_for_window(window_id)
+    {
+        (1, bound)
+    } else {
+        let live = crate::shell3::tui::local_frontends();
+        let slot_idx = STATE.lock().running.len();
+        let frontend = if !live.is_empty() {
+            live[slot_idx % live.len()]
+        } else {
+            crate::shell3::tui::Frontend {
+                id: 0,
+                cols: 80,
+                rows: 24,
+            }
+        };
+        (live.len(), frontend)
+    };
+    let (slot, lifetime) = match crate::shell3::service::launch_app(req.app_id.as_str(), frontend) {
+        Ok(app) => {
+            let slot = app.slot.clone();
+            let lifetime = app.lifetime;
+            crate::log_info!(target: "hyperv_mcp";
+                "hyperv_mcp: start_app app={} live={} target_window={:?} frontend={} slot={} queued=true\n",
+                req.app_id, live_count, req.target_window, frontend.id, app.slot);
+            crate::shell3::tui::queue_launch(frontend.id, app);
+            (slot, lifetime)
+        }
+        Err(err) => {
+            crate::log_warn!(target: "hyperv_mcp";
+                "hyperv_mcp: launch_app failed app={} live={} target_window={:?} frontend={} err={}\n",
+                req.app_id, live_count, req.target_window, frontend.id, err);
+            return Err(HyperVMcpError::NotFound);
+        }
+    };
     let mut state = STATE.lock();
     let handle = AppHandle(state.next_handle);
     state.next_handle = state.next_handle.wrapping_add(1);
@@ -199,43 +238,86 @@ pub fn start_app(req: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
         app_id: req.app_id,
         state: AppRunState::Running,
         dock_corner: req.dock_corner,
+        slot,
+        lifetime,
     });
     Ok(handle)
 }
 
+fn control_slot(slot: &str, lifetime: u64, action: &str) {
+    let Some(lease) = crate::hv::matrix::app(slot, Some(lifetime)) else {
+        return;
+    };
+    let Some(vm) = crate::hv::matrix::vm_for_lease(&lease) else {
+        return;
+    };
+    let res = match action {
+        "stop" => crate::hv::stop_for_matrix_slot(vm, &lease),
+        "pause" => crate::hv::pause_for_matrix_slot(vm, &lease),
+        "resume" => crate::hv::resume_for_matrix_slot(vm, &lease),
+        "kill" => crate::hv::kill_for_matrix_slot(vm, &lease),
+        _ => return,
+    };
+    if let Err(err) = res {
+        crate::log_warn!(
+            target: "hyperv_mcp";
+            "hyperv_mcp: {action} vm{vm} slot={slot} err={err:?}\n"
+        );
+    }
+}
+
 /// Pause a running app handle (`pause`).
 pub fn pause_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
-    let mut state = STATE.lock();
-    let Some(entry) = state.running.iter_mut().find(|entry| entry.handle == handle) else {
-        return Err(HyperVMcpError::InvalidHandle);
+    let (slot, lifetime) = {
+        let mut state = STATE.lock();
+        let Some(entry) = state.running.iter_mut().find(|entry| entry.handle == handle) else {
+            return Err(HyperVMcpError::InvalidHandle);
+        };
+        entry.state = AppRunState::Paused;
+        (entry.slot.clone(), entry.lifetime)
     };
-    entry.state = AppRunState::Paused;
+    control_slot(&slot, lifetime, "pause");
     Ok(())
 }
 
 /// Resume a paused app handle (`resume`).
 pub fn resume_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
-    let mut state = STATE.lock();
-    let Some(entry) = state.running.iter_mut().find(|entry| entry.handle == handle) else {
-        return Err(HyperVMcpError::InvalidHandle);
+    let (slot, lifetime) = {
+        let mut state = STATE.lock();
+        let Some(entry) = state.running.iter_mut().find(|entry| entry.handle == handle) else {
+            return Err(HyperVMcpError::InvalidHandle);
+        };
+        entry.state = AppRunState::Running;
+        (entry.slot.clone(), entry.lifetime)
     };
-    entry.state = AppRunState::Running;
+    control_slot(&slot, lifetime, "resume");
     Ok(())
 }
 
 /// Stop a running app handle gracefully and release its slot (`stop`).
 pub fn stop_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
-    let mut state = STATE.lock();
-    let Some(pos) = state.running.iter().position(|entry| entry.handle == handle) else {
-        return Err(HyperVMcpError::InvalidHandle);
+    let entry = {
+        let mut state = STATE.lock();
+        let Some(pos) = state.running.iter().position(|entry| entry.handle == handle) else {
+            return Err(HyperVMcpError::InvalidHandle);
+        };
+        state.running.remove(pos)
     };
-    state.running.remove(pos);
+    control_slot(&entry.slot, entry.lifetime, "stop");
     Ok(())
 }
 
 /// Force-terminate a running app handle and release its slot (`kill`).
 pub fn kill_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
-    stop_app(handle)
+    let entry = {
+        let mut state = STATE.lock();
+        let Some(pos) = state.running.iter().position(|entry| entry.handle == handle) else {
+            return Err(HyperVMcpError::InvalidHandle);
+        };
+        state.running.remove(pos)
+    };
+    control_slot(&entry.slot, entry.lifetime, "kill");
+    Ok(())
 }
 
 /// Return status snapshots for all tracked app handles (`status`).

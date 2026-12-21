@@ -3832,6 +3832,38 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
                 u32::try_from(arg1).map_or(-1, |window| {
                     crate::shell3::service::blueprint_window_close(vm_id, window)
                 })
+            } else if arg0 == 3 {
+                let window = arg1 as u32;
+                let quadrant = (arg1 >> 32) as u8;
+                crate::shell3::service::blueprint_window_dock_quadrant(vm_id, window, quadrant)
+            } else if arg0 == 4 {
+                let target_window = {
+                    let raw = arg1 as u32;
+                    (raw != 0).then_some(raw)
+                };
+                let dock_corner = match (arg1 >> 32) as u8 {
+                    1 => Some(crate::r::services::hyperv_mcp_service::DockCorner::TopLeft),
+                    2 => Some(crate::r::services::hyperv_mcp_service::DockCorner::TopRight),
+                    3 => Some(crate::r::services::hyperv_mcp_service::DockCorner::BottomLeft),
+                    4 => Some(crate::r::services::hyperv_mcp_service::DockCorner::BottomRight),
+                    _ => None,
+                };
+                request_payload(vm_id, req_len)
+                    .and_then(|payload| core::str::from_utf8(payload).ok())
+                    .map_or(-22, |app_id| {
+                        let req = crate::r::services::hyperv_mcp_service::StartAppRequest {
+                            app_id: alloc::string::String::from(app_id),
+                            dock_corner,
+                            target_window,
+                        };
+                        match crate::r::services::hyperv_mcp_service::start_app(req) {
+                            Ok(handle) => handle.0 as i64,
+                            Err(crate::r::services::hyperv_mcp_service::HyperVMcpError::NotFound) => -2,
+                            Err(crate::r::services::hyperv_mcp_service::HyperVMcpError::NotWired) => -38,
+                            Err(crate::r::services::hyperv_mcp_service::HyperVMcpError::InvalidHandle) => -22,
+                            Err(crate::r::services::hyperv_mcp_service::HyperVMcpError::Busy) => -16,
+                        }
+                    })
             } else if let Some(payload) = request_payload(vm_id, req_len).filter(|p| p.len() == 16) {
                 let geometry = crate::shell3::service::WindowGeometry {
                     x: i32::from_le_bytes(payload[0..4].try_into().unwrap()),

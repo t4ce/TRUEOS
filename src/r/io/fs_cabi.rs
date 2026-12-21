@@ -2874,16 +2874,25 @@ pub unsafe extern "C" fn trueos_cabi_blueprint_launch_script_v1(
     blueprint_launch_script_payload(vm_id, payload)
 }
 
-/// Queue a Shell3, poll with zero geometry, or close the returned ID in `x`
-/// with `y = 1` and zero width and height.
+/// Queue a Shell3, poll with zero geometry, close the returned ID in `x`
+/// with `y = 1` and zero width and height, or dock the returned ID in `x`
+/// into quadrant 1..=4 with `y = 2`, `width = 0`, and `height = quadrant`.
 #[unsafe(no_mangle)]
 pub extern "C" fn trueos_cabi_shell3_window_v1(x: i32, y: i32, width: u32, height: u32) -> i64 {
     let close = width == 0 && height == 0 && y == 1;
+    let dock = width == 0 && y == 2 && (1..=4).contains(&height);
     let geometry = (width != 0).then_some(crate::shell3::service::WindowGeometry { x, y, width, height });
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
         if close {
             let (status, rc) = trueos_vm::vmcall::call_with_payload(
                 trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1, 2, u64::from(x as u32), &[], &mut [],
+            );
+            return if status == trueos_vm::vmcall::STATUS_OK { rc as i64 } else { -3 };
+        }
+        if dock {
+            let arg1 = u64::from(x as u32) | (u64::from(height) << 32);
+            let (status, rc) = trueos_vm::vmcall::call_with_payload(
+                trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1, 3, arg1, &[], &mut [],
             );
             return if status == trueos_vm::vmcall::STATUS_OK { rc as i64 } else { -3 };
         }
@@ -2901,6 +2910,8 @@ pub extern "C" fn trueos_cabi_shell3_window_v1(x: i32, y: i32, width: u32, heigh
     let Some(vm_id) = crate::hv::current_guest_execution_context_vm_id() else { return -3; };
     if close {
         crate::shell3::service::blueprint_window_close(vm_id, x as u32)
+    } else if dock {
+        crate::shell3::service::blueprint_window_dock_quadrant(vm_id, x as u32, height as u8)
     } else {
         crate::shell3::service::blueprint_window_spawn(vm_id, geometry)
     }

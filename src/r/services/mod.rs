@@ -16,6 +16,7 @@ pub(crate) mod hull_image_policy;
 pub(crate) mod hull_image_service;
 mod hull_svg_cache;
 mod hull_svg_policy;
+pub(crate) mod hyperv_mcp_http;
 pub mod hyperv_mcp_service;
 pub(crate) mod image_open_service;
 pub mod keyboard_control_service;

@@ -1600,6 +1600,13 @@ impl InputBroker {
                 );
                 return;
             }
+            if secondary_drop {
+                crate::log_info!(target: "ui4";
+                    "ui4/input: secondary-drop owner={:?} window={} pos=({},{}) size={}x{} dragged={} dock_target={:?} existing_dock={:?} maximizable={}\n",
+                    target.owner, target.id.raw(), x, y, width, height,
+                    self.cursors[index].secondary_dragged,
+                    dock_target, target.dock_target, target.interaction.maximizable);
+            }
             if secondary_drop
                 && let Some(dock_target) = dock_target
                 && !matches!(dock_target,

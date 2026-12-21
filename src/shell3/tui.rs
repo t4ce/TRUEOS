@@ -266,6 +266,60 @@ pub(super) fn new_frontend() -> u64 {
     NEXT_FRONTEND.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Snapshot the live local frontend IDs tracked in `ROUTES`.
+pub(crate) fn local_frontends() -> alloc::vec::Vec<Frontend> {
+    let routes = ROUTES.lock();
+    let mut ids = alloc::vec::Vec::new();
+    for &(id, _window_id, _session) in &routes.ui4_windows {
+        if !routes
+            .remote_frontends
+            .iter()
+            .any(|(remote_id, _)| *remote_id == id)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    for route in &routes.routes {
+        if let Some(id) = route.frontend
+            && !routes
+                .remote_frontends
+                .iter()
+                .any(|(remote_id, _)| *remote_id == id)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    ids.into_iter()
+        .map(|id| Frontend {
+            id,
+            cols: 80,
+            rows: 24,
+        })
+        .collect()
+}
+
+/// Resolve the local frontend ID bound to a specific UI4 `WindowId`.
+pub(crate) fn frontend_for_window(window: crate::ui4::WindowId) -> Option<Frontend> {
+    let routes = ROUTES.lock();
+    routes
+        .ui4_windows
+        .iter()
+        .find(|&&(_id, window_id, _session)| window_id == window)
+        .filter(|&&(id, _, _)| {
+            !routes
+                .remote_frontends
+                .iter()
+                .any(|(remote_id, _)| *remote_id == id)
+        })
+        .map(|&(id, _, _)| Frontend {
+            id,
+            cols: 80,
+            rows: 24,
+        })
+}
+
 /// SSH renders on the peer terminal. Local UI4 frontends keep the cell parser.
 pub(super) fn bind_remote_frontend(frontend: u64) {
     let mut routes = ROUTES.lock();
@@ -1167,7 +1221,7 @@ fn authorize_route(frontend: Frontend, name: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub(super) fn select(frontend: Frontend, name: Option<&str>) -> bool {
+pub(crate) fn select(frontend: Frontend, name: Option<&str>) -> bool {
     if name.is_some_and(|name| authorize_route(frontend, name).is_err()) {
         return false;
     }

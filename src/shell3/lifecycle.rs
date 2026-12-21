@@ -126,7 +126,7 @@ async fn lifecycle_task(action: String, target: MatrixTarget) {
                         }
                         Choice::App(name) => {
                             if let Some(frontend) = tui::native_frontend(&target) {
-                                match service::launch_appdb(name, frontend) {
+                                match service::launch_app(name, frontend) {
                                     Ok(app) => tui::native_launch(&target, app),
                                     Err(error) => result = error,
                                 }

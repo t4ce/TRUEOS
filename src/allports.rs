@@ -55,6 +55,8 @@ pub mod services {
     pub const CALLEX_CONTROL_TCP_PORT: u16 = 9774;
     /// Account-scoped Blueprint transport from Codex to Lico.
     pub const LICO_MCP_TCP_PORT: u16 = 42_127;
+    /// Loopback MCP control endpoint for HyperVMCP.
+    pub const HYPERV_MCP_TCP_PORT: u16 = 42_129;
     pub const GAMESERVER_TACTICS_TCP_PORT: u16 = 1337;
 }
 

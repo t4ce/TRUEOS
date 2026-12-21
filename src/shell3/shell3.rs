@@ -1538,7 +1538,7 @@ impl Shell3 {
 
     fn launch_named_app(&mut self, text: &str, is_alias: bool) {
         let result = if !is_alias {
-            service::launch_appdb(
+            service::launch_app(
                 if text == "AppDB" { "apps" } else { text },
                 self.tui_frontend(),
             )
