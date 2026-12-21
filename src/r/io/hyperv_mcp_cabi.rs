@@ -96,6 +96,19 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_start_app_in_window(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_stop_app(handle: u64) -> i32 {
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, rc) = trueos_vm::vmcall::call_with_payload(
+            trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1,
+            5,
+            handle,
+            &[],
+            &mut [],
+        );
+        if status != trueos_vm::vmcall::STATUS_OK {
+            return -3;
+        }
+        return (rc as i64) as i32;
+    }
     match hyperv_mcp_service::stop_app(AppHandle(handle)) {
         Ok(()) => 0,
         Err(err) => encode_error(err),
@@ -104,6 +117,19 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_stop_app(handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_pause_app(handle: u64) -> i32 {
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, rc) = trueos_vm::vmcall::call_with_payload(
+            trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1,
+            6,
+            handle,
+            &[],
+            &mut [],
+        );
+        if status != trueos_vm::vmcall::STATUS_OK {
+            return -3;
+        }
+        return (rc as i64) as i32;
+    }
     match hyperv_mcp_service::pause_app(AppHandle(handle)) {
         Ok(()) => 0,
         Err(err) => encode_error(err),
@@ -112,6 +138,19 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_pause_app(handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_resume_app(handle: u64) -> i32 {
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, rc) = trueos_vm::vmcall::call_with_payload(
+            trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1,
+            7,
+            handle,
+            &[],
+            &mut [],
+        );
+        if status != trueos_vm::vmcall::STATUS_OK {
+            return -3;
+        }
+        return (rc as i64) as i32;
+    }
     match hyperv_mcp_service::resume_app(AppHandle(handle)) {
         Ok(()) => 0,
         Err(err) => encode_error(err),
@@ -120,6 +159,19 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_resume_app(handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_kill_app(handle: u64) -> i32 {
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, rc) = trueos_vm::vmcall::call_with_payload(
+            trueos_vm::vmcall::OP_BP_SHELL3_WINDOW_V1,
+            8,
+            handle,
+            &[],
+            &mut [],
+        );
+        if status != trueos_vm::vmcall::STATUS_OK {
+            return -3;
+        }
+        return (rc as i64) as i32;
+    }
     match hyperv_mcp_service::kill_app(AppHandle(handle)) {
         Ok(()) => 0,
         Err(err) => encode_error(err),

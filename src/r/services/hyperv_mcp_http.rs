@@ -16,6 +16,8 @@ use crate::r::services::hyperv_mcp_service::{
 
 pub const LISTEN_PORT: u16 = HYPERV_MCP_TCP_PORT;
 
+const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
 /// Dispatch a single JSON-RPC / MCP request body and return `(http_status, json_body)`.
 pub fn handle_mcp_request(body: &str) -> (u16, String) {
     let id = extract_json_id(body).unwrap_or("null");
@@ -28,16 +30,26 @@ pub fn handle_mcp_request(body: &str) -> (u16, String) {
         );
     };
     match method {
-        "initialize" => (
-            200,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"2024-11-05","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}}}}}}"#
-            ),
-        ),
+        "initialize" => {
+            let requested = extract_json_str(body, "protocolVersion").unwrap_or("");
+            let version = if SUPPORTED_VERSIONS.contains(&requested) {
+                requested
+            } else {
+                SUPPORTED_VERSIONS[0]
+            };
+            (
+                200,
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"{version}","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}}}}}}"#
+                ),
+            )
+        }
+        "notifications/initialized" | "notifications/cancelled" => (202, String::new()),
+        "ping" => (200, format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#)),
         "tools/list" => (
             200,
             format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps"}},{{"name":"refresh_apps"}},{{"name":"start_app"}},{{"name":"stop_app"}},{{"name":"pause_app"}},{{"name":"resume_app"}},{{"name":"kill_app"}},{{"name":"status"}},{{"name":"probe"}}]}}}}"#
+                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
             ),
         ),
         "tools/call" => handle_tool_call(id, body),
@@ -48,6 +60,26 @@ pub fn handle_mcp_request(body: &str) -> (u16, String) {
             ),
         ),
     }
+}
+
+fn tool_ok(id: &str, payload_json: &str) -> (u16, String) {
+    let mut escaped = String::with_capacity(payload_json.len() + 8);
+    for ch in payload_json.chars() {
+        match ch {
+            '"' => escaped.push_str(r#"\""#),
+            '\\' => escaped.push_str(r#"\\"#),
+            '\n' => escaped.push_str(r#"\n"#),
+            '\r' => escaped.push_str(r#"\r"#),
+            '\t' => escaped.push_str(r#"\t"#),
+            c => escaped.push(c),
+        }
+    }
+    (
+        200,
+        format!(
+            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"{escaped}"}}],"isError":false}}}}"#
+        ),
+    )
 }
 
 fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
@@ -62,22 +94,16 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
     match name {
         "probe" => {
             let p = hyperv_mcp_service::probe();
-            (
-                200,
-                format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"healthy":{},"running_apps":{},"refresh_seq":{}}}}}"#,
-                    p.healthy, p.running_apps, p.refresh_seq
-                ),
-            )
+            let payload = format!(
+                r#"{{"healthy":{},"running_apps":{},"refresh_seq":{}}}"#,
+                p.healthy, p.running_apps, p.refresh_seq
+            );
+            tool_ok(id, &payload)
         }
         "refresh_apps" => {
             let seq = hyperv_mcp_service::refresh_apps();
-            (
-                200,
-                format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"refresh_seq":{seq}}}}}"#
-                ),
-            )
+            let payload = format!(r#"{{"refresh_seq":{seq}}}"#);
+            tool_ok(id, &payload)
         }
         "list_apps" => {
             let apps = hyperv_mcp_service::list_apps();
@@ -90,10 +116,8 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
                 items.push_str(&entry.id);
                 items.push('"');
             }
-            (
-                200,
-                format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"apps":[{items}]}}}}"#),
-            )
+            let payload = format!(r#"{{"apps":[{items}]}}"#);
+            tool_ok(id, &payload)
         }
         "status" => {
             let entries = hyperv_mcp_service::status();
@@ -107,10 +131,8 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
                     entry.handle.0, entry.app_id
                 ));
             }
-            (
-                200,
-                format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"running":[{items}]}}}}"#),
-            )
+            let payload = format!(r#"{{"running":[{items}]}}"#);
+            tool_ok(id, &payload)
         }
         "start_app" => {
             let Some(app_id) = extract_json_str(body, "app_id") else {
@@ -135,13 +157,10 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
                 target_window,
             };
             match hyperv_mcp_service::start_app(req) {
-                Ok(handle) => (
-                    200,
-                    format!(
-                        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"handle":{}}}}}"#,
-                        handle.0
-                    ),
-                ),
+                Ok(handle) => {
+                    let payload = format!(r#"{{"handle":{}}}"#, handle.0);
+                    tool_ok(id, &payload)
+                }
                 Err(err) => mcp_error(id, err),
             }
         }
@@ -162,10 +181,7 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
                 _ => hyperv_mcp_service::kill_app(handle),
             };
             match res {
-                Ok(()) => (
-                    200,
-                    format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"ok":true}}}}"#),
-                ),
+                Ok(()) => tool_ok(id, r#"{"ok":true}"#),
                 Err(err) => mcp_error(id, err),
             }
         }
@@ -179,16 +195,16 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
 }
 
 fn mcp_error(id: &str, err: HyperVMcpError) -> (u16, String) {
-    let (code, msg) = match err {
-        HyperVMcpError::NotFound => (-32004, "not found"),
-        HyperVMcpError::NotWired => (-32001, "not wired"),
-        HyperVMcpError::InvalidHandle => (-32602, "invalid handle"),
-        HyperVMcpError::Busy => (-32005, "busy"),
+    let msg = match err {
+        HyperVMcpError::NotFound => "not found",
+        HyperVMcpError::NotWired => "not wired",
+        HyperVMcpError::InvalidHandle => "invalid handle",
+        HyperVMcpError::Busy => "busy",
     };
     (
         200,
         format!(
-            r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":{code},"message":"{msg}"}}}}"#
+            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"{msg}"}}],"isError":true}}}}"#
         ),
     )
 }
@@ -234,6 +250,7 @@ fn extract_json_id(json: &str) -> Option<&str> {
 }
 
 /// Async entry point for the loopback HTTP/MCP service (spawned by `spawn_service`).
+#[trueos_executor::task]
 pub async fn hyperv_mcp_http_task() {
     use alloc::vec::Vec;
     use trueos_time::{Duration, Instant, Timer};
@@ -244,7 +261,7 @@ pub async fn hyperv_mcp_http_task() {
     const POLL_MS: u64 = 5;
     const LISTENER_RETRY_MS: u64 = 250;
 
-    let Some(vnet) = VNet::new_for_device(0) else {
+    let Some(vnet) = VNet::open(0) else {
         crate::log_warn!(
             target: "hyperv_mcp";
             "hyperv_mcp_http: no network device for loopback listener port={}\n",
@@ -266,7 +283,7 @@ pub async fn hyperv_mcp_http_task() {
     loop {
         let now = Instant::now();
         if listener.is_none() && now >= listener_retry {
-            let _ = vnet.open_tcp_listen(LISTEN_PORT);
+            let _ = vnet.submit(api::Command::OpenTcpListen { port: LISTEN_PORT });
             listener_retry = now + Duration::from_millis(LISTENER_RETRY_MS);
         }
 
@@ -275,7 +292,7 @@ pub async fn hyperv_mcp_http_task() {
                 api::Event::Opened { handle, kind } => {
                     if kind == api::SocketKind::Tcp {
                         if listener.is_some() {
-                            let _ = vnet.close(handle);
+                            let _ = vnet.submit(api::Command::Close { handle });
                             continue;
                         }
                         listener = Some(handle);
@@ -310,7 +327,7 @@ pub async fn hyperv_mcp_http_task() {
                     };
                     let rx = &mut sessions[idx].1;
                     if rx.len().saturating_add(data.len()) > RX_BUF_MAX {
-                        let _ = vnet.close(handle);
+                        let _ = vnet.submit(api::Command::Close { handle });
                         sessions.remove(idx);
                         continue;
                     }
@@ -325,6 +342,7 @@ pub async fn hyperv_mcp_http_task() {
                         let (status, json) = handle_mcp_request(body);
                         let reason = match status {
                             200 => "OK",
+                            202 => "Accepted",
                             400 => "Bad Request",
                             404 => "Not Found",
                             _ => "Error",
@@ -334,8 +352,8 @@ pub async fn hyperv_mcp_http_task() {
                             json.len(),
                             json
                         );
-                        let _ = vnet.send_tcp(handle, resp.as_bytes());
-                        let _ = vnet.close(handle);
+                        let _ = vnet.send_tcp_all(handle, resp.as_bytes());
+                        let _ = vnet.submit(api::Command::Close { handle });
                         sessions.remove(idx);
                     }
                 }

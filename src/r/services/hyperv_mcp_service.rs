@@ -245,24 +245,36 @@ pub fn start_app(req: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
 }
 
 fn control_slot(slot: &str, lifetime: u64, action: &str) {
-    let Some(lease) = crate::hv::matrix::app(slot, Some(lifetime)) else {
+    let Some(lease) = crate::hv::matrix::lease_for_app(slot, lifetime) else {
+        crate::log_info!(
+            target: "hyperv_mcp";
+            "hyperv_mcp: {action} slot={slot} lifetime={lifetime} lease=none\n"
+        );
         return;
     };
     let Some(vm) = crate::hv::matrix::vm_for_lease(&lease) else {
+        crate::log_info!(
+            target: "hyperv_mcp";
+            "hyperv_mcp: {action} slot={slot} lifetime={lifetime} vm=none\n"
+        );
         return;
     };
     let res = match action {
-        "stop" => crate::hv::stop_for_matrix_slot(vm, &lease),
-        "pause" => crate::hv::pause_for_matrix_slot(vm, &lease),
-        "resume" => crate::hv::resume_for_matrix_slot(vm, &lease),
-        "kill" => crate::hv::kill_for_matrix_slot(vm, &lease),
+        "stop" => crate::hv::stop_for_matrix_slot(vm, &lease).map_err(|e| alloc::format!("{e:?}")),
+        "pause" => crate::hv::pause_for_matrix_slot(vm, &lease).map_err(|e| alloc::format!("{e:?}")),
+        "resume" => crate::hv::resume_for_matrix_slot(vm, &lease).map_err(|e| alloc::format!("{e:?}")),
+        "kill" => crate::hv::kill_for_matrix_slot(vm, &lease).map_err(|e| alloc::format!("{e:?}")),
         _ => return,
     };
-    if let Err(err) = res {
-        crate::log_warn!(
+    match res {
+        Ok(val) => crate::log_info!(
             target: "hyperv_mcp";
-            "hyperv_mcp: {action} vm{vm} slot={slot} err={err:?}\n"
-        );
+            "hyperv_mcp: {action} vm{vm} slot={slot} ok={val}\n"
+        ),
+        Err(err) => crate::log_warn!(
+            target: "hyperv_mcp";
+            "hyperv_mcp: {action} vm{vm} slot={slot} err={err}\n"
+        ),
     }
 }
 
@@ -295,6 +307,9 @@ pub fn resume_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
 }
 
 /// Stop a running app handle gracefully and release its slot (`stop`).
+///
+/// Escalates to `kill_for_matrix_slot` if the graceful stop request does not
+/// cleanly tear down the slot (e.g. a buildin whose UI4 window stays open).
 pub fn stop_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
     let entry = {
         let mut state = STATE.lock();
@@ -304,6 +319,9 @@ pub fn stop_app(handle: AppHandle) -> Result<(), HyperVMcpError> {
         state.running.remove(pos)
     };
     control_slot(&entry.slot, entry.lifetime, "stop");
+    if crate::hv::matrix::lease_for_app(&entry.slot, entry.lifetime).is_some() {
+        control_slot(&entry.slot, entry.lifetime, "kill");
+    }
     Ok(())
 }
 

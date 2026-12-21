@@ -23,6 +23,13 @@ struct Entry {
 }
 static APPS: spin::Mutex<Vec<Entry>> = spin::Mutex::new(Vec::new());
 
+pub(crate) fn lease_for_app(slot: &str, lifetime: u64) -> Option<MatrixSlotLease> {
+    APPS.lock()
+        .iter()
+        .find(|entry| entry.receipt.slot == slot && entry.receipt.lifetime == lifetime)
+        .map(|entry| entry.lease.clone())
+}
+
 struct Attachment;
 impl MatrixSlotAttachment for Attachment {
     fn on_matrix_slot_freed(&self, lease: &MatrixSlotLease) {
