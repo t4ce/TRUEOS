@@ -7,6 +7,7 @@ mod designware_i2c;
 mod hid_touchpad;
 mod i2c_hid;
 pub(crate) mod i2c_touchpad;
+pub(crate) mod hyperv_mcp_cabi;
 mod intel_gpio;
 mod intel_i2c;
 
