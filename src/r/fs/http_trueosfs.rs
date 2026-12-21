@@ -5,7 +5,8 @@ use alloc::{format, string::String, string::ToString, vec::Vec};
 
 use trueos_time::{Duration as EmbassyDuration, Timer};
 
-use v::vhttp_srv;
+#[path = "vhttp_srv.rs"]
+mod vhttp_srv;
 use v::vnet as api;
 
 use crate::disc::block::DeviceHandle;

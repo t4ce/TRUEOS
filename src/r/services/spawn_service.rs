@@ -39,7 +39,6 @@ define_started_flags!(
     TPM_SERVICE_STARTED,
     CODEX_PROGRESS_STARTED,
     BLUEPRINT_ASYNC_FS_SERVICE_STARTED,
-    BLUEPRINT_HTTP_REQUEST_SERVICE_STARTED,
     TRUEOSFS_REQUEST_BROKER_STARTED,
     DNS_REQUEST_BROKER_STARTED,
     BLOCKING_JOB_DISPATCHER_STARTED,
@@ -279,10 +278,6 @@ fn spawn_job_runner(spawner: Spawner) -> SpawnAttempt {
 
 fn spawn_blueprint_async_fs_service(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_spawner| crate::r::io::async_fs_cabi::service_task())
-}
-
-fn spawn_blueprint_http_request_service(spawner: Spawner) -> SpawnAttempt {
-    spawn_local(spawner, |_spawner| crate::r::net::http_request_cabi::service_task())
 }
 
 fn spawn_trueosfs_request_broker(spawner: Spawner) -> SpawnAttempt {
@@ -1068,11 +1063,6 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
         0,
         &BLUEPRINT_ASYNC_FS_SERVICE_STARTED,
         spawn_blueprint_async_fs_service,
-    ),
-    TaskSpec::enabled(
-        "blueprint-http-request-service", 0,
-        &BLUEPRINT_HTTP_REQUEST_SERVICE_STARTED,
-        spawn_blueprint_http_request_service,
     ),
     // BSP half of the synchronous-kfs compatibility bridge. It must remain a
     // local BSP task because TRUEOSFS/block futures are intentionally non-Send.
