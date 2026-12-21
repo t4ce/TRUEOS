@@ -14,7 +14,7 @@
         "LOG_FLAG_QUERY_ENABLED ORed into the level queries filtering with an empty message:1 enabled,0 disabled,negative unsupported/error. LOG_LEVEL_ONCE carries no stable guest callsite identity.",
         "trueos_cabi_write uses stream1 stdout and2 stderr, accepting already prepared bytes. Use terminal.prm for screen drawing. A small local Odin formatting module is needed for dynamic numbers, floats, padding or interpolation; logging does not provide that formatting."
       ],
-      "sources": ["src/r/io/fs_cabi.rs", "crates/trueos-v/src/vsys.rs"]
+      "sources": ["src/r/io/fs_cabi.rs", "../TRUEOS-V/src/vsys.rs"]
     },
     "terminal": {
       "notes": [
@@ -24,7 +24,7 @@
         "terminal_surface_snapshot_v1 returns generation,columns,rows together. Redraw when dimensions OR generation changes, including same-size reconnect. shell_attached_read_byte returns 0..255 or -1 when no byte is available; it is not a Crossterm event. Parse UTF-8, escape sequences, mouse and paste reports locally. shell_attached_write can write only a prefix; loop until complete and handle zero progress.",
         "ANSI alternate screen, cursor, color and mouse modes travel over the attached byte stream. Kernel-managed terminal handoff replaces Unix termios for direct C ABI users. Rust Crossterm is a client wrapper and is not importable by Odin. poll_once/sleep_ms avoid busy spinning. Keep structured logs off the terminal byte stream."
       ],
-      "sources": ["src/r/io/fs_cabi.rs", "crates/trueos-v/src/vshell.rs", "src/r/io/launch_request.rs"]
+      "sources": ["src/r/io/fs_cabi.rs", "../TRUEOS-V/src/vshell.rs", "src/r/io/launch_request.rs"]
     },
     "filesystem": {
       "notes": [
@@ -32,7 +32,7 @@
         "After ready, obtain result_len and copy with result_read(id,offset,out,cap), advancing by the returned byte count. Result layouts are operation-specific: typed metadata and directory data are not arbitrary Rust structs. Copy results before discard. Discard every operation exactly once, including failure paths.",
         "Writes use write_begin, offset-based write_chunk, then write_commit. Commit submission alone is not durable completion: poll status until ready before claiming success. Content types, checked identities and flags belong to their documented operation-specific contracts. Rust async_fs::block_on is a Rust helper around this protocol, not an exported C function."
       ],
-      "sources": ["crates/trueos-v/src/vfs_async.rs", "src/r/io/async_fs_cabi.rs", "src/hv/blueprint/prebind.rs"]
+      "sources": ["../TRUEOS-V/src/vfs_async.rs", "src/r/io/async_fs_cabi.rs", "src/hv/blueprint/prebind.rs"]
     },
     "lifecycle": {
       "notes": [
@@ -45,20 +45,20 @@
       "notes": [
         "Allocation, buffer ownership and cleanup remain explicit across the ABI. Pass live, properly aligned buffers of the specified size; never pass Rust Vec/String/fmt::Arguments layouts through a C function. Allocations returned by the TRUEOS allocator must use its matching realloc/free contract. Handles and guest pointers are not GPU virtual addresses."
       ],
-      "sources": ["crates/trueos-v/src/bp_abi.rs"]
+      "sources": ["../TRUEOS-V/src/bp_abi.rs"]
     },
     "graphics": {
       "notes": [
         "UI4 resources are owner-scoped. Distinguish CPU pixel writes, retained sprite resources and GPU surfaces. A successful GPU submission is not a completed/published frame; preserve the documented frame/release lifecycle and handle busy responses without overwriting in-flight resources.",
         "Odin SON uses the single intel_xelp backend. --gpu-xelp emits complete SIMD8 kernels; --gpu-pixel and --gpu-poc are aliases. The current TRUEOS framebuffer wrapper accepts 2..8 f32 arguments and one f32 result, with no helper procedures or global uniforms. The standalone backend has broader integer/builtin/uniform/store support; that does not broaden the framebuffer ABI. The driver validates instruction/register admission on upload. Native compute requires odin-native-gpgpu in the running kernel."
       ],
-      "sources": ["src/ui4/blueprint_ui4/native_compute_api.rs", "crates/trueos-v/src/vgpu.rs"]
+      "sources": ["src/ui4/blueprint_ui4/native_compute_api.rs", "../TRUEOS-V/src/vgpu.rs"]
     },
     "services": {
       "notes": [
         "These are additional Blueprint service declarations. Consult attached rustdoc notes and the matching platform version for operation-specific contracts. Their presence in the declaration crate is not evidence every kernel enables the service."
       ],
-      "sources": ["crates/trueos-v/src/bp_abi.rs", "src/hv/blueprint/prebind.rs"]
+      "sources": ["../TRUEOS-V/src/bp_abi.rs", "src/hv/blueprint/prebind.rs"]
     }
   }
 }

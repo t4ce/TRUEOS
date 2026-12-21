@@ -23,15 +23,16 @@ def digest(data: bytes) -> str:
 
 def source_files() -> list[Path]:
     rules = json.loads(RULES.read_text())
-    paths = {TOOL, RULES, ROOT / 'Cargo.lock', ROOT / 'crates/trueos-v/Cargo.toml'}
-    paths.update((ROOT / 'crates/trueos-v/src').rglob('*.rs'))
+    v_root = ROOT.parent / 'TRUEOS-V'
+    paths = {TOOL, RULES, ROOT / 'Cargo.lock', v_root / 'Cargo.toml'}
+    paths.update((v_root / 'src').rglob('*.rs'))
     for topic in rules['topics'].values():
-        paths.update(ROOT / name for name in topic['sources'])
+        paths.update((ROOT / name).resolve() for name in topic['sources'])
     return sorted(paths)
 
 
 def provenance() -> dict:
-    files = {p.relative_to(ROOT).as_posix(): digest(p.read_bytes()) for p in source_files()}
+    files = {p.relative_to(ROOT.parent).as_posix(): digest(p.read_bytes()) for p in source_files()}
     return {'sha256': digest(json.dumps(files, sort_keys=True).encode()), 'files': files}
 
 
@@ -240,7 +241,7 @@ def main() -> None:
         document = json.loads(args.rustdoc_json.read_bytes())
     else:
         build_dir = ROOT / 'tgt/api-prm-rustdoc'
-        command = ['cargo', 'rustdoc', '--locked', '-p', 'v', '--lib', '--target', 'x86_64-unknown-linux-gnu', '--target-dir', str(build_dir), '--', '-Z', 'unstable-options', '--output-format', 'json']
+        command = ['cargo', 'rustdoc', '--manifest-path', str(ROOT.parent / 'TRUEOS-V/Cargo.toml'), '--lib', '--target', 'x86_64-unknown-linux-gnu', '--target-dir', str(build_dir), '--', '-Z', 'unstable-options', '--output-format', 'json']
         subprocess.run(command, cwd=ROOT, check=True, env={k: v for k, v in os.environ.items() if k not in ('RUSTFLAGS', 'RUSTDOCFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_TARGET_DIR')})
         document = json.loads((build_dir / 'x86_64-unknown-linux-gnu/doc/v.json').read_bytes())
     if stamp != provenance():

@@ -141,7 +141,7 @@ fn generate_development_ssh_identity(manifest_dir: &Path) -> std::io::Result<()>
 }
 
 fn generate_portal_imports(manifest_dir: &Path) -> Result<(), String> {
-    let bp_abi_path = manifest_dir.join("crates/trueos-v/src/bp_abi.rs");
+    let bp_abi_path = manifest_dir.join("../TRUEOS-V/src/bp_abi.rs");
     println!("cargo:rerun-if-changed={}", bp_abi_path.display());
     let lock_path = manifest_dir.join(PORTAL_CABI_LOCK_PATH);
     println!("cargo:rerun-if-changed={}", lock_path.display());
