@@ -268,5 +268,6 @@ fn record_local_delivery_and_eoi() {
 }
 
 extern "x86-interrupt" fn lifecycle_kick_isr(_stack_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     record_local_delivery_and_eoi();
 }

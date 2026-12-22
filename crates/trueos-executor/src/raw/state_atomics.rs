@@ -71,6 +71,12 @@ impl State {
         self.state.fetch_and(!STATE_SPAWNED, Ordering::AcqRel);
     }
 
+    /// Return whether the task currently has `STATE_SPAWNED` set.
+    #[inline(always)]
+    pub fn is_spawned(&self) -> bool {
+        self.state.load(Ordering::Acquire) & STATE_SPAWNED != 0
+    }
+
     /// Mark the task as run-queued if it's spawned and isn't already run-queued. Run the given
     /// function if the task was successfully marked.
     #[inline(always)]

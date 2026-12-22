@@ -43,46 +43,23 @@ unsafe impl Linked<Links<TaskHeader>> for TaskHeader {
     }
 }
 
-/// Atomic task queue using a very, very simple lock-free linked-list queue:
+/// Remote/ISR atomic ingress stack (lives on `RemoteIngress` cache line).
 ///
-/// To enqueue a task, task.next is set to the old head, and head is atomically set to task.
-///
-/// Dequeuing is done in batches: the queue is emptied by atomically replacing head with
-/// null. Then the batch is iterated following the next pointers until null is reached.
-///
-/// Note that batches will be iterated in the reverse order as they were enqueued. This is OK
-/// for our purposes: it can't create fairness problems since the next batch won't run until the
-/// current batch is completely processed, so even if a task enqueues itself instantly (for example
-/// by waking its own waker) can't prevent other tasks from running.
-pub(crate) struct RunQueue {
+/// Remote APs and interrupt handlers push here using lock-free atomic CAS,
+/// while the owning AP drains batches in O(1) when non-empty.
+pub(crate) struct RemoteRunQueue {
     stack: TransferStack<TaskHeader>,
-    pending: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
-    local_next: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
 }
 
-impl RunQueue {
+impl RemoteRunQueue {
     pub const fn new() -> Self {
         Self {
             stack: TransferStack::new(),
-            pending: SyncUnsafeCell::new(cordyceps::Stack::new()),
-            local_next: SyncUnsafeCell::new(cordyceps::Stack::new()),
         }
     }
 
     #[inline(always)]
-    #[allow(dead_code)]
-    pub(crate) unsafe fn local_push_next(&self, task: TaskRef) {
-        (*self.local_next.as_ptr()).push(task);
-    }
-
-    #[inline(always)]
-    #[allow(dead_code)]
-    pub(crate) fn local_is_empty(&self) -> bool {
-        unsafe { (*self.local_next.as_ptr()).is_empty() && (*self.pending.as_ptr()).is_empty() }
-    }
-
-    #[inline(always)]
-    fn take_remote_if_nonempty(&self) -> cordyceps::Stack<TaskHeader> {
+    pub(crate) fn take_if_nonempty(&self) -> cordyceps::Stack<TaskHeader> {
         #[cfg(target_has_atomic = "ptr")]
         if self.stack.is_empty() {
             return cordyceps::Stack::new();
@@ -90,7 +67,7 @@ impl RunQueue {
         self.stack.take_all()
     }
 
-    /// Enqueues an item. Returns true if the queue was empty.
+    /// Enqueues an item into the atomic remote stack. Returns true if it was previously empty.
     ///
     /// # Safety
     ///
@@ -103,20 +80,68 @@ impl RunQueue {
             _tok,
         )
     }
+}
 
-    /// # Standard atomic runqueue
+/// Owner-exclusive non-atomic run queue state (lives on `OwnerHot` cache line).
+///
+/// `pending` and `staged` hold the currently draining batch across bounded
+/// `dequeue_budget` passes without touching `RemoteIngress` or executing any
+/// atomic RMWs. `local_next` receives same-AP non-ISR wakes produced while
+/// `poll` / `poll_budget` is on the stack, isolated from the in-progress pass
+/// so self-yielding tasks neither re-run in the same pass nor starve `remote`.
+pub(crate) struct LocalRunQueue {
+    pending: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
+    staged: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
+    local_next: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
+}
+
+impl LocalRunQueue {
+    pub const fn new() -> Self {
+        Self {
+            pending: SyncUnsafeCell::new(cordyceps::Stack::new()),
+            staged: SyncUnsafeCell::new(cordyceps::Stack::new()),
+            local_next: SyncUnsafeCell::new(cordyceps::Stack::new()),
+        }
+    }
+
+    /// Push a same-AP non-ISR wake onto `local_next` with zero atomics.
     ///
-    /// Empty the queue, then call `on_task` for each task that was in the queue.
-    /// NOTE: It is OK for `on_task` to enqueue more tasks. In this case they're left in the queue
-    /// and will be processed by the *next* call to `dequeue_all`, *not* the current one.
+    /// # Safety
+    ///
+    /// Caller must be executing inside `poll` / `poll_budget` on the owning AP
+    /// outside of any ISR, and `task` must not already be enqueued in any queue.
+    #[inline(always)]
+    #[cfg_attr(not(feature = "platform-spin"), allow(dead_code))]
+    pub(crate) unsafe fn push_next(&self, task: TaskRef) {
+        (*self.local_next.as_ptr()).push(task);
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_empty(&self) -> bool {
+        unsafe {
+            (*self.local_next.as_ptr()).is_empty()
+                && (*self.pending.as_ptr()).is_empty()
+                && (*self.staged.as_ptr()).is_empty()
+        }
+    }
+
+    /// # Standard runqueue
+    ///
+    /// Snapshot all currently queued local and remote batches once, then call
+    /// `on_task` for each task. Tasks woken during `on_task` land in `local_next`
+    /// or `remote` and wait for the next `dequeue_all` / `dequeue_budget` pass.
     #[cfg(not(any(feature = "scheduler-priority", feature = "scheduler-deadline")))]
-    pub(crate) fn dequeue_all(&self, on_task: impl Fn(TaskRef)) {
-        // Snapshot any leftover budgeted items, same-AP next batch, and remote batch once.
+    pub(crate) fn dequeue_all(&self, remote: &RemoteRunQueue, on_task: impl Fn(TaskRef)) {
         let pending = unsafe { (*self.pending.as_ptr()).take_all() };
+        let staged = unsafe { (*self.staged.as_ptr()).take_all() };
         let local_next = unsafe { (*self.local_next.as_ptr()).take_all() };
-        let taken = self.take_remote_if_nonempty();
+        let taken = remote.take_if_nonempty();
 
         for taskref in pending {
+            run_dequeue(&taskref);
+            on_task(taskref);
+        }
+        for taskref in staged {
             run_dequeue(&taskref);
             on_task(taskref);
         }
@@ -132,61 +157,73 @@ impl RunQueue {
 
     /// Empty up to `limit` tasks from the queue and call `on_task` for each one.
     ///
-    /// Tasks beyond the budget stay queued locally in `pending` with zero requeue atomics.
+    /// Snapshots `local_next` before polling any task in this pass and drains
+    /// `remote` at most once per batch, guaranteeing zero requeue atomics, at
+    /// most one poll per self-yielding task per pass, and zero `remote`
+    /// starvation even under `poll_budget(1)`.
     #[cfg(not(any(feature = "scheduler-priority", feature = "scheduler-deadline")))]
-    pub(crate) fn dequeue_budget(&self, limit: usize, on_task: impl Fn(TaskRef)) -> usize {
+    pub(crate) fn dequeue_budget(
+        &self,
+        remote: &RemoteRunQueue,
+        limit: usize,
+        on_task: impl Fn(TaskRef),
+    ) -> usize {
         if limit == 0 {
             return 0;
         }
 
         let mut pending = unsafe { (*self.pending.as_ptr()).take_all() };
+        let mut staged = unsafe { (*self.staged.as_ptr()).take_all() };
+        let mut drained_remote = false;
+
+        if pending.is_empty() {
+            if !staged.is_empty() {
+                pending = staged;
+                staged = unsafe { (*self.local_next.as_ptr()).take_all() };
+            } else {
+                pending = unsafe { (*self.local_next.as_ptr()).take_all() };
+                staged = remote.take_if_nonempty();
+                drained_remote = true;
+            }
+        } else if staged.is_empty() {
+            staged = unsafe { (*self.local_next.as_ptr()).take_all() };
+        }
+
         let mut dequeued = 0;
         while dequeued < limit {
-            let taskref = match pending.pop() {
-                Some(taskref) => taskref,
-                None => {
-                    let next_local = unsafe { (*self.local_next.as_ptr()).take_all() };
-                    let taken = if !next_local.is_empty() {
-                        next_local
-                    } else {
-                        self.take_remote_if_nonempty()
-                    };
-                    if taken.is_empty() {
-                        break;
-                    }
-                    pending = taken;
-                    match pending.pop() {
-                        Some(taskref) => taskref,
-                        None => break,
-                    }
-                }
+            let taskref = if let Some(taskref) = pending.pop() {
+                taskref
+            } else if let Some(taskref) = staged.pop() {
+                pending = staged;
+                staged = cordyceps::Stack::new();
+                taskref
+            } else if !drained_remote {
+                drained_remote = true;
+                pending = remote.take_if_nonempty();
+                let Some(taskref) = pending.pop() else {
+                    break;
+                };
+                taskref
+            } else {
+                break;
             };
+
             run_dequeue(&taskref);
             on_task(taskref);
             dequeued += 1;
         }
-        unsafe { self.pending.set(pending) };
+
+        unsafe {
+            self.pending.set(pending);
+            self.staged.set(staged);
+        }
         dequeued
     }
 
     /// # Earliest Deadline First Scheduler
-    ///
-    /// This algorithm will loop until all enqueued tasks are processed.
-    ///
-    /// Before polling a task, all currently enqueued tasks will be popped from the
-    /// runqueue, and will be added to the working `sorted` list, a linked-list that
-    /// sorts tasks by their deadline, with nearest deadline items in the front, and
-    /// furthest deadline items in the back.
-    ///
-    /// After popping and sorting all pending tasks, the SOONEST task will be popped
-    /// from the front of the queue, and polled by calling `on_task` on it.
-    ///
-    /// This process will repeat until the local `sorted` queue AND the global
-    /// runqueue are both empty, at which point this function will return.
     #[cfg(any(feature = "scheduler-priority", feature = "scheduler-deadline"))]
-    pub(crate) fn dequeue_all(&self, on_task: impl Fn(TaskRef)) {
+    pub(crate) fn dequeue_all(&self, remote: &RemoteRunQueue, on_task: impl Fn(TaskRef)) {
         let mut sorted = SortedList::<TaskHeader>::new_with_cmp(|lhs, rhs| {
-            // compare by priority first
             #[cfg(feature = "scheduler-priority")]
             {
                 let lp = lhs.metadata.priority();
@@ -195,7 +232,6 @@ impl RunQueue {
                     return lp.cmp(&rp).reverse();
                 }
             }
-            // compare deadlines in case of tie.
             #[cfg(feature = "scheduler-deadline")]
             {
                 let ld = lhs.metadata.deadline();
@@ -207,34 +243,30 @@ impl RunQueue {
             core::cmp::Ordering::Equal
         });
 
+        sorted.extend(unsafe { (*self.pending.as_ptr()).take_all() });
+        sorted.extend(unsafe { (*self.staged.as_ptr()).take_all() });
+
         loop {
-            // For each loop, grab any newly pended items
-            let taken = self.stack.take_all();
+            sorted.extend(unsafe { (*self.local_next.as_ptr()).take_all() });
+            sorted.extend(remote.take_if_nonempty());
 
-            // Sort these into the list - this is potentially expensive! We do an
-            // insertion sort of new items, which iterates the linked list.
-            //
-            // Something on the order of `O(n * m)`, where `n` is the number
-            // of new tasks, and `m` is the number of already pending tasks.
-            sorted.extend(taken);
-
-            // Pop the task with the SOONEST deadline. If there are no tasks
-            // pending, then we are done.
             let Some(taskref) = sorted.pop_front() else {
                 return;
             };
 
-            // We got one task, mark it as dequeued, and process the task.
             run_dequeue(&taskref);
             on_task(taskref);
         }
     }
 
     /// Empty up to `limit` tasks from the queue and call `on_task` for each one.
-    ///
-    /// Tasks beyond the budget stay queued for a later poll pass.
     #[cfg(any(feature = "scheduler-priority", feature = "scheduler-deadline"))]
-    pub(crate) fn dequeue_budget(&self, limit: usize, on_task: impl Fn(TaskRef)) -> usize {
+    pub(crate) fn dequeue_budget(
+        &self,
+        remote: &RemoteRunQueue,
+        limit: usize,
+        on_task: impl Fn(TaskRef),
+    ) -> usize {
         if limit == 0 {
             return 0;
         }
@@ -260,45 +292,27 @@ impl RunQueue {
             core::cmp::Ordering::Equal
         });
 
-        loop {
-            let taken = self.stack.take_all();
-            sorted.extend(taken);
+        sorted.extend(unsafe { (*self.pending.as_ptr()).take_all() });
+        sorted.extend(unsafe { (*self.staged.as_ptr()).take_all() });
+        sorted.extend(unsafe { (*self.local_next.as_ptr()).take_all() });
+        sorted.extend(remote.take_if_nonempty());
 
+        while dequeued < limit {
             let Some(taskref) = sorted.pop_front() else {
                 return dequeued;
             };
-
-            if dequeued == limit {
-                self.requeue_unpolled(taskref);
-                while let Some(taskref) = sorted.pop_front() {
-                    self.requeue_unpolled(taskref);
-                }
-                return dequeued;
-            }
 
             run_dequeue(&taskref);
             on_task(taskref);
             dequeued += 1;
         }
-    }
 
-    #[cfg(all(
-        target_has_atomic = "ptr",
-        any(feature = "scheduler-priority", feature = "scheduler-deadline")
-    ))]
-    fn requeue_unpolled(&self, task: TaskRef) {
-        self.stack.push(task);
-    }
-
-    #[cfg(all(
-        not(target_has_atomic = "ptr"),
-        any(feature = "scheduler-priority", feature = "scheduler-deadline")
-    ))]
-    fn requeue_unpolled(&self, task: TaskRef) {
-        critical_section::with(|cs| {
-            let inner = unsafe { &mut *self.stack.inner.borrow(cs).get() };
-            inner.push(task);
-        })
+        let mut pending = cordyceps::Stack::new();
+        while let Some(taskref) = sorted.pop_front() {
+            pending.push(taskref);
+        }
+        unsafe { self.pending.set(pending) };
+        dequeued
     }
 }
 

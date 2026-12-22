@@ -1,5 +1,5 @@
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering, compiler_fence};
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -33,6 +33,8 @@ pub struct PerCpu {
     cpu_index: u32,
     executor: *mut RawExecutor,
     executor_polling: AtomicBool,
+    isr_depth: AtomicUsize,
+    active_executor: AtomicUsize,
 }
 
 impl PerCpu {
@@ -75,6 +77,82 @@ impl PerCpu {
     #[inline(always)]
     pub fn is_executor_polling(&self) -> bool {
         self.executor_polling.load(Ordering::Acquire)
+    }
+}
+
+/// RAII guard marking hardware ISR execution on the current CPU so the
+/// executor's non-atomic local wake fast path falls back to remote atomic
+/// ingress whenever an interrupt preempts an active poll pass.
+pub struct IsrGuard(*mut PerCpu);
+
+impl Drop for IsrGuard {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                compiler_fence(Ordering::SeqCst);
+                let depth = (*self.0).isr_depth.load(Ordering::Relaxed);
+                (*self.0)
+                    .isr_depth
+                    .store(depth.saturating_sub(1), Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+pub fn enter_isr() -> IsrGuard {
+    let ptr = this_cpu_ptr();
+    if !ptr.is_null() {
+        unsafe {
+            let depth = (*ptr).isr_depth.load(Ordering::Relaxed);
+            (*ptr)
+                .isr_depth
+                .store(depth.wrapping_add(1), Ordering::Relaxed);
+            compiler_fence(Ordering::SeqCst);
+        }
+    }
+    IsrGuard(ptr)
+}
+
+#[unsafe(export_name = "__trueos_executor_enter_poll")]
+#[inline]
+pub extern "Rust" fn trueos_executor_enter_poll(exec: *const ()) -> *const () {
+    let ptr = this_cpu_ptr();
+    if ptr.is_null() {
+        return core::ptr::null();
+    }
+    unsafe {
+        let prev = (*ptr).active_executor.load(Ordering::Relaxed);
+        (*ptr).active_executor.store(exec as usize, Ordering::Relaxed);
+        compiler_fence(Ordering::AcqRel);
+        prev as *const ()
+    }
+}
+
+#[unsafe(export_name = "__trueos_executor_leave_poll")]
+#[inline]
+pub extern "Rust" fn trueos_executor_leave_poll(prev: *const ()) {
+    let ptr = this_cpu_ptr();
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        compiler_fence(Ordering::AcqRel);
+        (*ptr).active_executor.store(prev as usize, Ordering::Relaxed);
+    }
+}
+
+#[unsafe(export_name = "__trueos_executor_is_current_non_isr")]
+#[inline]
+pub extern "Rust" fn trueos_executor_is_current_non_isr(exec: *const ()) -> bool {
+    let ptr = this_cpu_ptr();
+    if ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        (*ptr).isr_depth.load(Ordering::Relaxed) == 0
+            && (*ptr).active_executor.load(Ordering::Relaxed) == exec as usize
     }
 }
 
@@ -189,6 +267,8 @@ fn init_with(lapic_id: u32, cpu_index: u32, _tag: &str) {
         cpu_index,
         executor: core::ptr::null_mut(),
         executor_polling: AtomicBool::new(false),
+        isr_depth: AtomicUsize::new(0),
+        active_executor: AtomicUsize::new(0),
     });
 
     let ptr: *mut PerCpu = &mut *percpu;

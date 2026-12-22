@@ -142,6 +142,7 @@ pub(crate) fn local_eoi() {
 
 #[allow(non_snake_case)]
 extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     crate::r::progress_probe::ipi_received(crate::percpu::current_slot_via_cpuid());
     REMOTE_WORK_WAKE_INTERRUPTS.fetch_add(1, Ordering::AcqRel);
     local_eoi();
@@ -149,5 +150,6 @@ extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame
 
 #[allow(non_snake_case)]
 extern "x86-interrupt" fn ap_spurious_isr(_stack_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     AP_SPURIOUS_INTERRUPTS.fetch_add(1, Ordering::AcqRel);
 }

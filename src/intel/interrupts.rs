@@ -488,6 +488,7 @@ pub(crate) fn snapshot() -> Snapshot {
 }
 
 extern "x86-interrupt" fn graphics_isr(_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     HANDLERS.fetch_add(1, Ordering::SeqCst);
     let base = MMIO_BASE.load(Ordering::Acquire);
     if base != 0

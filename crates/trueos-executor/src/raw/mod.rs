@@ -26,7 +26,6 @@ use core::marker::PhantomData;
 use core::mem;
 use core::pin::Pin;
 use core::ptr::NonNull;
-use core::ptr::null_mut;
 use core::sync::atomic::AtomicPtr;
 use core::sync::atomic::AtomicU64;
 use core::sync::atomic::AtomicUsize;
@@ -37,13 +36,20 @@ use core::task::{Context, Poll, Waker};
 pub(crate) use deadline::Deadline;
 use embassy_executor_timer_queue::TimerQueueItem;
 
-use self::run_queue::{RunQueue, RunQueueItem};
+use self::run_queue::{LocalRunQueue, RemoteRunQueue, RunQueueItem};
 use self::state::State;
 use self::util::{SyncUnsafeCell, UninitCell};
 pub use self::waker::task_from_waker;
 use self::waker::try_task_from_waker;
 use super::SpawnToken;
 use crate::{Metadata, SpawnError};
+
+#[cfg(feature = "platform-spin")]
+unsafe extern "Rust" {
+    fn __trueos_executor_enter_poll(exec: *const ()) -> *const ();
+    fn __trueos_executor_leave_poll(prev: *const ());
+    fn __trueos_executor_is_current_non_isr(exec: *const ()) -> bool;
+}
 
 #[cfg(feature = "trueos-task-profile")]
 unsafe extern "Rust" {
@@ -482,7 +488,7 @@ unsafe fn finish_ready_task(p: TaskRef) {
 
 #[repr(C, align(64))]
 struct RemoteIngress {
-    run_queue: RunQueue,
+    run_queue: RemoteRunQueue,
     pender: Pender,
     enqueued_tasks: AtomicUsize,
     spawned_tasks: AtomicUsize,
@@ -491,7 +497,9 @@ struct RemoteIngress {
 
 #[repr(C, align(64))]
 struct OwnerHot {
+    local_queue: LocalRunQueue,
     active_task: AtomicUsize,
+    local_enqueued_tasks: AtomicUsize,
     dequeued_tasks: AtomicUsize,
     pending_migration_target: SyncUnsafeCell<usize>,
     poll_limit_tasks: AtomicUsize,
@@ -504,10 +512,45 @@ pub(crate) struct SyncExecutor {
 }
 
 const _: () = {
-    assert!(core::mem::offset_of!(SyncExecutor, owner) >= 64);
+    assert!(core::mem::offset_of!(SyncExecutor, owner) == 64);
+    assert!(core::mem::size_of::<SyncExecutor>() == 128);
     assert!(core::mem::offset_of!(TaskHeader, poll_fn) < 32);
     assert!(core::mem::align_of::<TaskHeader>() >= 8);
 };
+
+struct PollScopeGuard<'a> {
+    executor: &'a SyncExecutor,
+    #[cfg(feature = "platform-spin")]
+    prev_active: *const (),
+}
+
+impl<'a> PollScopeGuard<'a> {
+    #[inline(always)]
+    fn enter(executor: &'a SyncExecutor) -> Self {
+        #[cfg(feature = "platform-spin")]
+        let prev_active = unsafe {
+            __trueos_executor_enter_poll((executor as *const SyncExecutor).cast())
+        };
+        Self {
+            executor,
+            #[cfg(feature = "platform-spin")]
+            prev_active,
+        }
+    }
+}
+
+impl Drop for PollScopeGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        #[cfg(feature = "platform-spin")]
+        unsafe {
+            __trueos_executor_leave_poll(self.prev_active);
+        }
+        if !self.executor.owner.local_queue.is_empty() {
+            self.executor.remote.pender.pend();
+        }
+    }
+}
 
 /// Result counters from a bounded executor poll pass.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -531,14 +574,16 @@ impl SyncExecutor {
     pub(crate) fn new(pender: Pender) -> Self {
         Self {
             remote: RemoteIngress {
-                run_queue: RunQueue::new(),
+                run_queue: RemoteRunQueue::new(),
                 pender,
                 enqueued_tasks: AtomicUsize::new(0),
                 spawned_tasks: AtomicUsize::new(0),
                 timer_slack_ticks: AtomicU64::new(0),
             },
             owner: OwnerHot {
+                local_queue: LocalRunQueue::new(),
                 active_task: AtomicUsize::new(0),
+                local_enqueued_tasks: AtomicUsize::new(0),
                 dequeued_tasks: AtomicUsize::new(0),
                 pending_migration_target: SyncUnsafeCell::new(0),
                 poll_limit_tasks: AtomicUsize::new(0),
@@ -546,12 +591,37 @@ impl SyncExecutor {
         }
     }
 
-    #[inline]
-    fn note_task_queued(&self) {
+    #[inline(always)]
+    fn is_current_polling_non_isr(&self) -> bool {
+        #[cfg(feature = "platform-spin")]
+        {
+            unsafe { __trueos_executor_is_current_non_isr((self as *const Self).cast()) }
+        }
+        #[cfg(not(feature = "platform-spin"))]
+        {
+            false
+        }
+    }
+
+    #[inline(always)]
+    fn note_task_queued_remote(&self) {
         self.remote.enqueued_tasks.fetch_add(1, Ordering::Release);
     }
 
-    #[inline]
+    #[inline(always)]
+    #[cfg_attr(not(feature = "platform-spin"), allow(dead_code))]
+    fn note_task_queued_local(&self) {
+        let next = self
+            .owner
+            .local_enqueued_tasks
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
+        self.owner
+            .local_enqueued_tasks
+            .store(next, Ordering::Release);
+    }
+
+    #[inline(always)]
     fn note_task_dequeued(&self) {
         let next = self
             .owner
@@ -572,7 +642,13 @@ impl SyncExecutor {
         #[cfg(feature = "_any_trace")]
         trace::task_ready_begin(self, &task);
 
-        self.note_task_queued();
+        if self.is_current_polling_non_isr() {
+            self.note_task_queued_local();
+            self.owner.local_queue.push_next(task);
+            return;
+        }
+
+        self.note_task_queued_remote();
         if self.remote.run_queue.enqueue(task, l) {
             self.remote.pender.pend();
         }
@@ -608,9 +684,14 @@ impl SyncExecutor {
         #[cfg(feature = "_any_trace")]
         trace::poll_start(self);
 
-        self.remote.run_queue.dequeue_all(|p| {
-            unsafe { self.poll_task(p) };
-        });
+        {
+            let _guard = PollScopeGuard::enter(self);
+            self.owner
+                .local_queue
+                .dequeue_all(&self.remote.run_queue, |p| {
+                    unsafe { self.poll_task(p) };
+                });
+        }
 
         #[cfg(feature = "_any_trace")]
         trace::executor_idle(self)
@@ -624,9 +705,14 @@ impl SyncExecutor {
         trace::poll_start(self);
 
         let max_tasks = self.effective_poll_budget(max_tasks);
-        let polled_tasks = self.remote.run_queue.dequeue_budget(max_tasks, |p| {
-            unsafe { self.poll_task(p) };
-        });
+        let polled_tasks = {
+            let _guard = PollScopeGuard::enter(self);
+            self.owner
+                .local_queue
+                .dequeue_budget(&self.remote.run_queue, max_tasks, |p| {
+                    unsafe { self.poll_task(p) };
+                })
+        };
 
         #[cfg(feature = "_any_trace")]
         trace::executor_idle(self);
@@ -686,6 +772,13 @@ impl SyncExecutor {
     fn finish_task_migration_cold(&'static self, task: TaskRef, target: *mut SyncExecutor) {
         unsafe { self.owner.pending_migration_target.set(0) };
         let header = task.header();
+        if !header.state.is_spawned() {
+            // Task exited in the same poll (e.g. another branch of a select! won)
+            // after MigrateCurrentTask reserved STATE_RUN_QUEUED. Clear that bit
+            // so the slot returns cleanly to state == 0 without double-despawning.
+            header.state.run_dequeue();
+            return;
+        }
         let target = unsafe { &*target };
         header
             .executor
@@ -706,10 +799,12 @@ impl SyncExecutor {
     }
 
     pub fn ready_task_count(&self) -> usize {
-        // Load dequeued BEFORE enqueued so a concurrent enqueue+dequeue cannot yield deq > enq.
+        // Load dequeued FIRST, then local_enqueued and remote_enqueued, so a
+        // concurrent enqueue+dequeue cannot observe deq > (remote_enq + local_enq).
         let deq = self.owner.dequeued_tasks.load(Ordering::Acquire);
-        let enq = self.remote.enqueued_tasks.load(Ordering::Acquire);
-        enq.saturating_sub(deq)
+        let local_enq = self.owner.local_enqueued_tasks.load(Ordering::Acquire);
+        let remote_enq = self.remote.enqueued_tasks.load(Ordering::Acquire);
+        remote_enq.wrapping_add(local_enq).saturating_sub(deq)
     }
 
     /// Return the name of the TRUEOS executor task currently being polled.
@@ -1088,8 +1183,13 @@ pub fn wake_task_no_pend(task: TaskRef) {
                 .load(Ordering::Relaxed)
                 .as_ref()
                 .unwrap_unchecked();
-            executor.note_task_queued();
-            executor.remote.run_queue.enqueue(task, l);
+            if executor.is_current_polling_non_isr() {
+                executor.note_task_queued_local();
+                executor.owner.local_queue.push_next(task);
+            } else {
+                executor.note_task_queued_remote();
+                executor.remote.run_queue.enqueue(task, l);
+            }
         }
     });
 }

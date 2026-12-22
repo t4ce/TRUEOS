@@ -121,9 +121,13 @@ unsafe impl Sync for ProfileCell {}
 
 static PROFILE: ProfileCell = ProfileCell(UnsafeCell::new(ProfileState::new()));
 
-#[inline]
+#[inline(always)]
 fn enabled_on_bsp() -> bool {
-    crate::allcaps::executor::BSP_TASK_PROFILE_ENABLED && crate::percpu::current_slot() == 0
+    if !crate::allcaps::executor::BSP_TASK_PROFILE_ENABLED {
+        return false;
+    }
+    let ptr = crate::percpu::this_cpu_ptr();
+    !ptr.is_null() && unsafe { (*ptr).cpu_index() == 0 }
 }
 
 #[inline]
@@ -168,10 +172,17 @@ pub extern "Rust" fn __trueos_executor_task_new(
 }
 
 #[unsafe(no_mangle)]
+#[inline]
 pub extern "Rust" fn __trueos_executor_task_poll_begin(executor_id: usize, task_id: usize) {
     if !enabled_on_bsp() {
         return;
     }
+    record_bsp_task_poll_begin(executor_id, task_id);
+}
+
+#[cold]
+#[inline(never)]
+fn record_bsp_task_poll_begin(executor_id: usize, task_id: usize) {
     let state = state_mut();
     if state.bsp_executor_id == 0 {
         state.bsp_executor_id = executor_id;
@@ -188,10 +199,17 @@ pub extern "Rust" fn __trueos_executor_task_poll_begin(executor_id: usize, task_
 }
 
 #[unsafe(no_mangle)]
+#[inline]
 pub extern "Rust" fn __trueos_executor_task_poll_end(executor_id: usize, task_id: usize) {
     if !enabled_on_bsp() {
         return;
     }
+    record_bsp_task_poll_end(executor_id, task_id);
+}
+
+#[cold]
+#[inline(never)]
+fn record_bsp_task_poll_end(executor_id: usize, task_id: usize) {
     let finished_tsc = read_tsc();
     let state = state_mut();
     if state.bsp_executor_id != executor_id {

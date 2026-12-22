@@ -448,6 +448,7 @@ fn mark_ap_mask(mask: &[AtomicU64; CPU_MASK_WORDS], slot: usize) {
 
 #[allow(non_snake_case)]
 extern "x86-interrupt" fn live_update_rendezvous_isr(_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     crate::remote_work_wake::local_eoi();
 
     if POST_BOOT_TLB_ACTIVE.load(Ordering::Acquire) {

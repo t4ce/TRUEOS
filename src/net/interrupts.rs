@@ -497,6 +497,7 @@ pub(crate) fn snapshot() -> Snapshot {
 }
 
 extern "x86-interrupt" fn network_isr(_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     HANDLERS.fetch_add(1, Ordering::SeqCst);
     if READY.load(Ordering::Acquire) && !FAULTED.load(Ordering::Acquire) {
         let mut registers = Mmio(MMIO.load(Ordering::Acquire));
@@ -518,6 +519,7 @@ extern "x86-interrupt" fn network_isr(_frame: InterruptStackFrame) {
 }
 
 extern "x86-interrupt" fn network_isr_q1(_frame: InterruptStackFrame) {
+    let _isr = crate::percpu::enter_isr();
     Q1_HANDLERS.fetch_add(1, Ordering::SeqCst);
     if READY.load(Ordering::Acquire) && !FAULTED.load(Ordering::Acquire) && USING_ISR_V2.load(Ordering::Acquire) {
         let mut registers = Mmio(MMIO.load(Ordering::Acquire));
