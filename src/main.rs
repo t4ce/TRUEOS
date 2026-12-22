@@ -37,6 +37,7 @@ pub mod dma;
 mod efi;
 mod efi_img;
 mod exceptions;
+mod executor_bench;
 mod executor_cache;
 #[cfg(feature = "trueos_task_profile")]
 mod executor_task_profile;

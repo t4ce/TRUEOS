@@ -233,6 +233,7 @@ fn maybe_log_worker_summary(registered: usize) {
         unknown,
         app_visible_parallelism(),
     );
+    crate::executor_bench::maybe_spawn_after_worker_summary(topology_slots);
 }
 
 pub fn register_core_spawner(cpu_slot: u32, core_kind: u8, spawner: Spawner) {
