@@ -767,12 +767,18 @@ pub(crate) fn socket_tcp_recv_host(
             return rc;
         }
         let mut result = -ETIMEDOUT as isize;
+        let mut last_poll_tick = embassy_time_driver::now();
         let timeout = if timeout_ms == u64::MAX {
             None
         } else {
             Some(timeout_ms)
         };
         let ready = wait_until(timeout, || {
+            let now = embassy_time_driver::now();
+            if now == last_poll_tick {
+                return false;
+            }
+            last_poll_tick = now;
             let n = map_mio_io_result(unsafe {
                 crate::mio_compat::mio_tcp_stream_read_host(mio_id, out.as_mut_ptr(), out.len())
             });

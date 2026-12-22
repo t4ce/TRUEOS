@@ -11,6 +11,7 @@ type TransferStack<T> = cordyceps::TransferStack<T>;
 #[cfg(not(target_has_atomic = "ptr"))]
 type TransferStack<T> = MutexTransferStack<T>;
 
+use super::util::SyncUnsafeCell;
 use super::{TaskHeader, TaskRef};
 
 /// Use `cordyceps::sorted_list::Links` as the singly linked list
@@ -55,13 +56,38 @@ unsafe impl Linked<Links<TaskHeader>> for TaskHeader {
 /// by waking its own waker) can't prevent other tasks from running.
 pub(crate) struct RunQueue {
     stack: TransferStack<TaskHeader>,
+    pending: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
+    local_next: SyncUnsafeCell<cordyceps::Stack<TaskHeader>>,
 }
 
 impl RunQueue {
     pub const fn new() -> Self {
         Self {
             stack: TransferStack::new(),
+            pending: SyncUnsafeCell::new(cordyceps::Stack::new()),
+            local_next: SyncUnsafeCell::new(cordyceps::Stack::new()),
         }
+    }
+
+    #[inline(always)]
+    #[allow(dead_code)]
+    pub(crate) unsafe fn local_push_next(&self, task: TaskRef) {
+        (*self.local_next.as_ptr()).push(task);
+    }
+
+    #[inline(always)]
+    #[allow(dead_code)]
+    pub(crate) fn local_is_empty(&self) -> bool {
+        unsafe { (*self.local_next.as_ptr()).is_empty() && (*self.pending.as_ptr()).is_empty() }
+    }
+
+    #[inline(always)]
+    fn take_remote_if_nonempty(&self) -> cordyceps::Stack<TaskHeader> {
+        #[cfg(target_has_atomic = "ptr")]
+        if self.stack.is_empty() {
+            return cordyceps::Stack::new();
+        }
+        self.stack.take_all()
     }
 
     /// Enqueues an item. Returns true if the queue was empty.
@@ -85,7 +111,19 @@ impl RunQueue {
     /// and will be processed by the *next* call to `dequeue_all`, *not* the current one.
     #[cfg(not(any(feature = "scheduler-priority", feature = "scheduler-deadline")))]
     pub(crate) fn dequeue_all(&self, on_task: impl Fn(TaskRef)) {
-        let taken = self.stack.take_all();
+        // Snapshot any leftover budgeted items, same-AP next batch, and remote batch once.
+        let pending = unsafe { (*self.pending.as_ptr()).take_all() };
+        let local_next = unsafe { (*self.local_next.as_ptr()).take_all() };
+        let taken = self.take_remote_if_nonempty();
+
+        for taskref in pending {
+            run_dequeue(&taskref);
+            on_task(taskref);
+        }
+        for taskref in local_next {
+            run_dequeue(&taskref);
+            on_task(taskref);
+        }
         for taskref in taken {
             run_dequeue(&taskref);
             on_task(taskref);
@@ -94,24 +132,40 @@ impl RunQueue {
 
     /// Empty up to `limit` tasks from the queue and call `on_task` for each one.
     ///
-    /// Tasks beyond the budget stay queued for a later poll pass.
+    /// Tasks beyond the budget stay queued locally in `pending` with zero requeue atomics.
     #[cfg(not(any(feature = "scheduler-priority", feature = "scheduler-deadline")))]
     pub(crate) fn dequeue_budget(&self, limit: usize, on_task: impl Fn(TaskRef)) -> usize {
         if limit == 0 {
             return 0;
         }
 
-        let taken = self.stack.take_all();
+        let mut pending = unsafe { (*self.pending.as_ptr()).take_all() };
         let mut dequeued = 0;
-        for taskref in taken {
-            if dequeued < limit {
-                run_dequeue(&taskref);
-                on_task(taskref);
-                dequeued += 1;
-            } else {
-                self.requeue_unpolled(taskref);
-            }
+        while dequeued < limit {
+            let taskref = match pending.pop() {
+                Some(taskref) => taskref,
+                None => {
+                    let next_local = unsafe { (*self.local_next.as_ptr()).take_all() };
+                    let taken = if !next_local.is_empty() {
+                        next_local
+                    } else {
+                        self.take_remote_if_nonempty()
+                    };
+                    if taken.is_empty() {
+                        break;
+                    }
+                    pending = taken;
+                    match pending.pop() {
+                        Some(taskref) => taskref,
+                        None => break,
+                    }
+                }
+            };
+            run_dequeue(&taskref);
+            on_task(taskref);
+            dequeued += 1;
         }
+        unsafe { self.pending.set(pending) };
         dequeued
     }
 
@@ -228,12 +282,18 @@ impl RunQueue {
         }
     }
 
-    #[cfg(target_has_atomic = "ptr")]
+    #[cfg(all(
+        target_has_atomic = "ptr",
+        any(feature = "scheduler-priority", feature = "scheduler-deadline")
+    ))]
     fn requeue_unpolled(&self, task: TaskRef) {
         self.stack.push(task);
     }
 
-    #[cfg(not(target_has_atomic = "ptr"))]
+    #[cfg(all(
+        not(target_has_atomic = "ptr"),
+        any(feature = "scheduler-priority", feature = "scheduler-deadline")
+    ))]
     fn requeue_unpolled(&self, task: TaskRef) {
         critical_section::with(|cs| {
             let inner = unsafe { &mut *self.stack.inner.borrow(cs).get() };

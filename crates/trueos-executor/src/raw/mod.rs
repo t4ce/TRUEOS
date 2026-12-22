@@ -105,12 +105,12 @@ extern "Rust" fn __try_embassy_time_queue_item_from_waker(
 /// - 4: A run-queued task exits - `TaskStorage::poll -> Poll::Ready`
 /// - 5: Task is dequeued. The task's future is not polled, because exiting the task replaces its `poll_fn`.
 /// - 6: A task is waken when it is not spawned - `wake_task -> State::run_enqueue`
+#[repr(C)]
 pub(crate) struct TaskHeader {
     pub(crate) state: State,
     pub(crate) run_queue_item: RunQueueItem,
 
     pub(crate) executor: AtomicPtr<SyncExecutor>,
-    migration_target: AtomicPtr<SyncExecutor>,
     poll_fn: SyncUnsafeCell<Option<unsafe fn(TaskRef)>>,
 
     /// Integrated timer queue storage. This field should not be accessed outside of the timer queue.
@@ -231,7 +231,6 @@ impl<F: Future + 'static> TaskStorage<F> {
                 state: State::new(),
                 run_queue_item: RunQueueItem::new(),
                 executor: AtomicPtr::new(core::ptr::null_mut()),
-                migration_target: AtomicPtr::new(core::ptr::null_mut()),
                 // Note: this is lazily initialized so that a static `TaskStorage` will go in `.bss`
                 poll_fn: SyncUnsafeCell::new(None),
 
@@ -280,28 +279,10 @@ impl<F: Future + 'static> TaskStorage<F> {
         let mut cx = Context::from_waker(&waker);
         match future.poll(&mut cx) {
             Poll::Ready(_) => {
-                #[cfg(feature = "_any_trace")]
-                let exec_ptr: *const SyncExecutor = this.raw.executor.load(Ordering::Relaxed);
-
                 // As the future has finished and this function will not be called
                 // again, we can safely drop the future here.
                 this.future.drop_in_place();
-
-                // We replace the poll_fn with a despawn function, so that the task is cleaned up
-                // when the executor polls it next.
-                this.raw.poll_fn.set(Some(poll_exited));
-
-                let executor = this.raw.executor.load(Ordering::Relaxed);
-                if let Some(executor) = executor.as_ref() {
-                    executor.spawned_tasks.fetch_sub(1, Ordering::AcqRel);
-                }
-
-                // Make sure we despawn last, so that other threads can only spawn the task
-                // after we're done with it.
-                this.raw.state.despawn();
-
-                #[cfg(feature = "_any_trace")]
-                trace::task_end(exec_ptr, &p);
+                finish_ready_task(p);
             }
             Poll::Pending => {}
         }
@@ -348,10 +329,6 @@ impl<F: Future + 'static> AvailableTask<F> {
                     .diagnostic_name_ptr
                     .store(name.as_ptr().cast_mut(), Ordering::Release);
             }
-            self.task
-                .raw
-                .migration_target
-                .store(null_mut(), Ordering::Relaxed);
             self.task.raw.poll_fn.set(Some(TaskStorage::<F>::poll));
             self.task.future.write_in_place(future);
 
@@ -481,16 +458,56 @@ impl Pender {
     }
 }
 
-pub(crate) struct SyncExecutor {
+#[cold]
+#[inline(never)]
+unsafe fn finish_ready_task(p: TaskRef) {
+    let header = p.header();
+    #[cfg(feature = "_any_trace")]
+    let exec_ptr: *const SyncExecutor = header.executor.load(Ordering::Relaxed);
+
+    // Replace poll_fn with a no-op despawn function so any stale queue entry exits cleanly.
+    header.poll_fn.set(Some(poll_exited));
+
+    let executor = header.executor.load(Ordering::Relaxed);
+    if let Some(executor) = executor.as_ref() {
+        executor.remote.spawned_tasks.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    // Despawn last so other threads can only reuse the slot after cleanup completes.
+    header.state.despawn();
+
+    #[cfg(feature = "_any_trace")]
+    trace::task_end(exec_ptr, &p);
+}
+
+#[repr(C, align(64))]
+struct RemoteIngress {
     run_queue: RunQueue,
     pender: Pender,
-    ready_tasks: AtomicUsize,
+    enqueued_tasks: AtomicUsize,
     spawned_tasks: AtomicUsize,
-    current_trueos_executor_task: AtomicPtr<TaskHeader>,
-    last_trueos_executor_task: AtomicPtr<TaskHeader>,
     timer_slack_ticks: AtomicU64,
+}
+
+#[repr(C, align(64))]
+struct OwnerHot {
+    active_task: AtomicUsize,
+    dequeued_tasks: AtomicUsize,
+    pending_migration_target: SyncUnsafeCell<usize>,
     poll_limit_tasks: AtomicUsize,
 }
+
+#[repr(C)]
+pub(crate) struct SyncExecutor {
+    remote: RemoteIngress,
+    owner: OwnerHot,
+}
+
+const _: () = {
+    assert!(core::mem::offset_of!(SyncExecutor, owner) >= 64);
+    assert!(core::mem::offset_of!(TaskHeader, poll_fn) < 32);
+    assert!(core::mem::align_of::<TaskHeader>() >= 8);
+};
 
 /// Result counters from a bounded executor poll pass.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -513,27 +530,35 @@ impl PollStats {
 impl SyncExecutor {
     pub(crate) fn new(pender: Pender) -> Self {
         Self {
-            run_queue: RunQueue::new(),
-            pender,
-            ready_tasks: AtomicUsize::new(0),
-            spawned_tasks: AtomicUsize::new(0),
-            current_trueos_executor_task: AtomicPtr::new(null_mut()),
-            last_trueos_executor_task: AtomicPtr::new(null_mut()),
-            timer_slack_ticks: AtomicU64::new(0),
-            poll_limit_tasks: AtomicUsize::new(0),
+            remote: RemoteIngress {
+                run_queue: RunQueue::new(),
+                pender,
+                enqueued_tasks: AtomicUsize::new(0),
+                spawned_tasks: AtomicUsize::new(0),
+                timer_slack_ticks: AtomicU64::new(0),
+            },
+            owner: OwnerHot {
+                active_task: AtomicUsize::new(0),
+                dequeued_tasks: AtomicUsize::new(0),
+                pending_migration_target: SyncUnsafeCell::new(0),
+                poll_limit_tasks: AtomicUsize::new(0),
+            },
         }
     }
 
     #[inline]
     fn note_task_queued(&self) {
-        self.ready_tasks.fetch_add(1, Ordering::AcqRel);
+        self.remote.enqueued_tasks.fetch_add(1, Ordering::Release);
     }
 
     #[inline]
     fn note_task_dequeued(&self) {
-        let _ = self
-            .ready_tasks
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| Some(count.saturating_sub(1)));
+        let next = self
+            .owner
+            .dequeued_tasks
+            .load(Ordering::Relaxed)
+            .wrapping_add(1);
+        self.owner.dequeued_tasks.store(next, Ordering::Release);
     }
 
     /// Enqueue a task in the task queue
@@ -548,8 +573,8 @@ impl SyncExecutor {
         trace::task_ready_begin(self, &task);
 
         self.note_task_queued();
-        if self.run_queue.enqueue(task, l) {
-            self.pender.pend();
+        if self.remote.run_queue.enqueue(task, l) {
+            self.remote.pender.pend();
         }
     }
 
@@ -557,7 +582,7 @@ impl SyncExecutor {
         task.header()
             .executor
             .store((self as *const Self).cast_mut(), Ordering::Relaxed);
-        self.spawned_tasks.fetch_add(1, Ordering::AcqRel);
+        self.remote.spawned_tasks.fetch_add(1, Ordering::AcqRel);
 
         #[cfg(feature = "trueos-task-profile")]
         unsafe {
@@ -583,7 +608,7 @@ impl SyncExecutor {
         #[cfg(feature = "_any_trace")]
         trace::poll_start(self);
 
-        self.run_queue.dequeue_all(|p| {
+        self.remote.run_queue.dequeue_all(|p| {
             unsafe { self.poll_task(p) };
         });
 
@@ -599,7 +624,7 @@ impl SyncExecutor {
         trace::poll_start(self);
 
         let max_tasks = self.effective_poll_budget(max_tasks);
-        let polled_tasks = self.run_queue.dequeue_budget(max_tasks, |p| {
+        let polled_tasks = self.remote.run_queue.dequeue_budget(max_tasks, |p| {
             unsafe { self.poll_task(p) };
         });
 
@@ -616,11 +641,11 @@ impl SyncExecutor {
     unsafe fn poll_task(&'static self, p: TaskRef) {
         self.note_task_dequeued();
         let task = p.header();
-        let trueos_executor_task = p.as_ptr().cast_mut();
-        self.current_trueos_executor_task
-            .store(trueos_executor_task, Ordering::Release);
-        self.last_trueos_executor_task
-            .store(trueos_executor_task, Ordering::Release);
+        let trueos_executor_task = p.as_ptr() as usize;
+        // Bit 0 marks actively polling; align_of::<TaskHeader>() >= 8 guarantees it is otherwise 0.
+        self.owner
+            .active_task
+            .store(trueos_executor_task | 1, Ordering::Release);
 
         #[cfg(feature = "trueos-task-profile")]
         unsafe {
@@ -632,8 +657,9 @@ impl SyncExecutor {
 
         task.poll_fn.get().unwrap_unchecked()(p);
 
-        self.current_trueos_executor_task
-            .store(null_mut(), Ordering::Release);
+        self.owner
+            .active_task
+            .store(trueos_executor_task, Ordering::Release);
 
         #[cfg(feature = "trueos-task-profile")]
         unsafe {
@@ -646,21 +672,28 @@ impl SyncExecutor {
         self.finish_task_migration(p);
     }
 
+    #[inline(always)]
     fn finish_task_migration(&'static self, task: TaskRef) {
-        let header = task.header();
-        let target = header.migration_target.swap(null_mut(), Ordering::AcqRel);
-        if target.is_null() {
+        let target = unsafe { self.owner.pending_migration_target.get() };
+        if target == 0 {
             return;
         }
+        self.finish_task_migration_cold(task, target as *mut SyncExecutor);
+    }
 
+    #[cold]
+    #[inline(never)]
+    fn finish_task_migration_cold(&'static self, task: TaskRef, target: *mut SyncExecutor) {
+        unsafe { self.owner.pending_migration_target.set(0) };
+        let header = task.header();
         let target = unsafe { &*target };
         header
             .executor
             .store((target as *const SyncExecutor).cast_mut(), Ordering::Release);
 
         if !core::ptr::eq(self, target) {
-            self.spawned_tasks.fetch_sub(1, Ordering::AcqRel);
-            target.spawned_tasks.fetch_add(1, Ordering::AcqRel);
+            self.remote.spawned_tasks.fetch_sub(1, Ordering::AcqRel);
+            target.remote.spawned_tasks.fetch_add(1, Ordering::AcqRel);
         }
 
         state::locked(|l| unsafe {
@@ -669,21 +702,29 @@ impl SyncExecutor {
     }
 
     pub fn spawned_task_count(&self) -> usize {
-        self.spawned_tasks.load(Ordering::Acquire)
+        self.remote.spawned_tasks.load(Ordering::Acquire)
     }
 
     pub fn ready_task_count(&self) -> usize {
-        self.ready_tasks.load(Ordering::Acquire)
+        // Load dequeued BEFORE enqueued so a concurrent enqueue+dequeue cannot yield deq > enq.
+        let deq = self.owner.dequeued_tasks.load(Ordering::Acquire);
+        let enq = self.remote.enqueued_tasks.load(Ordering::Acquire);
+        enq.saturating_sub(deq)
     }
 
     /// Return the name of the TRUEOS executor task currently being polled.
     pub fn current_trueos_executor_task_name(&self) -> Option<&'static str> {
-        self.trueos_executor_task_name(self.current_trueos_executor_task.load(Ordering::Acquire))
+        let val = self.owner.active_task.load(Ordering::Acquire);
+        if val & 1 == 0 {
+            return None;
+        }
+        self.trueos_executor_task_name((val & !1) as *mut TaskHeader)
     }
 
     /// Return the name of the TRUEOS executor task most recently polled.
     pub fn last_trueos_executor_task_name(&self) -> Option<&'static str> {
-        self.trueos_executor_task_name(self.last_trueos_executor_task.load(Ordering::Acquire))
+        let val = self.owner.active_task.load(Ordering::Acquire);
+        self.trueos_executor_task_name((val & !1) as *mut TaskHeader)
     }
 
     fn trueos_executor_task_name(&self, task: *mut TaskHeader) -> Option<&'static str> {
@@ -702,27 +743,27 @@ impl SyncExecutor {
     }
 
     pub fn set_timer_slack_ticks(&self, ticks: u64) {
-        self.timer_slack_ticks.store(ticks, Ordering::Release);
+        self.remote.timer_slack_ticks.store(ticks, Ordering::Release);
     }
 
     pub fn timer_slack_ticks(&self) -> u64 {
-        self.timer_slack_ticks.load(Ordering::Acquire)
+        self.remote.timer_slack_ticks.load(Ordering::Acquire)
     }
 
     #[inline]
     fn effective_poll_budget(&self, max_tasks: usize) -> usize {
-        match self.poll_limit_tasks.load(Ordering::Acquire) {
+        match self.owner.poll_limit_tasks.load(Ordering::Acquire) {
             0 => max_tasks,
             limit => max_tasks.min(limit),
         }
     }
 
     pub fn set_poll_limit_tasks(&self, tasks: usize) {
-        self.poll_limit_tasks.store(tasks, Ordering::Release);
+        self.owner.poll_limit_tasks.store(tasks, Ordering::Release);
     }
 
     pub fn poll_limit_tasks(&self) -> usize {
-        self.poll_limit_tasks.load(Ordering::Acquire)
+        self.owner.poll_limit_tasks.load(Ordering::Acquire)
     }
 }
 
@@ -983,9 +1024,12 @@ impl Future for MigrateCurrentTask {
             });
         }
 
-        header
-            .migration_target
-            .store(self.target.executor, Ordering::Release);
+        unsafe {
+            (*current)
+                .owner
+                .pending_migration_target
+                .set(self.target.executor as usize);
+        }
         self.requested = true;
         self.task_id = task_id;
         self.from_executor_id = current_executor_id;
@@ -1045,7 +1089,7 @@ pub fn wake_task_no_pend(task: TaskRef) {
                 .as_ref()
                 .unwrap_unchecked();
             executor.note_task_queued();
-            executor.run_queue.enqueue(task, l);
+            executor.remote.run_queue.enqueue(task, l);
         }
     });
 }

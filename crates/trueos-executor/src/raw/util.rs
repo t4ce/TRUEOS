@@ -44,6 +44,11 @@ impl<T> SyncUnsafeCell<T> {
         }
     }
 
+    #[inline]
+    pub(crate) fn as_ptr(&self) -> *mut T {
+        self.value.get()
+    }
+
     pub unsafe fn set(&self, value: T) {
         *self.value.get() = value;
     }

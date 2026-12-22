@@ -1,12 +1,24 @@
 // Prefer pointer-width atomic operations, as narrower ones may be slower.
-#[cfg(all(target_pointer_width = "32", target_has_atomic = "32"))]
+#[cfg(all(
+    any(target_pointer_width = "32", target_pointer_width = "64"),
+    target_has_atomic = "32"
+))]
 type AtomicState = core::sync::atomic::AtomicU32;
-#[cfg(not(all(target_pointer_width = "32", target_has_atomic = "32")))]
+#[cfg(not(all(
+    any(target_pointer_width = "32", target_pointer_width = "64"),
+    target_has_atomic = "32"
+)))]
 type AtomicState = core::sync::atomic::AtomicU8;
 
-#[cfg(all(target_pointer_width = "32", target_has_atomic = "32"))]
+#[cfg(all(
+    any(target_pointer_width = "32", target_pointer_width = "64"),
+    target_has_atomic = "32"
+))]
 type StateBits = u32;
-#[cfg(not(all(target_pointer_width = "32", target_has_atomic = "32")))]
+#[cfg(not(all(
+    any(target_pointer_width = "32", target_pointer_width = "64"),
+    target_has_atomic = "32"
+)))]
 type StateBits = u8;
 
 use core::sync::atomic::Ordering;
@@ -40,6 +52,9 @@ impl State {
     /// If task is idle, mark it as spawned + run_queued and return true.
     #[inline(always)]
     pub fn spawn(&self) -> bool {
+        if self.state.load(Ordering::Relaxed) != 0 {
+            return false;
+        }
         self.state
             .compare_exchange(
                 0,
