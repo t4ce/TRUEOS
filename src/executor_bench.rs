@@ -361,6 +361,7 @@ fn run_case3_cross_ap_pingpong(spawner_x: WorkerSpawner, spawner_y: WorkerSpawne
     }
 
     // Safety cap (~15 seconds at ~2 GHz TSC) so coordinator can never hang forever.
+    let before_ipi = crate::remote_work_wake::wake_counters_snapshot();
     let wait_t0 = rdtsc_serialized();
     let max_wait_cycles: u64 = 30_000_000_000;
     while C3_DONE.load(Ordering::Acquire) < 2 {
@@ -377,16 +378,98 @@ fn run_case3_cross_ap_pingpong(spawner_x: WorkerSpawner, spawner_y: WorkerSpawne
         core::hint::spin_loop();
     }
 
+    let after_ipi = crate::remote_work_wake::wake_counters_snapshot();
     let total_cycles = C3_END_TSC
         .load(Ordering::Relaxed)
         .wrapping_sub(C3_START_TSC.load(Ordering::Relaxed));
     let cycles_per_op = total_cycles / (CASE3_ITERS as u64);
 
     crate::log!(
-        "[exec-bench] case3_cross_ap_pingpong slots={}<->{} iters={} total_cycles={} cycles_per_op={}\n",
+        "[exec-bench] case3_cross_ap_pingpong slots={}<->{} iters={} total_cycles={} cycles_per_op={} ipi_sent={} ipi_suppressed={} ipi_irqs={}\n",
         spawner_x.cpu_slot(),
         spawner_y.cpu_slot(),
         CASE3_ITERS,
+        total_cycles,
+        cycles_per_op,
+        after_ipi.sent.saturating_sub(before_ipi.sent),
+        after_ipi.suppressed.saturating_sub(before_ipi.suppressed),
+        after_ipi.interrupts.saturating_sub(before_ipi.interrupts),
+    );
+    cycles_per_op
+}
+
+fn run_case4_live_ap_pingpong(spawner_ap: WorkerSpawner) -> u64 {
+    C3_TURN.store(0, Ordering::Relaxed);
+    C3_COUNT.store(0, Ordering::Relaxed);
+    C3_REG.store(0, Ordering::Relaxed);
+    C3_START_TSC.store(0, Ordering::Relaxed);
+    C3_END_TSC.store(0, Ordering::Relaxed);
+    C3_DONE.store(0, Ordering::Relaxed);
+    C3_WAKER_A.reset();
+    C3_WAKER_B.reset();
+
+    static LIVE_A: TaskStorage<CrossApTask> = TaskStorage::new();
+    static LIVE_B: TaskStorage<CrossApTask> = TaskStorage::new();
+
+    if let Some(avail) = AvailableTask::claim(&LIVE_A) {
+        spawner_ap.spawn(avail.initialize(|| CrossApTask {
+            inner: PingPongTask {
+                id: 0,
+                total_handoffs: CASE1_ITERS,
+                warmup: CASE1_WARMUP,
+                turn: &C3_TURN,
+                count: &C3_COUNT,
+                reg_count: &C3_REG,
+                my_waker: &C3_WAKER_A,
+                peer_waker: &C3_WAKER_B,
+                start_tsc: &C3_START_TSC,
+                end_tsc: &C3_END_TSC,
+                registered: false,
+            },
+        }));
+    }
+    if let Some(avail) = AvailableTask::claim(&LIVE_B) {
+        spawner_ap.spawn(avail.initialize(|| CrossApTask {
+            inner: PingPongTask {
+                id: 1,
+                total_handoffs: CASE1_ITERS,
+                warmup: CASE1_WARMUP,
+                turn: &C3_TURN,
+                count: &C3_COUNT,
+                reg_count: &C3_REG,
+                my_waker: &C3_WAKER_B,
+                peer_waker: &C3_WAKER_A,
+                start_tsc: &C3_START_TSC,
+                end_tsc: &C3_END_TSC,
+                registered: false,
+            },
+        }));
+    }
+
+    let wait_t0 = rdtsc_serialized();
+    let max_wait_cycles: u64 = 30_000_000_000;
+    while C3_DONE.load(Ordering::Acquire) < 2 {
+        if rdtsc_serialized().wrapping_sub(wait_t0) > max_wait_cycles {
+            crate::log!(
+                "[exec-bench] case4_live_ap_pingpong TIMEOUT slot={} count={} done={}\n",
+                spawner_ap.cpu_slot(),
+                C3_COUNT.load(Ordering::Acquire),
+                C3_DONE.load(Ordering::Acquire),
+            );
+            return 0;
+        }
+        core::hint::spin_loop();
+    }
+
+    let total_cycles = C3_END_TSC
+        .load(Ordering::Relaxed)
+        .wrapping_sub(C3_START_TSC.load(Ordering::Relaxed));
+    let cycles_per_op = total_cycles / (CASE1_ITERS as u64);
+
+    crate::log!(
+        "[exec-bench] case4_live_ap_pingpong slot={} iters={} total_cycles={} cycles_per_op={}\n",
+        spawner_ap.cpu_slot(),
+        CASE1_ITERS,
         total_cycles,
         cycles_per_op
     );
@@ -407,6 +490,10 @@ async fn exec_bench_coordinator_task(slot_c: u32, slot_x: u32, slot_y: u32) {
 
     let c1 = run_case1_same_ap_pingpong(slot_c);
     let c2 = run_case2_budget4_fanout16(slot_c);
+    let c4 = match crate::workers::spawner_for_slot(slot_x) {
+        Some(sx) => run_case4_live_ap_pingpong(sx),
+        None => 0,
+    };
     let c3 = match (
         crate::workers::spawner_for_slot(slot_x),
         crate::workers::spawner_for_slot(slot_y),
@@ -423,9 +510,11 @@ async fn exec_bench_coordinator_task(slot_c: u32, slot_x: u32, slot_y: u32) {
     };
 
     crate::log!(
-        "[exec-bench] summary c1_same_ap_cycles={} c2_budget4_cycles={} c3_cross_ap_cycles={}\n",
+        "[exec-bench] summary spin_iters={} c1_same_ap_cycles={} c2_budget4_cycles={} c4_live_ap_cycles={} c3_cross_ap_cycles={}\n",
+        crate::allcaps::executor::AP_IDLE_SPIN_BEFORE_HLT_ITERS,
         c1,
         c2,
+        c4,
         c3
     );
 }

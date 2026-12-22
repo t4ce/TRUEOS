@@ -1,5 +1,5 @@
 use core::arch::asm;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering, compiler_fence};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering, compiler_fence};
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -18,6 +18,8 @@ static CPU_SLOT_TABLE: core::sync::atomic::AtomicPtr<CpuSlot> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 static CPU_SLOT_LEN: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static PERCPU_READY: AtomicBool = AtomicBool::new(false);
+static PERCPU_BY_SLOT: [AtomicPtr<PerCpu>; CPU_SLOT_LIMIT] =
+    [const { AtomicPtr::new(core::ptr::null_mut()) }; CPU_SLOT_LIMIT];
 
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -26,16 +28,30 @@ pub struct CpuSlot {
     pub slot: u32,
 }
 
-#[repr(C)]
+#[repr(C, align(64))]
+struct WakeIpiLine {
+    needs_wake_ipi: AtomicBool,
+}
+
+#[repr(C, align(64))]
 pub struct PerCpu {
     self_ptr: *mut PerCpu,
     lapic_id: u32,
     cpu_index: u32,
-    executor: *mut RawExecutor,
+    x2apic_enabled: AtomicBool,
+    tsc_deadline_lvt_armed: AtomicBool,
+    chronos_timer_fired: AtomicBool,
     executor_polling: AtomicBool,
+    executor: *mut RawExecutor,
     isr_depth: AtomicUsize,
     active_executor: AtomicUsize,
+    wake_line: WakeIpiLine,
 }
+
+const _: () = {
+    assert!(core::mem::offset_of!(PerCpu, self_ptr) == 0);
+    assert!(core::mem::offset_of!(PerCpu, wake_line) == 64);
+};
 
 impl PerCpu {
     #[inline(always)]
@@ -78,6 +94,79 @@ impl PerCpu {
     pub fn is_executor_polling(&self) -> bool {
         self.executor_polling.load(Ordering::Acquire)
     }
+
+    #[inline(always)]
+    pub fn set_x2apic_enabled(&self, enabled: bool) {
+        self.x2apic_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn x2apic_enabled(&self) -> bool {
+        self.x2apic_enabled.load(Ordering::Relaxed)
+    }
+
+    #[inline(always)]
+    pub fn tsc_deadline_lvt_armed(&self) -> bool {
+        self.tsc_deadline_lvt_armed.load(Ordering::Relaxed)
+    }
+
+    #[inline(always)]
+    pub fn set_tsc_deadline_lvt_armed(&self, armed: bool) {
+        self.tsc_deadline_lvt_armed.store(armed, Ordering::Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn take_chronos_timer_fired(&self) -> bool {
+        if self.chronos_timer_fired.load(Ordering::Relaxed) {
+            self.chronos_timer_fired.store(false, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline(always)]
+    pub fn mark_chronos_timer_fired(&self) {
+        self.chronos_timer_fired.store(true, Ordering::Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn set_needs_wake_ipi(&self, needs: bool) {
+        self.wake_line.needs_wake_ipi.store(needs, Ordering::SeqCst);
+    }
+
+    #[inline(always)]
+    pub fn clear_needs_wake_ipi(&self) {
+        self.wake_line
+            .needs_wake_ipi
+            .store(false, Ordering::Relaxed);
+    }
+
+    #[inline(always)]
+    pub fn needs_wake_ipi(&self) -> bool {
+        self.wake_line.needs_wake_ipi.load(Ordering::Relaxed)
+    }
+}
+
+#[inline(always)]
+pub fn slot_needs_wake_ipi(cpu_slot: u32) -> bool {
+    let Some(entry) = PERCPU_BY_SLOT.get(cpu_slot as usize) else {
+        return true;
+    };
+    let ptr = entry.load(Ordering::Acquire);
+    if ptr.is_null() {
+        return true;
+    }
+    unsafe { (*ptr).needs_wake_ipi() }
+}
+
+/// Zero-RDMSR current-CPU pointer load, guarded only by `PERCPU_READY` for early BSP calls.
+#[inline(always)]
+pub fn fast_this_cpu_ptr() -> *mut PerCpu {
+    if !PERCPU_READY.load(Ordering::Relaxed) {
+        return core::ptr::null_mut();
+    }
+    this_cpu_ptr()
 }
 
 /// RAII guard marking hardware ISR execution on the current CPU so the
@@ -265,10 +354,16 @@ fn init_with(lapic_id: u32, cpu_index: u32, _tag: &str) {
         self_ptr: core::ptr::null_mut(),
         lapic_id,
         cpu_index,
-        executor: core::ptr::null_mut(),
+        x2apic_enabled: AtomicBool::new(false),
+        tsc_deadline_lvt_armed: AtomicBool::new(false),
+        chronos_timer_fired: AtomicBool::new(false),
         executor_polling: AtomicBool::new(false),
+        executor: core::ptr::null_mut(),
         isr_depth: AtomicUsize::new(0),
         active_executor: AtomicUsize::new(0),
+        wake_line: WakeIpiLine {
+            needs_wake_ipi: AtomicBool::new(false),
+        },
     });
 
     let ptr: *mut PerCpu = &mut *percpu;
@@ -281,9 +376,13 @@ fn init_with(lapic_id: u32, cpu_index: u32, _tag: &str) {
         unsafe { gs_base.write(ptr as u64) };
     }
 
-    let _ = crate::remote_work_wake::enable_local_apic_for_this_cpu();
+    if let Some(slot_entry) = PERCPU_BY_SLOT.get(cpu_index as usize) {
+        slot_entry.store(ptr, Ordering::Release);
+    }
 
     PERCPU_READY.store(true, Ordering::Release);
+
+    let _ = crate::remote_work_wake::enable_local_apic_for_this_cpu();
 
     if crate::log_os::flags::BOOT_INFO_LOGS {
         crate::log!("0x{:016X} lapic={} cpu={}\n", ptr as u64, lapic_id, cpu_index);

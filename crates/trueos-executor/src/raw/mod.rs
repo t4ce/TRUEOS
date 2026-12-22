@@ -456,7 +456,12 @@ unsafe impl Send for Pender {}
 unsafe impl Sync for Pender {}
 
 impl Pender {
+    #[inline(always)]
     pub(crate) fn pend(self) {
+        #[cfg(feature = "platform-spin")]
+        if self.0.is_null() {
+            return;
+        }
         unsafe extern "Rust" {
             fn __pender(context: *mut ());
         }

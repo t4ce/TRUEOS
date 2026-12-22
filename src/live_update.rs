@@ -467,8 +467,13 @@ extern "x86-interrupt" fn live_update_rendezvous_isr(_frame: InterruptStackFrame
 /// arbitrary interrupt frame. Consequently an AP cannot be frozen halfway
 /// through polling a task while it owns a runtime lock. The rendezvous ISR
 /// is reserved for post-boot TLB service; preflight uses this same safe point.
+#[inline(always)]
+pub(crate) fn ap_transition_requested() -> bool {
+    ACTIVE_CONTROL_HHDM.load(Ordering::Acquire) != 0
+}
+
 pub(crate) fn poll_ap_transition_safe_point() {
-    if ACTIVE_CONTROL_HHDM.load(Ordering::Acquire) != 0 {
+    if ap_transition_requested() {
         x86_64::instructions::interrupts::without_interrupts(enter_ap_transition_if_requested);
     }
 }
