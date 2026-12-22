@@ -129,22 +129,30 @@ pub(crate) fn wake_cpu_for_remote_work(cpu_slot: u32) -> bool {
         return true;
     }
 
-    SENDER_COUNTERS.requests.fetch_add(1, Ordering::Relaxed);
+    if crate::allcaps::executor::EXEC_BENCH {
+        SENDER_COUNTERS.requests.fetch_add(1, Ordering::Relaxed);
+    }
 
     // Pair with `try_sti_hlt`'s SeqCst store to `needs_wake_ipi` before its final ready check.
     fence(Ordering::SeqCst);
     if !crate::percpu::slot_needs_wake_ipi(cpu_slot) {
-        SENDER_COUNTERS.suppressed.fetch_add(1, Ordering::Relaxed);
+        if crate::allcaps::executor::EXEC_BENCH {
+            SENDER_COUNTERS.suppressed.fetch_add(1, Ordering::Relaxed);
+        }
         return true;
     }
 
     if send_fixed_x2apic_ipi(cpu_slot, REMOTE_WORK_WAKE_VECTOR) {
         crate::r::progress_probe::ipi_sent(cpu_slot as usize, true);
-        SENDER_COUNTERS.sent.fetch_add(1, Ordering::Relaxed);
+        if crate::allcaps::executor::EXEC_BENCH {
+            SENDER_COUNTERS.sent.fetch_add(1, Ordering::Relaxed);
+        }
         true
     } else {
         crate::r::progress_probe::ipi_sent(cpu_slot as usize, false);
-        SENDER_COUNTERS.failed.fetch_add(1, Ordering::Relaxed);
+        if crate::allcaps::executor::EXEC_BENCH {
+            SENDER_COUNTERS.failed.fetch_add(1, Ordering::Relaxed);
+        }
         false
     }
 }
@@ -208,7 +216,9 @@ extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame
         crate::percpu::current_slot_via_cpuid()
     };
     crate::r::progress_probe::ipi_received(slot);
-    RECEIVER_COUNTERS.interrupts.fetch_add(1, Ordering::Relaxed);
+    if crate::allcaps::executor::EXEC_BENCH {
+        RECEIVER_COUNTERS.interrupts.fetch_add(1, Ordering::Relaxed);
+    }
     unsafe {
         Msr::new(MSR_IA32_X2APIC_EOI).write(0);
     }
@@ -217,5 +227,7 @@ extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame
 #[allow(non_snake_case)]
 extern "x86-interrupt" fn ap_spurious_isr(_stack_frame: InterruptStackFrame) {
     let _isr = crate::percpu::enter_isr();
-    RECEIVER_COUNTERS.spurious.fetch_add(1, Ordering::Relaxed);
+    if crate::allcaps::executor::EXEC_BENCH {
+        RECEIVER_COUNTERS.spurious.fetch_add(1, Ordering::Relaxed);
+    }
 }

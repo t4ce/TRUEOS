@@ -26,7 +26,6 @@ fn poll_executor_on(
     if !cpu.try_enter_executor_poll() {
         return;
     }
-    crate::executor_cache::warm_bsp_executor(cpu, executor);
     let slot = cpu.cpu_index() as usize;
     crate::r::progress_probe::poll_begin(slot);
     unsafe { executor.poll() };
@@ -41,6 +40,7 @@ pub fn poll_local_executor() {
     let Some(executor) = local_executor(cpu) else {
         return;
     };
+    crate::executor_cache::warm_bsp_executor(cpu, executor);
     poll_executor_on(cpu, executor);
 }
 

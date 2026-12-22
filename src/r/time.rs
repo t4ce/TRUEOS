@@ -16,12 +16,35 @@ const MAX_WAKEUPS: usize = 9000;
 const KERNEL_BUILD_UNIX_SECONDS: u64 =
     u64::from_le_bytes(*include_bytes!(concat!(env!("OUT_DIR"), "/kernel-build-time.bin")));
 
-static START_TSC: AtomicU64 = AtomicU64::new(0);
-static TSC_HZ: AtomicU64 = AtomicU64::new(0);
-static TSC_TO_TICKS_Q64: AtomicU64 = AtomicU64::new(0);
-static INIT: Once<()> = Once::new();
+#[repr(C, align(64))]
+struct ClockCalibration {
+    start_tsc: AtomicU64,
+    tsc_hz: AtomicU64,
+    tsc_to_ticks_q64: AtomicU64,
+}
 
-static QUEUE: Mutex<Vec<WakeEntry, MAX_WAKEUPS>> = Mutex::new(Vec::new());
+#[repr(C, align(64))]
+struct NextWakeCache {
+    tick: AtomicU64,
+}
+
+#[repr(C, align(64))]
+struct WakeQueueCell {
+    queue: Mutex<Vec<WakeEntry, MAX_WAKEUPS>>,
+}
+
+static CLOCK_CAL: ClockCalibration = ClockCalibration {
+    start_tsc: AtomicU64::new(0),
+    tsc_hz: AtomicU64::new(0),
+    tsc_to_ticks_q64: AtomicU64::new(0),
+};
+static INIT: Once<()> = Once::new();
+static NEXT_WAKE: NextWakeCache = NextWakeCache {
+    tick: AtomicU64::new(u64::MAX),
+};
+static WAKE_QUEUE: WakeQueueCell = WakeQueueCell {
+    queue: Mutex::new(Vec::new()),
+};
 
 #[inline]
 fn read_cycle_counter() -> u64 {
@@ -38,7 +61,7 @@ pub fn uptime_seconds() -> u64 {
 #[inline]
 pub fn tsc_hz() -> u64 {
     init_once();
-    TSC_HZ.load(Ordering::Relaxed).max(1)
+    CLOCK_CAL.tsc_hz.load(Ordering::Relaxed).max(1)
 }
 
 /// Best-effort Unix time (seconds since epoch).
@@ -69,14 +92,16 @@ pub(crate) fn report_build_time_fallback() {
 fn init_once() {
     INIT.call_once(|| {
         let start = read_cycle_counter();
-        START_TSC.store(start, Ordering::Relaxed);
+        CLOCK_CAL.start_tsc.store(start, Ordering::Relaxed);
         let hz = detect_tsc_hz().max(1);
         let tick_scale_q64 = tsc_to_ticks_q64(hz);
         if crate::log_os::flags::BOOT_INFO_LOGS {
             crate::log!("time: tsc_hz={}\n", hz);
         }
-        TSC_HZ.store(hz, Ordering::Relaxed);
-        TSC_TO_TICKS_Q64.store(tick_scale_q64, Ordering::Relaxed);
+        CLOCK_CAL.tsc_hz.store(hz, Ordering::Relaxed);
+        CLOCK_CAL
+            .tsc_to_ticks_q64
+            .store(tick_scale_q64, Ordering::Relaxed);
     });
 }
 
@@ -189,32 +214,70 @@ fn ticks_from_tsc_delta(delta_tsc: u64, tsc_hz: u64, tick_scale_q64: u64) -> u64
     estimate + (((next as u128) * (tsc_hz as u128) <= exact_numerator) as u64)
 }
 
+#[inline(always)]
+fn sync_next_wake_tick(queue: &Vec<WakeEntry, MAX_WAKEUPS>) {
+    let next = queue.first().map_or(u64::MAX, |entry| entry.at);
+    // Avoid dirtying the shared cache line when a non-front insert leaves the head unchanged.
+    if NEXT_WAKE.tick.load(Ordering::Relaxed) != next {
+        NEXT_WAKE.tick.store(next, Ordering::Release);
+    }
+}
+
+#[inline]
 pub fn poll() {
-    init_once();
-
+    let next = NEXT_WAKE.tick.load(Ordering::Acquire);
+    if next == u64::MAX {
+        return;
+    }
     let now = embassy_time_driver::now();
-    let mut to_wake: Vec<Waker, MAX_WAKEUPS> = Vec::new();
+    if now < next {
+        return;
+    }
+    poll_due_slow(now);
+}
 
-    {
-        let mut queue = QUEUE.lock();
-        let due = queue.partition_point(|entry| entry.at <= now);
-        for entry in queue.drain(..due) {
-            let _ = to_wake.push(entry.waker);
+#[cold]
+#[inline(never)]
+fn poll_due_slow(now: u64) {
+    const WAKE_BATCH: usize = 64;
+    let mut to_wake: Vec<Waker, WAKE_BATCH> = Vec::new();
+
+    loop {
+        let more = {
+            let mut queue = WAKE_QUEUE.queue.lock();
+            let due = queue.partition_point(|entry| entry.at <= now);
+            if due == 0 {
+                sync_next_wake_tick(&queue);
+                return;
+            }
+            let take = due.min(WAKE_BATCH);
+            for entry in queue.drain(..take) {
+                let _ = to_wake.push(entry.waker);
+            }
+            sync_next_wake_tick(&queue);
+            due > take
+        };
+
+        for w in to_wake.drain(..) {
+            w.wake();
+        }
+        if !more {
+            break;
         }
     }
-
-    for w in to_wake.drain(..) {
-        w.wake();
-    }
 }
 
+#[inline]
 pub fn next_wake_tick() -> Option<u64> {
-    QUEUE.lock().first().map(|entry| entry.at)
+    let next = NEXT_WAKE.tick.load(Ordering::Acquire);
+    (next != u64::MAX).then_some(next)
 }
 
+#[inline]
 pub fn ticks_until_next_wake() -> Option<u64> {
+    let at = next_wake_tick()?;
     let now = embassy_time_driver::now();
-    next_wake_tick().map(|at| at.saturating_sub(now))
+    Some(at.saturating_sub(now))
 }
 
 fn coalesced_wake_tick(queue: &Vec<WakeEntry, MAX_WAKEUPS>, at: u64, slack: u64) -> u64 {
@@ -241,9 +304,9 @@ impl Driver for TimeDriver {
     fn now(&self) -> u64 {
         init_once();
 
-        let start = START_TSC.load(Ordering::Relaxed);
-        let tsc_hz = TSC_HZ.load(Ordering::Relaxed).max(1);
-        let tick_scale_q64 = TSC_TO_TICKS_Q64.load(Ordering::Relaxed);
+        let start = CLOCK_CAL.start_tsc.load(Ordering::Relaxed);
+        let tsc_hz = CLOCK_CAL.tsc_hz.load(Ordering::Relaxed).max(1);
+        let tick_scale_q64 = CLOCK_CAL.tsc_to_ticks_q64.load(Ordering::Relaxed);
         let tsc = read_cycle_counter();
         let delta = tsc.wrapping_sub(start);
         ticks_from_tsc_delta(delta, tsc_hz, tick_scale_q64)
@@ -256,12 +319,14 @@ impl Driver for TimeDriver {
             return;
         }
 
-        let mut queue = QUEUE.lock();
+        let mut queue = WAKE_QUEUE.queue.lock();
+        // Reserve u64::MAX strictly as the empty-queue sentinel for NEXT_WAKE.
         let at = coalesced_wake_tick(
             &queue,
             at,
             trueos_executor::raw::timer_slack_ticks_for_waker(waker),
-        );
+        )
+        .min(u64::MAX - 1);
 
         // A task can poll the same pending timer repeatedly, or have several
         // timers sharing its waker. Retain its earliest wake rather than using
@@ -276,17 +341,11 @@ impl Driver for TimeDriver {
                 queue.swap(idx - 1, idx);
                 idx -= 1;
             }
+            sync_next_wake_tick(&queue);
             return;
         }
 
-        let mut idx = 0;
-        while idx < queue.len() {
-            if at < queue[idx].at {
-                break;
-            }
-            idx += 1;
-        }
-
+        let idx = queue.partition_point(|entry| entry.at <= at);
         let entry = WakeEntry {
             at,
             waker: waker.clone(),
@@ -306,6 +365,7 @@ impl Driver for TimeDriver {
                 },
             );
         }
+        sync_next_wake_tick(&queue);
     }
 }
 

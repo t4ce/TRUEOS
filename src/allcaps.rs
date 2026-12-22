@@ -28,7 +28,7 @@ pub mod boot {
 }
 
 pub mod executor {
-    pub const EXEC_BENCH: bool = true;
+    pub const EXEC_BENCH: bool = false;
     /// Short spin iterations before `try_sti_hlt` on idle APs (0 = pure subtractive H-J).
     pub const AP_IDLE_SPIN_BEFORE_HLT_ITERS: u32 = 64;
     #[cfg(feature = "trueos_task_profile")]
