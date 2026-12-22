@@ -61,6 +61,13 @@ jobs:
           ref: main
           path: TRUEOS-Blueprints
 
+      - name: Check out TRUEOS-V
+        uses: actions/checkout@v7
+        with:
+          repository: t4ce/TRUEOS-V
+          ref: true
+          path: TRUEOS-V
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
