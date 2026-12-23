@@ -110,12 +110,6 @@ pub(super) const CMD_GROUPS: [NameGroup; 2] = [
 ];
 
 pub(super) const ADM_NAMES: &[NameEntry] = &[
-    // The mode legend clips crowded groups from the tail, so launchers that
-    // should remain discoverable in a narrower Shell3 window stay first.
-    NameEntry {
-        name: "ui5",
-        color: RgbaColor::Green,
-    },
     NameEntry {
         name: "cry",
         color: RgbaColor::Pink,
@@ -127,6 +121,10 @@ pub(super) const ADM_NAMES: &[NameEntry] = &[
     NameEntry {
         name: "disc",
         color: RgbaColor::Pink,
+    },
+    NameEntry {
+        name: "ui5",
+        color: RgbaColor::Green,
     },
     NameEntry {
         name: "tlb",
