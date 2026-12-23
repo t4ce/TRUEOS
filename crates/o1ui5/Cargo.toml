@@ -1,0 +1,18 @@
+[package]
+name = "o1ui5"
+version = "0.1.0"
+edition = "2021"
+description = "O(1) 2-triangle Shingle UI floor for TRUEOS (no_std, ui4 + vlayer/vgpu ready)"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "o1ui5"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Enable inside TRUEOS when wiring directly to crate::gpu::vgpu / vlayer.
+trueos-vgpu = []
+
+[dependencies]
+# Intentionally empty: core slab, hierarchy, SVG loader, and commands are pure no_std.

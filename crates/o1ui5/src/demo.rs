@@ -1,0 +1,354 @@
+//! Plug-and-play O1UI5 demo for TRUEOS `ui4` (`shell3`) and `vlayer`/`vgpu`.
+//!
+//! Demonstrates:
+//! 1. O(n) initial load of an SVG layout (`<g>` + `<rect>`) into the Shingle slab.
+//! 2. Multiple independent root groups (header + interactive panel + telemetry card).
+//! 3. O(1) slider animation (`Cmd::SetOrigin`) and panel translation (`Cmd::Translate`).
+//! 4. Immediate software blit into a `ui4` RGBA frame while `vgpu` is wired in.
+
+use crate::pipe::{ShingleBatch, VgpuSink};
+use crate::scene::{rgba, rgba_to_xrgb, Cmd, Handle, Scene, Shingle};
+
+/// Minimal SVG scene loaded once at startup in O(n).
+/// - Root 0: Top bar (`rect`)
+/// - Root 1: Main panel (`<g>`) with background, header, 3 rows, slider track & thumb
+/// - Root 2: Independent status card (`<g>`) proving multi-root geometry
+pub const DEMO_SVG: &[u8] = br##"<svg viewBox="0 0 960 540">
+  <rect x="0" y="0" width="960" height="36" fill="#141821" data-z="0.05" />
+  <rect x="16" y="10" width="88" height="16" fill="#F2C94C" data-z="0.06" />
+  <rect x="116" y="12" width="140" height="12" fill="#2B3245" data-z="0.06" />
+
+  <g transform="translate(48, 72) scale(1, 1)" data-z="0.10">
+    <rect x="0" y="0" width="460" height="260" fill="#181D27" data-z="0.01" />
+    <rect x="0" y="0" width="460" height="34" fill="#232A38" data-z="0.02" />
+    <rect x="16" y="11" width="110" height="12" fill="#E6E8EF" data-z="0.03" />
+    <rect x="424" y="11" width="20" height="12" fill="#F2C94C" data-z="0.03" />
+
+    <rect x="16" y="54" width="428" height="28" fill="#1F2533" data-z="0.02" />
+    <rect x="16" y="92" width="320" height="28" fill="#1F2533" data-z="0.02" />
+    <rect x="16" y="130" width="384" height="28" fill="#1F2533" data-z="0.02" />
+
+    <rect x="16" y="196" width="428" height="10" fill="#2E364A" data-z="0.03" />
+    <rect x="16" y="185" width="24" height="32" fill="#F2C94C" data-z="0.04" />
+  </g>
+
+  <g transform="translate(544, 72) scale(1, 1)" data-z="0.10">
+    <rect x="0" y="0" width="240" height="168" fill="#181D27" data-z="0.01" />
+    <rect x="0" y="0" width="240" height="28" fill="#232A38" data-z="0.02" />
+    <rect x="16" y="48" width="208" height="14" fill="#3B82F6" data-z="0.02" />
+    <rect x="16" y="74" width="164" height="14" fill="#10B981" data-z="0.02" />
+    <rect x="16" y="100" width="188" height="14" fill="#F2C94C" data-z="0.02" />
+    <rect x="16" y="126" width="112" height="14" fill="#EC4899" data-z="0.02" />
+  </g>
+</svg>"##;
+
+/// Slot indices assigned deterministically by `DEMO_SVG` order.
+const PANEL_GROUP: Handle = Handle(3);
+const ACCENT_BADGE: Handle = Handle(7);
+const SLIDER_THUMB: Handle = Handle(12);
+const SLIDER_MIN_X: f32 = 16.0;
+const SLIDER_SPAN_X: f32 = 404.0;
+const OWNED_SLAB_CAPACITY: usize = 64;
+
+pub struct Demo<'a> {
+    pub scene: Scene<'a>,
+    pub width: f32,
+    pub height: f32,
+    pub time_sec: f32,
+    slider_t: f32,
+    slider_dir: f32,
+}
+
+impl<'a> Demo<'a> {
+    /// Initialize the demo scene into a caller-owned `Shingle` slab.
+    pub fn init(slab: &'a mut [Shingle], width: f32, height: f32) -> Self {
+        let mut scene = Scene::new(slab);
+        let _ = scene.load_svg(DEMO_SVG);
+        Self {
+            scene,
+            width,
+            height,
+            time_sec: 0.0,
+            slider_t: 0.25,
+            slider_dir: 1.0,
+        }
+    }
+
+    /// Advance the animated slider in strictly O(1) (2 slab writes total).
+    pub fn step(&mut self, dt_sec: f32) {
+        advance(
+            &mut self.scene,
+            &mut self.time_sec,
+            &mut self.slider_t,
+            &mut self.slider_dir,
+            dt_sec,
+        );
+    }
+
+    /// Drag the entire panel and all 9 child shingles with a single O(1) write.
+    pub fn drag_panel(&mut self, dx: f32, dy: f32) {
+        self.scene.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
+    }
+
+    /// Hardware path: dispatch 1 instanced draw call to TRUEOS `vlayer` / `vgpu`.
+    pub fn submit_vgpu<S: VgpuSink>(&self, sink: &mut S) -> Result<(), &'static str> {
+        let batch = ShingleBatch::from_scene(&self.scene, self.width, self.height, self.time_sec);
+        sink.submit_shingles(&batch)
+    }
+
+    /// Day-1 `ui4` (`shell3`) bring-up path: software-blits the exact same shingle
+    /// scene into an XRGB8888 framebuffer (`0x00RRGGBB`) with zero allocations.
+    pub fn blit_ui4_xrgb(&self, fb: &mut [u32], width: u32, height: u32, stride_pixels: u32) {
+        blit_xrgb(&self.scene, fb, width, height, stride_pixels);
+    }
+
+    /// Software-blit the same scene into UI4's premultiplied RGBA8 surface.
+    pub fn blit_ui4_rgba(&self, fb: &mut [u8], width: u32, height: u32, stride_bytes: usize) {
+        blit_rgba(&self.scene, fb, width, height, stride_bytes);
+    }
+}
+
+/// Self-contained form of [`Demo`] for kernel owners that need to store the
+/// shingle slab, scene state, and UI4 window in one place without a self-borrow.
+pub struct OwnedDemo {
+    slab: [Shingle; OWNED_SLAB_CAPACITY],
+    active: u32,
+    pub width: f32,
+    pub height: f32,
+    pub time_sec: f32,
+    slider_t: f32,
+    slider_dir: f32,
+}
+
+impl OwnedDemo {
+    /// Load [`DEMO_SVG`] into a fixed no_std slab once at startup.
+    pub fn init(width: f32, height: f32) -> Self {
+        let mut slab = [Shingle::HIDDEN; OWNED_SLAB_CAPACITY];
+        let report = {
+            let mut scene = Scene::new(&mut slab);
+            scene.load_svg(DEMO_SVG)
+        };
+        debug_assert!(!report.truncated);
+        Self {
+            slab,
+            active: report.spawned,
+            width,
+            height,
+            time_sec: 0.0,
+            slider_t: 0.25,
+            slider_dir: 1.0,
+        }
+    }
+
+    pub fn active_count(&self) -> u32 {
+        self.active
+    }
+
+    /// Apply the demo's two O(1) slab mutations without reloading the SVG.
+    pub fn step(&mut self, dt_sec: f32) {
+        let mut scene = Scene::from_existing(&mut self.slab, self.active);
+        advance(
+            &mut scene,
+            &mut self.time_sec,
+            &mut self.slider_t,
+            &mut self.slider_dir,
+            dt_sec,
+        );
+    }
+
+    pub fn drag_panel(&mut self, dx: f32, dy: f32) {
+        let mut scene = Scene::from_existing(&mut self.slab, self.active);
+        scene.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
+    }
+
+    pub fn blit_ui4_rgba(&mut self, fb: &mut [u8], width: u32, height: u32, stride_bytes: usize) {
+        let scene = Scene::from_existing(&mut self.slab, self.active);
+        blit_rgba(&scene, fb, width, height, stride_bytes);
+    }
+}
+
+fn advance(
+    scene: &mut Scene<'_>,
+    time_sec: &mut f32,
+    slider_t: &mut f32,
+    slider_dir: &mut f32,
+    dt_sec: f32,
+) {
+    *time_sec += dt_sec;
+    *slider_t += dt_sec * 0.45 * *slider_dir;
+    if *slider_t >= 1.0 {
+        *slider_t = 1.0;
+        *slider_dir = -1.0;
+    } else if *slider_t <= 0.0 {
+        *slider_t = 0.0;
+        *slider_dir = 1.0;
+    }
+
+    // Smoothstep easing without libm.
+    let t = *slider_t;
+    let eased = t * t * (3.0 - 2.0 * t);
+    let thumb_x = SLIDER_MIN_X + eased * SLIDER_SPAN_X;
+
+    // O(1) slider thumb move + O(1) accent tint shift.
+    scene.apply(Cmd::SetOrigin(SLIDER_THUMB, [thumb_x, 185.0, 0.04]));
+    let g = (140.0 + eased * 85.0) as u8;
+    scene.apply(Cmd::SetColor(ACCENT_BADGE, rgba(242, g, 76, 255)));
+}
+
+fn visible_order(scene: &Scene<'_>) -> ([(u32, f32); 256], usize) {
+    let mut order = [(0, 0.0); 256];
+    let mut count = 0usize;
+    let active = scene.active_count();
+    for i in 0..active {
+        if count >= order.len() {
+            break;
+        }
+        let s = &scene.as_slice()[i as usize];
+        if s.diag[0] <= 0.0 || s.diag[1] <= 0.0 || (s.color >> 24) == 0 {
+            continue;
+        }
+        let (pos, _) = scene.resolve_world(i);
+        order[count] = (i, pos[2]);
+        count += 1;
+    }
+
+    // Insertion sort by world Z (back-to-front painter's order).
+    for i in 1..count {
+        let key = order[i];
+        let mut j = i;
+        while j > 0 && order[j - 1].1 > key.1 {
+            order[j] = order[j - 1];
+            j -= 1;
+        }
+        order[j] = key;
+    }
+    (order, count)
+}
+
+fn blit_xrgb(scene: &Scene<'_>, fb: &mut [u32], width: u32, height: u32, stride_pixels: u32) {
+    let bg = rgba_to_xrgb(rgba(10, 11, 14, 255));
+    for y in 0..height {
+        let row = (y * stride_pixels) as usize;
+        if row + width as usize > fb.len() {
+            break;
+        }
+        fb[row..row + width as usize].fill(bg);
+    }
+
+    let (order, count) = visible_order(scene);
+
+    for &(idx, _) in &order[..count] {
+        let s = &scene.as_slice()[idx as usize];
+        let (pos, size) = scene.resolve_world(idx);
+        let x0 = (pos[0] as i32).max(0).min(width as i32) as u32;
+        let y0 = (pos[1] as i32).max(0).min(height as i32) as u32;
+        let x1 = ((pos[0] + size[0]) as i32).max(0).min(width as i32) as u32;
+        let y1 = ((pos[1] + size[1]) as i32).max(0).min(height as i32) as u32;
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let alpha = (s.color >> 24) & 0xFF;
+        let sr = s.color & 0xFF;
+        let sg = (s.color >> 8) & 0xFF;
+        let sb = (s.color >> 16) & 0xFF;
+        let solid = rgba_to_xrgb(s.color);
+
+        for y in y0..y1 {
+            let row = (y * stride_pixels) as usize;
+            if row + x1 as usize > fb.len() {
+                break;
+            }
+            if alpha == 255 {
+                fb[row + x0 as usize..row + x1 as usize].fill(solid);
+            } else {
+                let inv = 255 - alpha;
+                for px in &mut fb[row + x0 as usize..row + x1 as usize] {
+                    let dr = (*px >> 16) & 0xFF;
+                    let dg = (*px >> 8) & 0xFF;
+                    let db = *px & 0xFF;
+                    let r = (sr * alpha + dr * inv) / 255;
+                    let g = (sg * alpha + dg * inv) / 255;
+                    let b = (sb * alpha + db * inv) / 255;
+                    *px = (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+    }
+}
+
+fn blit_rgba(scene: &Scene<'_>, fb: &mut [u8], width: u32, height: u32, stride_bytes: usize) {
+    let stride = stride_bytes.max(width as usize * 4);
+    for y in 0..height {
+        let row = y as usize * stride;
+        let Some(dst) = fb.get_mut(row..row + width as usize * 4) else {
+            break;
+        };
+        for pixel in dst.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[10, 11, 14, 255]);
+        }
+    }
+
+    let (order, count) = visible_order(scene);
+    for &(idx, _) in &order[..count] {
+        let s = &scene.as_slice()[idx as usize];
+        let (pos, size) = scene.resolve_world(idx);
+        let x0 = (pos[0] as i32).max(0).min(width as i32) as u32;
+        let y0 = (pos[1] as i32).max(0).min(height as i32) as u32;
+        let x1 = ((pos[0] + size[0]) as i32).max(0).min(width as i32) as u32;
+        let y1 = ((pos[1] + size[1]) as i32).max(0).min(height as i32) as u32;
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+
+        let r = (s.color & 0xFF) as u16;
+        let g = ((s.color >> 8) & 0xFF) as u16;
+        let b = ((s.color >> 16) & 0xFF) as u16;
+        let alpha = ((s.color >> 24) & 0xFF) as u16;
+        let inv = 255 - alpha;
+        let sr = (r * alpha + 127) / 255;
+        let sg = (g * alpha + 127) / 255;
+        let sb = (b * alpha + 127) / 255;
+
+        for y in y0..y1 {
+            let row = y as usize * stride;
+            let Some(row_pixels) = fb.get_mut(row..row + width as usize * 4) else {
+                break;
+            };
+            for pixel in row_pixels[x0 as usize * 4..x1 as usize * 4].chunks_exact_mut(4) {
+                let dst_alpha = u16::from(pixel[3]);
+                for (dst, src_pre_mul) in pixel[..3].iter_mut().zip([sr, sg, sb]) {
+                    *dst = (src_pre_mul + (u16::from(*dst) * inv + 127) / 255) as u8;
+                }
+                pixel[3] = (alpha + (dst_alpha * inv + 127) / 255).min(255) as u8;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+    use std::vec;
+
+    #[test]
+    fn owned_demo_animates_in_place_and_writes_ui4_rgba() {
+        let width = 960u32;
+        let height = 540u32;
+        let stride = width as usize * 4;
+        let mut frame = vec![0u8; stride * height as usize];
+        let mut demo = OwnedDemo::init(width as f32, height as f32);
+
+        assert_eq!(demo.active_count(), 20);
+        demo.blit_ui4_rgba(&mut frame, width, height, stride);
+        assert_eq!(&frame[(20 * stride) + 500 * 4..][..4], &[20, 24, 33, 255]);
+        assert_eq!(&frame[(300 * stride) + 600 * 4..][..4], &[10, 11, 14, 255]);
+        let before = frame.clone();
+
+        demo.step(0.2);
+        demo.blit_ui4_rgba(&mut frame, width, height, stride);
+        assert_ne!(frame, before);
+        assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    }
+}

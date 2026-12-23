@@ -12,6 +12,7 @@ license-file = "LICENSE"
 resolver = "3"
 members = [
     "crates/microflake",
+    "crates/o1ui5",
     "crates/trueos-crypto",
     "crates/trueos-credential-store",
     "crates/trueos-executor",
@@ -100,6 +101,7 @@ legacy_vm_checkpoint = []
 
 [dependencies]
 microflake = { path = "crates/microflake" }
+o1ui5 = { path = "crates/o1ui5" }
 trueos-terminal = { path = "crates/trueos-terminal" }
 # Experimental upstream paging API; see tools/docs/x86_64-next.md.
 # Keep the effective features explicit; do not follow changing upstream defaults.
