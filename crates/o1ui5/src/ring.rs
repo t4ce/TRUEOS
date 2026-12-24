@@ -1,7 +1,7 @@
 //! Two-generation retained shingle storage with timeline-gated reuse and
 //! exact 64-byte dirty-line tracking.
 
-use crate::scene::{Cmd, Handle, Scene, Shingle, SvgLoadReport};
+use crate::scene::{Cmd, Scene, Shingle, SvgLoadReport};
 
 const DIRTY_WORDS: usize = 4;
 const MAX_TRACKED_SLOTS: usize = DIRTY_WORDS * 64;
@@ -278,12 +278,20 @@ impl<const N: usize> SlabRing<N> {
     pub fn current_scene(&mut self) -> Scene<'_> {
         Scene::from_existing(&mut self.generations[self.write_gen], self.active)
     }
+
+    #[inline]
+    pub fn generation_bytes(&self, generation: usize) -> &[u8] {
+        let len = self.active as usize * core::mem::size_of::<Shingle>();
+        unsafe {
+            core::slice::from_raw_parts(self.generations[generation].as_ptr().cast::<u8>(), len)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::rgba;
+    use crate::scene::{Handle, rgba};
 
     #[test]
     fn timeline_gates_reuse_and_edits_mirror_into_next_generation() {

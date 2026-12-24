@@ -3468,7 +3468,10 @@ fn submit_resident_scene_geometry_batched(
                 native: Some(TriangleNativeDrawContract {
                     operation: TriangleNativeDrawOperation::ShingleFloor,
                     hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
-                    double_sided: false,
+                    // O1UI5 authoring order is screen-space clockwise under
+                    // the Y-flipped orthographic projection. Shingles have no
+                    // exterior/interior distinction, so keep both windings.
+                    double_sided: true,
                     front_face_clockwise: false,
                     vs_storage_bindings: [
                         TriangleStorageBufferBinding {
@@ -3484,7 +3487,10 @@ fn submit_resident_scene_geometry_batched(
                             byte_len: 0,
                         },
                     ],
-                    vf_sgvs_dw1: 0,
+                    // Zero VF inputs still carry @builtin(vertex_index): use
+                    // Mesa's zero-count SGVS encoding (element 0, component
+                    // 2, enable) on top of the constant-filled dummy element.
+                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
                     vf_sgvs_2_dw1: 0,
                     vf_sgvs_2_dw2: 0,
                     vertex_element_count: 0,

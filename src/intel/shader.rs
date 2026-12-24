@@ -210,6 +210,10 @@ pub(crate) fn o1ui5_shingle_pipeline() -> &'static TrianglePipeline {
     const _: () = assert!(
         generated_o1ui5_shingle::SOURCE_FNV1A64 == o1ui5::SHINGLE_WGSL_FNV1A64
     );
+    const _: () = assert!(generated_o1ui5_shingle::VS_USES_VERTEX_ID);
+    const _: () = assert!(!generated_o1ui5_shingle::VS_USES_INSTANCE_ID);
+    const _: () = assert!(generated_o1ui5_shingle::VS_COMPONENT_PACKING0 == 0xF);
+    const _: () = assert!(generated_o1ui5_shingle::VS_BINDING_TABLE_ENTRIES == 3);
     generated_o1ui5_shingle::pipeline()
 }
 

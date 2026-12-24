@@ -1116,7 +1116,21 @@ pub(crate) fn broker_ui4_shingle_floor_submit_v1(
         QueueHandle::from_raw(queue),
         SurfaceHandle::from_raw(request.surface),
         BufferHandle::from_raw(request.slab_buffer),
-        request.submit,
+        o1ui5::ShingleFloorSubmitV1 {
+            shader_package_digest: request.shader_package_digest,
+            slab_generation: request.slab_generation,
+            reserved: request.reserved,
+            slab_byte_offset: request.slab_byte_offset,
+            slab_byte_length: request.slab_byte_length,
+            active_count: request.active_count,
+            capacity: request.capacity,
+            push: o1ui5::FramePush {
+                view_proj: request.view_proj,
+                viewport: request.viewport,
+                time_sec: request.time_sec,
+                shingle_count: request.push_shingle_count,
+            },
+        },
     )
     .map_err(|error| error.errno())?;
     crate::ui4::blueprint_ui4::complete_vgpu_resident_surface_submission(

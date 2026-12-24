@@ -5626,8 +5626,11 @@ fn shingle_dummy_mesh() -> Result<Arc<crate::intel::render::ResidentTriangleMesh
         return Ok(Arc::clone(mesh));
     }
     let mesh = crate::intel::render::create_resident_indexed_mesh(
-        &[[0.0, 0.0, 0.0]],
-        &[0],
+        // Native shingle draws synthesize VF state from storage and never bind
+        // these vertices. The scene API still requires one valid resident mesh,
+        // so retain the smallest topology it admits.
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        &[0, 1, 2],
         crate::intel::render::ResidentScenePrimitiveTopology::TriangleList,
     )
     .map_err(|_| VgpuError::Unsupported)?;
@@ -5649,6 +5652,19 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
     submit
         .validate(o1ui5::SHINGLE_WGSL_FNV1A64)
         .map_err(|_| VgpuError::Unsupported)?;
+    let slab_len = usize::try_from(submit.slab_byte_length).map_err(|_| VgpuError::Unsupported)?;
+    let frame_offset = slab_len.checked_mul(2).ok_or(VgpuError::Unsupported)?;
+    let required = frame_offset
+        .checked_add(core::mem::size_of::<o1ui5::FramePush>())
+        .ok_or(VgpuError::Unsupported)?;
+    let expected_slab_offset = usize::from(submit.slab_generation)
+        .checked_mul(slab_len)
+        .ok_or(VgpuError::Unsupported)?;
+    if submit.slab_byte_offset != expected_slab_offset as u64
+        || submit.slab_byte_offset as usize > frame_offset
+    {
+        return Err(VgpuError::Unsupported);
+    }
     let mesh = shingle_dummy_mesh()?;
     let (
         window_id,
@@ -5663,58 +5679,40 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
     ) = {
         let mut broker = BROKER.lock();
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
-        ensure_live(device)?;
-        if !device.capabilities.contains(Capabilities::RENDER)
-            || !device.capabilities.contains(Capabilities::PRESENT)
-            || device.picasso_setup_in_flight
-            || device.voxy_stream_in_flight
-        {
-            return Err(VgpuError::Busy);
-        }
-        {
-            let queue = lookup_queue_mut(device, queue_handle)?;
-            if queue.class != QueueClass::Render || queue.in_flight != 0 {
+        let prepared = (|| -> Result<_, VgpuError> {
+            ensure_live(device)?;
+            if !device.capabilities.contains(Capabilities::RENDER)
+                || !device.capabilities.contains(Capabilities::PRESENT)
+                || device.picasso_setup_in_flight
+                || device.voxy_stream_in_flight
+            {
                 return Err(VgpuError::Busy);
             }
-            queue.in_flight = 1;
-        }
-        let surface_epoch = device.epoch;
-        let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
-            let surface = lookup_surface_mut(device, surface_handle)?;
-            if surface.epoch != surface_epoch || surface.in_flight != 1 {
-                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
-                return Err(VgpuError::Busy);
+            {
+                let queue = lookup_queue_mut(device, queue_handle)?;
+                if queue.class != QueueClass::Render || queue.in_flight != 0 {
+                    return Err(VgpuError::Busy);
+                }
+                queue.in_flight = 1;
             }
-            surface.in_flight = 2;
-            (
-                surface.window_id,
-                surface.phys,
-                surface.producer_gpu,
-                surface.bytes,
-                surface.width,
-                surface.height,
-                surface.pitch,
-            )
-        };
+            let surface_epoch = device.epoch;
+            let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
+                let surface = lookup_surface_mut(device, surface_handle)?;
+                if surface.epoch != surface_epoch || surface.in_flight != 1 {
+                    return Err(VgpuError::Busy);
+                }
+                surface.in_flight = 2;
+                (
+                    surface.window_id,
+                    surface.phys,
+                    surface.producer_gpu,
+                    surface.bytes,
+                    surface.width,
+                    surface.height,
+                    surface.pitch,
+                )
+            };
 
-        let slab_len = submit.slab_byte_length as usize;
-        let frame_offset = slab_len.checked_mul(2).ok_or(VgpuError::Unsupported)?;
-        let required = frame_offset
-            .checked_add(core::mem::size_of::<o1ui5::FramePush>())
-            .ok_or(VgpuError::Unsupported)?;
-        let expected_slab_offset = usize::from(submit.slab_generation)
-            .checked_mul(slab_len)
-            .ok_or(VgpuError::Unsupported)?;
-        if slab_len == 0
-            || submit.slab_byte_offset != expected_slab_offset as u64
-            || submit.slab_byte_offset as usize > frame_offset
-        {
-            lookup_surface_mut(device, surface_handle)?.in_flight = 1;
-            lookup_queue_mut(device, queue_handle)?.in_flight = 0;
-            return Err(VgpuError::Unsupported);
-        }
-
-        let import = {
             let record = lookup_buffer_mut(device, slab_buffer)?;
             let required_usage = BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE;
             if record.usage & required_usage != required_usage
@@ -5722,22 +5720,15 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
                 || record.in_flight != 0
                 || record.requested_bytes < required
             {
-                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
-                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
                 return Err(VgpuError::PermissionDenied);
             }
             let BufferBacking::Dma { phys: source_phys, virt } = &record.backing else {
-                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
-                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
                 return Err(VgpuError::Unsupported);
             };
             crate::intel::dma_flush(unsafe { virt.add(frame_offset) }, 80);
-            let frame_bytes = unsafe {
-                core::slice::from_raw_parts(virt.add(frame_offset), 80)
-            };
+            let frame_bytes =
+                unsafe { core::slice::from_raw_parts(virt.add(frame_offset), 80) };
             if frame_bytes != submit.push.as_bytes() {
-                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
-                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
                 return Err(VgpuError::Unsupported);
             }
             let source_phys = *source_phys;
@@ -5750,22 +5741,27 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
                 .map_err(|_| VgpuError::OutOfMemory)?;
                 record.render_import = Some(imported);
             }
-            let base = record.render_import.as_ref().expect("imported shingle slab").gpu_base();
+            let base = record
+                .render_import
+                .as_ref()
+                .expect("imported shingle slab")
+                .gpu_base();
+            let slab_gpu = base
+                .checked_add(submit.slab_byte_offset)
+                .ok_or(VgpuError::Unsupported)?;
+            let frame_gpu = base
+                .checked_add(frame_offset as u64)
+                .ok_or(VgpuError::Unsupported)?;
             record.in_flight = 1;
-            (base + submit.slab_byte_offset, base + frame_offset as u64)
-        };
-        (
-            window_id,
-            phys,
-            producer_gpu,
-            bytes,
-            width,
-            height,
-            pitch,
-            import.0,
-            import.1,
-        )
-    };
+            Ok((
+                window_id, phys, producer_gpu, bytes, width, height, pitch, slab_gpu, frame_gpu,
+            ))
+        })();
+        if prepared.is_err() {
+            rollback_shingle_device_leases(device, queue_handle, surface_handle, slab_buffer);
+        }
+        prepared
+    }?;
 
     let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
         phys,
@@ -5775,7 +5771,16 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         height,
         pitch,
     )
-    .ok_or(VgpuError::Unsupported)?;
+    .ok_or_else(|| {
+        rollback_shingle_submission_lease(
+            principal,
+            device_handle,
+            queue_handle,
+            surface_handle,
+            slab_buffer,
+        );
+        VgpuError::Unsupported
+    })?;
     let draw = crate::intel::render::ResidentSceneDraw {
         mesh: mesh.as_ref(),
         depth_flags: None,
@@ -5792,33 +5797,60 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         line_width_px: 0.0,
         clip_adjacency: false,
     };
+    let render_started = crate::chronos::monotonic_nanos();
     let rendered = crate::intel::render::render_resident_indexed_scene_frame_premultiplied_direct_to_surface(
         &[draw],
         Some([10, 11, 14, 255]),
         destination,
         false,
     );
+    let render_us =
+        crate::chronos::monotonic_nanos().saturating_sub(render_started) / 1_000;
     let release = ui4_indexed_target_release(&rendered, 1, phys, bytes);
+    let render_error = rendered.as_ref().err().copied();
+    let transient_busy = matches!(render_error, Some("render-busy" | "render-storage-busy"));
     let Some(release) = release else {
-        rollback_indexed_submission_lease(
-            principal,
-            device_handle,
-            queue_handle,
-            surface_handle,
+        if transient_busy {
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Busy);
+        }
+        let completed_draws = rendered
+            .as_ref()
+            .ok()
+            .map_or(0, |result| result.completed_draws);
+        let requested_draws = rendered
+            .as_ref()
+            .ok()
+            .map_or(0, |result| result.requested_draws);
+        crate::log_error!(target: "vgpu";
+            "vgpu: shingle floor rejected stage=resident-render-completion error={} expected_draws=1 completed_draws={} requested_draws={} render_us={} target_phys=0x{:X} target_bytes=0x{:X} action=device-lost-and-frame-quarantine\n",
+            render_error.unwrap_or("missing-exact-release"),
+            completed_draws,
+            requested_draws,
+            render_us,
+            phys,
+            bytes,
         );
         {
             let mut broker = BROKER.lock();
-            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
-                && let Ok(record) = lookup_buffer_mut(device, slab_buffer)
-            {
-                record.in_flight = 0;
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                device.lost = true;
+                if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
+                    queue.in_flight = 0;
+                    queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+                }
+                if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+                    surface.in_flight = 3;
+                }
             }
         }
-        return Err(if rendered.is_err_and(|error| matches!(error, "render-busy" | "render-storage-busy")) {
-            VgpuError::Busy
-        } else {
-            VgpuError::DeviceLost
-        });
+        return Err(VgpuError::DeviceLost);
     };
 
     let physical = require_physical()?;
@@ -5856,7 +5888,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         physical_publish_sequence: release.sequence(),
     };
     crate::log_info!(target: "vgpu";
-        "vgpu: shingle floor retired principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 buffer={} target={}x{} timeline={} render_release={} path=o1ui5-shingle-floor->resident-render0->ui4\n",
+        "vgpu: shingle floor retired principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 draws=1 buffer={} target={}x{} timeline={} render_release={} render_us={} path=o1ui5-shingle-floor->resident-render0->ui4\n",
         principal,
         o1ui5::SHINGLE_WGSL_FNV1A64,
         submit.slab_generation,
@@ -5869,6 +5901,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         height,
         point.value,
         release.sequence(),
+        render_us,
     );
     Ok(Ui4SurfaceIndexedCompletion {
         window_id,
@@ -7706,6 +7739,42 @@ fn rollback_indexed_submission_lease(
         if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
             queue.in_flight = 0;
         }
+    }
+}
+
+fn rollback_shingle_device_leases(
+    device: &mut VirtualDevice,
+    queue_handle: QueueHandle,
+    surface_handle: SurfaceHandle,
+    slab_buffer: BufferHandle,
+) {
+    if let Ok(record) = lookup_buffer_mut(device, slab_buffer)
+        && record.in_flight == 1
+    {
+        record.in_flight = 0;
+    }
+    if let Ok(surface) = lookup_surface_mut(device, surface_handle)
+        && surface.in_flight == 2
+    {
+        surface.in_flight = 1;
+    }
+    if let Ok(queue) = lookup_queue_mut(device, queue_handle)
+        && queue.in_flight == 1
+    {
+        queue.in_flight = 0;
+    }
+}
+
+fn rollback_shingle_submission_lease(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    queue_handle: QueueHandle,
+    surface_handle: SurfaceHandle,
+    slab_buffer: BufferHandle,
+) {
+    let mut broker = BROKER.lock();
+    if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+        rollback_shingle_device_leases(device, queue_handle, surface_handle, slab_buffer);
     }
 }
 

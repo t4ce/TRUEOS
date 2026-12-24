@@ -1,561 +1,483 @@
-O1UI5 / UI4 INTEGRATION REVIEW REPORT
-====================================
+O1UI5 / BLUEPRINT VGPU INTEGRATION REPORT
+==========================================
 
 Date: 2026-12-24 (Europe/Berlin)
-Scope: o1ui5 crate moved into TRUEOS, Shell3 ADM launcher, UI4 preview window,
-       measured bare-metal behavior, and proposed vGPU / Blueprint scheduling
-       path for future hardware rendering.
+Scope: TRUEOS o1ui5 crate, Shell3 dewire, TRUEOS-V public grant, owner-scoped
+       kernel broker, Render0 shingle pipeline, baked shader artifacts, and the
+       packaged o1ui5-demo Blueprint.
 
-Evidence source:
-  bld/baremetal-logs/trueos-baremetal.2.log
-  Source inspection in src/shell3/, src/ui4/, src/gpu/vgpu.rs, and TRUEOS-V.
-
-Report cutoff: the evidence below is frozen at log line 2198 while the UI5
-window was still open. Log line references are stable for the captured run;
-the log kept growing after this cutoff. Most bare-metal log
-records do not carry wall-clock timestamps, so timing statements use the
-reported counters rather than inferred wall-clock times.
+Status: implementation, compile-only shader bake, Blueprint pack/publication,
+        kernel build, rig-image publication, and reset acknowledgement are
+        complete. This revision has not yet produced a bare-metal UI5 frame
+        capture. The trace below is therefore the exact expected log contract,
+        with placeholders for values that only the physical rig can supply.
 
 
-1. EXECUTIVE ASSESSMENT
------------------------
+1. OUTCOME
+----------
 
-The end-to-end integration works on the physical display. In ADM mode, typing
-"ui5" latches as a normal Shell3 name, creates a centered 960x540 UI4 window,
-retains a 20-shingle scene in a 64-slot slab, animates two shingle fields, and
-presents through a double-buffered RGBA UI4 frame. The display path reached the
-UI4 direct scanout plane and showed the animated result.
+The former Shell3-owned CPU preview has been removed. Typing "ui5" in ADM
+still latches through the existing green ui5 entry, but the command now starts
+the normal Blueprint named o1ui5-demo. The Blueprint owns the 960x540 visual
+UI4 frame, retained shingle scene, Render queue, and two-generation DMA slab.
+It emits one shingle-floor submission per visual cadence tick.
 
-This is a successful CPU bring-up, not yet a GPU workload prototype. Every
-observed UI5 scanout record has guc_jobs=0. The WGSL source is compiled into the
-Rust crate as a string, but it was not executed, nor was a shader package
-admitted by the vGPU broker. The current preview is kernel-owned by Shell3. It
-does not pass through a Blueprint VM, the Blueprint vGPU API, Render0, or a GPU
-timeline.
+The o1ui5-demo package is an on-demand Blueprint. It was added to the Blueprint
+workspace and apps.json, and was published to the Apps remote. It was not
+promoted to a buildin and buildins.json was not changed.
 
-The run also exposed three review items:
-
-  - The first presentation entered UI4 with 13 present retries before the
-    compositor recovered.
-  - Two scheduled UI5 updates could not acquire a free back buffer. The UI5
-    animation stalled for those updates and succeeded on later passes.
-  - While UI5 was animating, the Shell3 worker's normal work became materially
-    heavier because it now performs a full 960x540 CPU paint and DMA flush.
-
-Functionally the result is ready to demo. For review as a productionized
-architecture it should first gain explicit UI5 frame telemetry and intentional
-backpressure handling, then a dedicated admitted vGPU path if the purpose is to
-measure the shingle design rather than its software fallback.
+There is no runtime WGSL compiler or downloaded shader module in this path.
+The shingle WGSL was compiled once into Render0 Gen12 ISA for 8086:4680 and
+linked into the kernel. The Blueprint/kernel boundary carries the source digest
+as a compatibility pin; the kernel contains a compile-time assertion that the
+linked executable was generated from that exact WGSL.
 
 
-2. WHAT WAS INTEGRATED
-----------------------
+2. ARTIFACTS AND IDENTITIES
+---------------------------
 
-Crate and dependency:
+Blueprint package:
+  path    TRUEOS-Blueprints/dist/o1ui5-demo.bp
+  bytes   44,292
+  sha256  22f983dc543a959f27b14c5b641950ad4351fc596e2430466a90c09daed97137
+  remote  smb://pdjb/home-share/TRUEOS_SITE/apps/o1ui5-demo.bp
+          published hash matches the local package
 
-  - crates/o1ui5 is a dependency-free no_std Rust crate and a workspace member.
-  - The crate provides the 64-byte Shingle layout, Scene and O(1) Cmd edits,
-    OwnedDemo, an RGBA software blitter, FramePush, ShingleBatch, VgpuSink, and
-    the embedded SHINGLE_WGSL source.
-  - OwnedDemo loads DEMO_SVG once. The test scene contains 20 active shingles
-    in a fixed 64-entry slab (4096 allocated bytes, 1280 active bytes).
+Kernel rig image:
+  directory  TRUEOS/tgt/rig-images/release.cytqxw
+  ELF sha256 e87fce4c43e7e754c5ef76801ae3f2ca5fb7ff718fb368762d84663a5656ac88
+  archive    TrueOS.tar.lz4, 21,113,135 bytes
+  tar sha256 2259213c62691a294f93fe7608a052927e451d18e766afdd6717a2d00479a2d2
+  live link  tgt/TrueOS.tar.lz4 -> pxe-current/TrueOS.tar.lz4
 
-Shell3 and UI4 integration:
+CABI:
+  contract lock  abi/portal-cabi-v2.sha256
+  sha256         42c64466654ce6cbceeee153a36896fc1a8c032f1824141a676ba3850ce983fd
+  pack result    imports=17, kernel loader imports=23, compatible=1
 
-  - src/shell3/names.rs registers green "ui5" in ADM_NAMES.
-  - src/shell3/shell3.rs retains one ui5::Preview per Shell3 instance and opens
-    or focuses it when the exact name latches in ADM mode.
-  - src/shell3/ui5.rs creates a 960x540, premultiplied RGBA8888, Dirty/Double
-    UI4 frame and a movable additional window owned by SHELL3_SERVICE.
-  - The preview paints at a hard-coded 30 Hz interval (33,333,333 ns). Each
-    paint retains the slab, applies two O(1) mutations, fills the complete
-    frame, flushes the CPU mapping, marks it opaque, publishes the frame, and
-    publishes full-window damage to the broker.
-  - src/shell3/service.rs wakes the owning Shell3 worker when the preview is
-    due. The worker already polls at 10 ms while it owns shell work.
-  - Dropping Preview closes the window, finishes the additional session, and
-    retires the frame.
+Shader bake:
+  WGSL source sha256  71b35f4c25fcb360fb071146526b2910fc977bfff18401955ad156197083b0bd
+  WGSL FNV-1a64       05a0b8785ff3553c
+  VS SIMD8            5,608 bytes, 389 reported compiler instructions
+  VS sha256           1218109b72bac180fccf90ae0f55b275e646a9bbbd79ed2412dec065b7fff611
+  PS SIMD16             48 bytes, 5 instructions
+  PS sha256           b86ee0c75cf37248058fb361220ebf2f9edf60aff6fd674ad468908ccec6b1f4
+  metadata            compile_only=true, baremetal_verified=false
 
-There are no new buildins, no buildins.json entry, and no new app subsystem.
-
-
-3. CURRENT CPU-SIDE FLOW
-------------------------
-
-  operator types "ui5" in ADM
-        |
-        v
-  Shell3 exact-name recognizer (ADM_NAMES)
-        |
-        v
-  ui5::Preview::open
-        |-- create_frame: 960x540, RGBA premultiplied, Dirty, Double
-        |-- begin_additional_window_session
-        |-- OwnedDemo::init: load SVG once into [Shingle; 64]
-        |-- software paint + dma_flush + publish_frame_buffer
-        |-- create_window: MOVABLE_FRAME, broker-owned session
-        +-- publish_window_frame(FULL)
-        |
-        v
-  UI4 window broker / compositor
-        |
-        v
-  slot 2 direct scanout, alternating frame buffers 0 and 1
-
-For each due animation frame:
-
-  Shell3 worker present
-    -> Preview::present
-    -> OwnedDemo::step: SetOrigin(thumb) + SetColor(accent), two slab writes
-    -> render_frame
-       -> acquire_frame_buffer
-       -> writable_rgba_view
-       -> blit_ui4_rgba over the entire 960x540 surface
-       -> dma_flush
-       -> mark_frame_buffer_fully_opaque
-       -> publish_frame_buffer
-    -> publish_window_frame(FULL)
-
-The shingle scene is retained in ordinary kernel memory in this path. There is
-no GPU mapping, resident mesh, push-constant upload, shader dispatch, or render
-fence.
+The rig build packaged the 12 existing buildins, compiled the release kernel,
+published the new PXE/live-update files, and received the ESP32 reset
+acknowledgement. The reset occurred after the final kernel-side changes. The
+last Blueprint repack only changed a telemetry field label in the Blueprint;
+the reset kernel already contains the same ABI and render path.
 
 
-4. MEASURED BARE-METAL EVIDENCE
--------------------------------
+3. OWNERSHIP AND API PLACEMENT
+------------------------------
 
-4.1 Image identity
+crates/o1ui5
+  Dependency-free no_std crate shared by the Blueprint and kernel sides.
+  It owns the 64-byte Shingle ABI, retained scene, O(1) Cmd edits, two
+  generations, dirty tracking, frame type, source digest, and validation:
 
-Log line 430 proves that the successful test ran the newly built image:
+    FramePush                  80 bytes
+    ShingleFloorSubmitV1      120 bytes
+    Shingle                    64 bytes
+    generation length        4096 bytes (64 slots)
+    active scene              20 shingles (1280 bytes)
+    requested DMA buffer     8272 bytes = 2 * 4096 + 80
 
-  Boot timestamp missing or older than the kernel. Using kernel build time
-  (2026-12-23 23:49:01 UTC) until NTP sync.
+  SlabRing keeps coherent generation arrays, mirrors O(1) edits, and refuses
+  reuse until the recorded timeline point has retired. FrameTimings and
+  FrameTelemetry separate presented, busy, and failed frames and keep the
+  average upload duration, grant-call duration, publish duration, and buffer
+  index.
 
-4.2 Window and frame allocation
+TRUEOS-V
+  Device::submit_ui4_shingle_floor_v1 is the public Blueprint wrapper. It
+  validates the bounded request with the pinned digest and checks device
+  ownership of the queue and Ui4Surface before entering the C ABI.
 
-Log lines 1644-1645 show how UI4 placed the preview:
+  The public wire record ShingleFloorSubmitRequestV1 is 136 bytes because it
+  carries surface and slab-buffer handles. The flattened 120-byte crate value
+  plus two 8-byte handles yields the 136-byte C ABI/VMCALL payload.
 
-  ui4 window plane assigned requested_slot=0 assigned_slot=2
-  presentation=lease buffering=Double owner=KernelApp(11)
-  session=65538 window=65538 phase=post-spawn-rebalance
+TRUEOS kernel broker
+  trueos_cabi_vgpu_ui4_shingle_floor_submit_v1 forwards
+  OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V1 (0x23D). The broker revalidates:
 
-  ui4/overlay-direct-required: slot=2 sources=1 window=65538
-  frame=4294967299 state=Ready source=960x540 placement=336x189@1112,625
-  arc=0 gpu_authored=0 release=0 action=preserve-live-plane-and-retry
-  shader_fallback=removed cpu_fallback=disabled
+    - digest equals the compiled-in SHINGLE_WGSL_FNV1A64;
+    - generation is 0 or 1 and offset is generation * generation_length;
+    - capacity and active count are bounded and the push count matches active;
+    - projection, viewport, and time are finite;
+    - the DMA buffer belongs to the caller, is idle, has write+storage usage,
+      and is large enough for both generations plus 80 frame bytes;
+    - the exact 80 bytes in owner DMA storage equal the submitted frame data;
+    - the queue is an idle Render queue and the UI4 surface is owned and live.
 
-The placement values are the broker's opening transition state. Successful
-scanout records subsequently use the full 960x540 destination.
+  On the first valid submission the owner DMA allocation is mapped once into
+  Render0's persistent PPGTT resource window without copying its pages. The
+  vGPU buffer record owns that mapping until the buffer can be destroyed.
 
-The initial handoff produced 13 compositor present failures (lines 1645-1654),
-then explicitly recovered:
+  Transient renderer busy rolls the queue, surface, and buffer reservations
+  back. Any other incomplete or unreleased render marks the device lost and
+  quarantines the surface instead of making writable storage available to a
+  possibly live GPU reference.
 
-  ui4 compositor recovered failures=13 action=continue
+src/intel/render
+  ShingleFloor is a dedicated ResidentSceneFragmentContract and native draw
+  operation. Render0 selects generated_o1ui5_shingle directly, binds:
 
-The review should treat this as an unresolved bring-up quality issue even
-though the visual result recovers. The log establishes that the first RGBA
-overlay could not be presented directly in its initial owner/plane state and
-that the compositor retry loop eventually made the plane usable. It does not by
-itself prove which state transition resolved the condition.
+    BTI 0  render target
+    BTI 1  active retained Shingle range
+    BTI 2  80-byte frame storage
 
-4.3 Successful direct scanout
+  The draw is one non-indexed TriangleList submission with
+  6 * active_count = 120 vertices and no fetched vertex or index buffer.
+  Gen12 still requires one Vertex Element State structure, so the native
+  encoder mirrors Mesa's zero-input shape: a null vertex buffer, one valid
+  R32G32B32A32 element filled with constants 0,0,0,1, four-component packing,
+  and 3DSTATE_VF_SGVS injecting the implicit vertex index into element 0
+  component 2. That lets the storage-only VS receive @builtin(vertex_index)
+  without fetching a vertex buffer.
+  Vertex index selects shingle and corner. The two triangles are double-sided
+  because the screen-space Y flip makes their authored order clockwise and a
+  shingle has no exterior/interior winding distinction. Both CLIP early
+  backface rejection and RASTER back-face culling are disabled for that
+  contract so neither fixed-function stage can discard a shingle.
 
-Representative records:
-
-  line 1657: slot=2, producer_buffer=1, source_phys=0x13177000,
-             display_gpu=0x90000000, source=960x540, pitch=0xF00,
-             guc_jobs=0, ownership=display-live, elapsed_us=2000
-
-  line 1705: slot=2, producer_buffer=0, source_phys=0x12F7C000,
-             display_gpu=0x92000000, source=960x540, pitch=0xF00,
-             guc_jobs=0, ownership=display-live, elapsed_us=3000
-
-These records show a stable frame handle (producer_frame=4294967299), both
-double-buffer allocations in use, an exact 3840-byte pitch (960 * 4), the RGB
-slot-2 asynchronous path, and successful display ownership. At report cutoff,
-34 sampled direct-scanout records had been emitted by the report cutoff:
-
-  display-ready elapsed_us: min 1,000; average 8,588; max 17,000
-  sampled producer buffers: buffer 0 = 15, buffer 1 = 19
-  window publish serial observed from 8 through 3,684
-  guc_jobs: 0 in every UI5 scanout record
-
-elapsed_us is the UI4 direct-present path's time to a display-ready
-acknowledgement. It is not the OwnedDemo paint duration. The log samples one
-scanout record per 120 compositor checkpoints, so these are observations, not a
-histogram of every presented frame.
-
-4.4 Worker cost while the preview is active
-
-The input-timing logger reports five-second aggregates for Shell3's executor.
-Before UI5 opened, the final carrier-4 sample was (line 1607):
-
-  shell3-service-pass: n=312 mean=6 ms max=11 ms ge10=3 (about 1.0%)
-  sleep-overrun:       n=312 mean=0 ms max=0 ms
-
-Immediately after the UI5 window appeared (lines 1661 and 1680):
-
-  first overlap:       n=292 mean=7 ms max=34 ms ge10=25 (about 8.6%)
-  next full interval:  n=233 mean=11 ms max=16 ms ge10=117 (about 50.2%)
-
-Across 32 subsequent carrier-4 pass samples while UI5 remained open, the
-reported window mean stayed at 11 ms, maxima were generally 16-17 ms with a
-34 ms opening outlier, and the number of >=10 ms passes was 117-119 of 233.
-All 32 sampled sleep-overrun counters remained mean=0 max=0.
-
-Interpretation:
-
-  - The soft cost is roughly +5 ms per worker pass on average, but this is not
-    a controlled benchmark: UI4 window movement and other Shell3 work occurred
-    in the same intervals.
-  - A 5 ms average increase at 30 Hz is approximately 150 ms of additional CPU
-    work per second, before accounting for peak passes. This is a useful order
-    of magnitude, not a precise one-core utilization measurement.
-  - The 10 ms worker timer currently absorbs most work, but peaks already reach
-    half of the 33 ms production interval. Concurrent Shell3 presentation or
-    more preview instances can consume that headroom.
-  - The current log does not separate slab mutation, pixel fill, cache flush,
-    frame acquisition, or broker publication within that worker time.
-
-4.5 UI4 compositor behavior
-
-After the opening recovery, 46 compositor-profile windows reported:
-
-  failed:          0 in every profile
-  sync average:    1-8 us
-  sync maximum:    1,000-2,000 us
-  wake-late average: 1-37 us
-  wake-late maximum: 1,000-7,000 us
-  submit average:  7-79 us
-  poll model:      one-shot-no-spin
-  idle wake:       broker-signal
-
-Representative steady profile (line 1986):
-
-  turns=30736 samples=1024 prepare=178 unchanged=89 fast_unchanged=89
-  prepared=89 pending_entry=846 failed=0 sync_avg_us=6 sync_max_us=1000
-  wake_late_avg_us=3 wake_late_max_us=1000
-  drive_avg_us=submit:56/.../surflive_poll:0
-  drive_calls=submit:178/.../surflive_poll:846
-
-The UI4 waiter is event-driven and does not spin. The additional CPU work is
-predictably charged to the Shell3 producer side, while steady compositor work
-remains small.
-
-4.6 Observed frame misses
-
-Log lines 1670 and 1690 record the only explicit UI5 failures in this run:
-
-  ui5: preview update failed slot=4
-       error=ui5: preview frame buffer unavailable
-
-That message is emitted when acquire_frame_buffer cannot find a writable buffer
-in the two-buffer ring. The broker was therefore still using or holding both
-ownership states when Shell3's fixed 33 ms timer fired. The demo continued on a
-later pass and no display failure followed. For review, these are legitimate
-backpressure events and should be counted separately from rendering failures.
-
-At entry to the UI5 event, the same UI4 compositor interval also reported two
-Shell3 destination-buffer busy retries (lines 1650-1653). Those belong to
-Shell3's own text frame, not the 960x540 UI5 frame, but show that the initial
-plane rebalance transiently competed for reader ownership across the service's
-two frames.
+Shell3
+  src/shell3/names.rs still contains the green "ui5" entry immediately after
+  "disc". src/shell3/ui5.rs was deleted and all Shell3 preview state, paint,
+  presentation, and reap hooks were removed. The ADM handler only calls the
+  normal launch_named_app("o1ui5-demo", false) path. If the AppDB does not
+  contain the package, the existing Apps Blueprint fetches it from the
+  published app remote.
 
 
-5. RESOURCE AND SCHEDULING IMPACT TODAY
+4. SHADER BAKE AND ADMISSION
+----------------------------
+
+Tool:
+  tools/o1ui5_shader_bake.py
+
+Input:
+  crates/o1ui5/shaders/shingle.wgsl
+
+Local compiler environment:
+  instrumented Mesa ANV build under /tmp/o1ui5-mesa-build/build11
+  no-op DRM shim compiled for target 8086:4680 (ADL-S UHD 770, Gen12)
+
+The shader was adapted to Render0's real interface:
+
+  - Render0 has no general vertex-shader push-constant packet for this path.
+  - FramePush is therefore read from storage BTI 2.
+  - The retained generation is storage BTI 1.
+  - There is no vertex buffer, index buffer, sampler, scratch memory, or push
+    constant range.
+  - vertex_index / 6 chooses the shingle and vertex_index % 6 chooses the
+    procedural quad corner.
+
+Outputs:
+  crates/trueos-shader/o1ui5_shingle/       binaries, IGA, NIR, metadata, log
+  crates/trueos-shader/generated_o1ui5_shingle.rs
+
+The bake is compile-only: it proves that the local ANV toolchain emitted valid
+Gen12 executable images and exposed the expected BTI/vertex-index/VUE metadata.
+It does not prove that the assembled TrueOS fixed-function state executes
+those images on physical hardware. The first new bare-metal grant is the
+hardware proof.
+
+
+5. BLUEPRINT FLOW AND SCHEDULING IMPACT
 ---------------------------------------
 
-Retained scene:
-
-  - 64 Shingle slots allocated, 20 active.
-  - 4096 bytes allocated; 1280 bytes active.
-  - Slider step changes two u32/f32 fields, independent of shingle count.
-
-UI4 frame storage:
-
-  - One 960x540 RGBA frame handle with two buffers.
-  - 2,073,600 bytes per buffer; approximately 4.15 MB for the ring.
-  - Every animation frame writes all visible pixels and publishes FULL damage.
-
-CPU path:
-
-  - Shell3 worker paints at 30 Hz.
-  - The software blitter walks 20 shingles, sorts them by Z, and rasterizes
-    every rectangle into a full frame; background clearing dominates.
-  - The cost is paid on the executor that owns that Shell3 instance. Additional
-    Shell3 instances with open UI5 windows create independent preview costs.
-
-Display path:
-
-  - UI4 direct present consumes the CPU-authored opaque RGBA buffers on slot 2.
-  - The display path needs no GuC jobs and performs no Render0 submission.
-  - Direct-present ready latency was low relative to the 30 Hz interval, with
-    occasional 15-17 ms samples. No missed-vsync count is logged directly.
-
-
-6. vGPU AND BLUEPRINT SCHEDULING PATH FOR HARDWARE SHINGLES
--------------------------------------------------------------
-
-6.1 Important ownership boundary
-
-The current "ui5" window belongs to Shell3, a kernel service. A Blueprint VM
-does not own that window, frame, device queue, or surface. Guest vGPU calls
-resolve surfaces through the calling Blueprint owner and reject handles from a
-different owner. Therefore a Blueprint cannot simply call the public vGPU API
-to schedule work onto the current kernel-owned UI5 frame.
-
-There are two coherent designs:
-
-  A. Kernel-native preview (smallest change): Shell3 keeps ownership and calls
-     a kernel-internal admitted shingle renderer for its own UI4 frame. This
-     preserves one-command launch and avoids a VM, but is not exercising the
-     Blueprint API.
-
-  B. Blueprint-owned preview (ecosystem exercise): an O1UI5 Blueprint owns the
-     window and frame, imports the GPU back buffer through the public vGPU API,
-     owns a Render queue, submits the shingle workload, and publishes with the
-     returned release. Shell3's command would launch or select that Blueprint.
-     This exercises owner isolation, vGPU timelines, and Blueprint scheduling.
-
-The review should decide which claim the demo is meant to prove. Implementing
-A and describing it as a Blueprint-scheduled workload would be inaccurate.
-
-6.2 Existing public vGPU contracts that fit
-
-TRUEOS-V already exposes the necessary ownership model:
-
-  - QueueClass::Render, Compute, Copy and create_queue().
-  - VgpuContext::acquire_ui4_surface(window): imports the current UI4
-    back-buffer write lease after the frame's GPU begin operation.
-  - Ui4Surface::drop/discard: cancels an unused imported lease.
-  - A successful submit consumes Ui4Surface and returns TimelinePoint; failure
-    remains fail-closed and does not silently fall back to CPU.
-  - UI4 Blueprint frame begin consumes a visual-cadence ticket and returns Busy
-    under cadence or ownership backpressure. visual_frame_retry_ms describes
-    the remaining deadline instead of requiring a fixed producer poll loop.
-  - The kernel publishes a Blueprint GPU frame only with a matching compute or
-    render release in pending_gpu_release / pending_render_release. The release
-    must match the exact physical allocation.
+Per-frame call order:
+
+  Shell3 ADM "ui5"
+    -> normal Blueprint launch
+    -> apps fetch/pull o1ui5-demo when not already cached
+    -> run()
+         Frame::open_visual(960x540, 60 Hz)
+         Device::open(RENDER|PRESENT)
+         create Render queue
+         create one 8272-byte owner DMA buffer
+         OwnedDemo::init() loads DEMO_SVG once into SlabRing<64>
+
+  every admitted visual frame:
+    frame.begin_visual_gpu_frame()
+      kernel waits for the 60 Hz visual cadence ticket and grants one
+      GPU-only back buffer
+
+    device.acquire_ui4_surface(window)
+      imports that exact back buffer into the Blueprint vGPU device
+
+    device.timeline(queue).completed
+      obtains the retired timeline used by the ring-reuse gate
+
+    demo.step_gated(dt, retired)
+      O(1) SetOrigin(SLIDER_THUMB=12) and SetColor(ACCENT_BADGE=7)
+      mirrors the two edits for the next coherent generation
+
+    device.write_buffer(slab, generation_base + dirty_offset, dirty_span)
+      CPU copies the bounding dirty span and executes cache-line flush+fence
+
+    device.write_buffer(slab, 8192, FramePush)
+      publishes the exact 80-byte frame record
+
+    device.submit_ui4_shingle_floor_v1(queue, surface, slab, descriptor)
+      crosses the VMCALL/CABI boundary
+      broker validates and maps the owner DMA buffer into Render0
+      Render0 clears the target and emits the single 120-vertex draw
+      broker waits for the exact target release proof, unmaps the imported
+      UI4 surface lease, advances the queue timeline, and returns TimelinePoint
 
-These contracts can carry a shingle submission without changing UI4 ownership
-or adding a second display path.
+    demo.commit_submitted(point.value)
+    frame.publish(full 960x540 damage)
+      makes the released GPU producer visible to the UI4 compositor/display
 
-6.3 Why existing submissions are not a drop-in fit
+Upload volume:
+  - The first two frame opportunities can upload a full 1280-byte active
+    generation because both generations initially carry a full-dirty proof.
+  - After both generations are coherent, the current two edits touch slots 7
+    and 12. take_dirty_span() deliberately returns one bounding span:
+    offset 448, length 384 bytes. The exact line bitmap knows only 128 bytes
+    changed, but a single range upload is simpler at the vGPU boundary.
+  - Steady per-frame CPU upload data is therefore 384 + 80 = 464 bytes.
+  - Render0 still submits 120 vertices and one draw for the 20 active
+    shingles. The other 44 slab slots are capacity, not draw work.
+
+The current grant is completion-synchronous. A successful return from
+submit_ui4_shingle_floor_v1 already has a completed timeline point and exact
+GPU release. This is simple and fail-closed, and it lets the two-generation
+ring prove timeline gating, but it does not overlap application preparation
+for frame N+1 with Render0 execution of frame N. The grant-call timing will
+therefore be dominated by kernel validation plus command submit/completion,
+not just queue enqueue. An asynchronous enqueue API would be a separate,
+larger scheduling change.
+
+The Blueprint no longer runs inside a Shell3 worker and no longer paints
+960x540 pixels on the CPU. Its only steady CPU scene work is two O(1) edits,
+two bounded write_buffer calls, and bookkeeping. The render workload runs on
+Render0. The display plane is independently paced and direct-scanned out.
 
-  - submit_ui4_indexed_batch_v2 accepts admitted pipelines and V2 vertex/index
-    batches. The kernel validates the pipeline against known shader-package
-    contracts. The current O1UI5 WGSL is not an admitted package.
-  - submit_retained_frame_v3 retains large scenes through fixed Triton/Picasso
-    vertex layouts, up to four draw ranges, and 64-byte RetainedTransformSeed
-    rows. It does not expose a caller-defined 64-byte Shingle storage buffer
-    plus 80-byte FramePush push-constant contract.
-  - The existing retained path is valuable for ordinary meshes and many seed
-    transforms, but translating 20 shingles into vertices or generic retained
-    seeds would abandon the defining single-iteration slab contract and would
-    not benchmark O1UI5 itself.
 
-6.4 Proposed dedicated submission
+6. TIMING DEFINITIONS
+---------------------
 
-Add one owner-scoped, versioned shingle contract conceptually equivalent to:
+Blueprint "ui5-bp/frame" fields:
 
-  submit_ui4_shingle_floor_v1(
-      RenderQueue,
-      Ui4Surface,
-      shader_package_digest,
-      shingle_slab_video_mem,
-      slab_byte_length,
-      FramePush        // 80 bytes, time and projection
-  ) -> TimelinePoint
+  interval_us     wall interval between admitted frame acquisitions; at
+                  60 Hz, nominal steady value is about 16,667 us
+  acquire_us      acquire_ui4_surface duration after the kernel's visual
+                  cadence wait completed
+  slab_step_ns    OwnedDemo::step_gated duration, including the timeline gate
+  upload_us       combined dirty-span and 80-byte frame write_buffer duration
+  grant_us        entire synchronous submit_ui4_shingle_floor_v1 call
+  publish_us      frame.publish duration, including any Busy retry handled
+                  before publication succeeds
+  max_total_us    acquire + slab step + upload + grant + publish for the
+                  slowest presented frame in the rolling window
+  buffer          selected owner slab generation (0 or 1), not the UI4 frame
+                  pool buffer index
 
-The kernel/broker should:
+The grant is the important end-to-end CPU/kernel cost. It includes the VMCALL
+or direct C ABI, broker lock/validation, Render0 command construction,
+submission and completion wait, UI4 target release staging, unmapping, and
+timeline advance. It is not a pure GPU execution measurement.
 
-  - accept only the prebuilt, trusted shingle shader package digest;
-  - validate 64-byte alignment, slab length, active_count <= capacity, finite
-    projection/time values, and a single render queue in flight;
-  - bind the PAT0/write-back slab through PPGTT, not copy it per frame;
-  - emit one invalidate plus one instanced draw (6 vertices, active_count
-    instances) to the already-imported UI4 allocation;
-  - return a TimelinePoint and attach its render release to the UI4 frame;
-  - publish only after Render0 reports the exact allocation retired.
+Kernel "vgpu: shingle floor retired" adds render_us around the Render0 scene
+call. This excludes outer vGPU validation and the final surface unmap. It is
+still a submit-and-complete wall time rather than a hardware PMU duration.
 
-The shader source must be baked offline into the format accepted by TRUEOS's
-shader pipeline and admitted by its normal package/digest trust path. Shipping
-SHINGLE_WGSL as a Rust string is useful source packaging but executes no shader
-and proves no GPU compatibility.
+Display "ui4/direct-present: scanout-ready ... elapsed_us" measures the UI4
+display side from queued flip to engine-output SURFLIVE proof. It is not the
+same interval as Blueprint upload, grant, or publish time.
 
-6.5 Shingle buffer lifetime and scheduling rules
+Display scanout records retain guc_jobs=0. That field counts display-plane
+GuC jobs and does not prove that Render0 did no shader work. GPU authorship is
+established by:
 
-The current CPU path updates one slab in place while drawing. A GPU path cannot
-assume that is safe: CPU writes for frame N+1 may race the GPU reading frame N.
-Use one of:
+  - the vGPU shingle-floor retire record with package digest, timeline, and
+    nonzero render_release;
+  - UI4 compositor-rewire with gpu_authored=1 and that producer release;
+  - display scanout with the matching nonzero producer_release_sequence.
 
-  - two small slab generations (for example 2 x 4 KB), mutate the non-reading
-    generation, swap only after the previous timeline point retires; or
-  - one slab protected by the GPU release fence before applying the next pair
-    of O(1) mutations.
 
-Both are cheap relative to the frame, but the choice must be explicit. The
-current OwnedDemo struct does not expose a release fence or second slab.
+7. EXPECTED BARE-METAL TRACE
+----------------------------
 
-The natural schedule is:
-
-  Blueprint visual deadline
-    -> consume cadence ticket / acquire UI4 GPU back buffer
-    -> choose released slab generation
-    -> apply O(1) mutations
-    -> flush only the changed PAT0 lines (or use coherent mapping rules)
-    -> submit admitted shingle draw
-    -> publish frame with returned render release
-    -> wait on returned TimelinePoint only for the generation being reused
-
-This replaces the fixed Shell3 33 ms timer with UI4's real cadence and
-ownership backpressure. Busy must remain a scheduling result, not be converted
-into a blind retry every 10 ms.
+These are log-shape templates. Angle-bracket values are supplied by the live
+run; they are intentionally not fabricated here.
 
-6.6 Expected log shape after GPU wiring
+Frame admission:
 
-The existing vGPU path already emits useful evidence, for example:
+  [ui4/blueprint-frame] [info] frame open owner=HullGuest(<vm>) window=<id> extent=960x540 cadence=streaming visual_hz=60 visual_soft_cap_hz=60 buffers=3 plane=slot<plane> scene=text+shader
 
-  vgpu: indexed UI4 batch retired principal=HullGuest(0)
-  shader_package=fnv1a64:... draws=1 indices=60 target=815x386
-  timeline=35 render_release=36
-
-The O1UI5 hardware path should emit an equivalent shingle-specific record with:
-
-  principal, owner, queue, package digest, slab generation and physical base,
-  active/capacity shingles, vertices=6, instances=20, timeline point,
-  render release, frame/window/buffer, and command-submit to retire time.
-
-That record would let a reviewer prove that one execution of the two-triangle
-shader represents the whole retained scene, which the CPU trace cannot prove.
-
+Blueprint bring-up:
 
-7. REVIEW FINDINGS AND RISKS
------------------------------
-
-F1. Functional integration: PASS.
-    Exact-name launch, broker window, animation, image ownership, and direct
-    scanout were all observed on the physical rig.
-
-F2. Presentation startup: NEEDS FOLLOW-UP.
-    The first handoff caused 13 compositor failures before recovery. Capture the
-    broker state transition and remove the initial retry burst if possible.
-
-F3. Backpressure handling: NEEDS FOLLOW-UP.
-    Two UI5 updates were dropped because both buffers lacked a writable state.
-    Track requested, presented, skipped, and failed frames. Drive production
-    from cadence/ownership readiness rather than a fixed timer.
-
-F4. CPU cost: OBSERVED, NEEDS PRODUCT DECISION.
-    The full-frame software path added about 5 ms to the average Shell3 worker
-    pass and about 2.07 MB of writes per 30 Hz update. This is acceptable for a
-    demo but is the wrong cost profile for many previews or a UI floor.
-
-F5. Instrumentation: INSUFFICIENT FOR PERFORMANCE REVIEW.
-    There is no UI5-specific duration for acquire, paint, cache flush, frame
-    publish, or broker publish, and no direct presented/dropped counter.
-
-F6. GPU claim: NOT YET DEMONSTRATED.
-    No shader package was admitted and no O1UI5 vGPU job ran. guc_jobs=0 is
-    correct for the implemented CPU demo and must not be presented as GPU
-    validation.
-
-F7. Blueprint ownership: ARCHITECTURAL CHOICE REQUIRED.
-    The current frame is Shell3-owned. Using the Blueprint API requires a
-    Blueprint-owned window, or a new kernel-native API that explicitly serves
-    kernel service frames. Owner isolation should not be bypassed.
-
-F8. O(1) mutation proof: CPU-SIDE PASS, GPU RACE UNRESOLVED.
-    The CPU applies two direct writes per tick without rebuilding the scene.
-    The hardware path still needs slab-generation or release-fence rules to
-    keep those writes from racing an in-flight draw.
-
-
-8. RECOMMENDED SEQUENCE
------------------------
-
-1. Add low-volume UI5 frame telemetry.
-   One sampled log per second is enough, with totals since open:
-   requested, presented, skipped-no-buffer, acquire_us, slab_step_ns,
-   blit_us, flush_us, publish_us, buffer index, and actual interval. Keep an
-   exact dropped-frame counter even when detailed logs are rate-limited.
-
-2. Make backpressure explicit.
-   Separate "not due" from "no writable buffer", use the UI4 deadline to
-   choose the next attempt, and report drops as a health counter. The current
-   two buffer warnings show that a hard 33 ms retry is not sufficient under
-   display ownership pressure.
-
-3. Resolve the initial overlay handoff failures.
-   Correlate window plane assignment, opening transition state, RGBA format,
-   and first-present retry state. The steady state is healthy; the burst is a
-   reviewable startup defect.
-
-4. Choose the GPU ownership model.
-   Use A for a fast kernel-service bring-up or B if Blueprint scheduling is a
-   required property of the demo. Do not mix the two ownership stories.
-
-5. Add and admit the shingle shader package.
-   Bake offline, pin its digest, validate its 64-byte storage layout and
-   80-byte push constants, then expose one versioned submit contract that
-   returns TimelinePoint.
-
-6. Move the retained slab to GPU-visible video memory and double-buffer its
-   generations. Measure GPU submit-to-retire and present-to-display separately
-   from CPU mutation time. Compare against this CPU baseline only after the
-   same 20-shingle scene, resolution, and cadence are held constant.
-
-7. Optional CPU reduction before GPU work: repaint only thumb/accent damage
-   instead of clearing and writing all 960x540 pixels. This would improve the
-   demo while preserving the CPU path, but it changes the frame damage contract
-   and should be measured independently.
-
-
-9. VERIFICATION PERFORMED
--------------------------
-
-  - o1ui5 host unit tests: 3 passed.
-    - Shingle ABI is 64-byte aligned/sized as expected.
-    - SVG group transforms propagate through O(1) parent edits.
-    - OwnedDemo retains 20 shingles, writes UI4 RGBA pixels, and animates.
-  - Release kernel type-check with o1ui5 linked: passed.
-  - Full cargo rigreal build: passed, 12 buildins packaged, archive published.
-  - Physical display test by operator: ui5 window and animation visible and
-    working end to end.
-  - Bare-metal boot: current kernel build timestamp confirmed; no panic, fault,
-    or unresolved UI5 link reported during the captured run.
-
-
-10. EVIDENCE INDEX
-------------------
-
-Implementation:
-  crates/o1ui5/src/demo.rs       retained slab, O(1) step, CPU blitters
-  crates/o1ui5/src/pipe.rs       FramePush, ShingleBatch, VgpuSink, embedded WGSL
-  crates/o1ui5/shaders/shingle.wgsl
-  src/shell3/ui5.rs               UI4 preview lifecycle and 30 Hz schedule
-  src/shell3/shell3.rs            command latch and preview ownership
-  src/shell3/service.rs           Shell3 worker integration
-  src/shell3/names.rs             green ui5 ADM name
-
-UI4 and vGPU contracts:
-  src/ui4/frame_pool.rs           write/read leases, front-buffer ownership
-  src/ui4/window_broker.rs        publish_window_frame, damage, composition wake
-  src/ui4/blueprint_ui4.rs        visual cadence, GPU import, release publish
-  src/gpu/vgpu.rs                 owner checks, indexed/retained submissions,
-                                  releases, timelines, log records
-  TRUEOS-V/src/vgpu.rs            public QueueClass, Ui4Surface,
-                                  IndexedBatchDrawV2, RetainedFrameSubmitV3,
-                                  submit methods and TimelinePoint
-
-Captured log landmarks in trueos-baremetal.2.log:
-  430                            current kernel build time
-  1607                           pre-UI5 Shell3 worker baseline
-  1644                           UI5 window assigned to slot 2, double buffer
-  1645-1654                      initial overlay retry and recovery
-  1657,1705,tail                  alternating direct-scanout buffers, guc_jobs=0
-  1661-1680                      immediate post-open worker costs
-  1670,1690                      two UI5 frame-buffer backpressure drops
-  1666+                         steady compositor profiles
+  [apps] [important] ui5-bp: online owner=Blueprint window=<id> extent=960x540 target_hz=60 slab_bytes=8272 generation_bytes=4096 frame_offset=8192 bindings=2 source_digest=fnv1a64:05A0B8785FF3553C path=blueprint-slab->dedicated-grant->render0->ui4
+
+One successful GPU retirement per frame:
+
+  [vgpu] [info] vgpu: shingle floor retired principal=HullGuest(<vm>) owner=Blueprint pkg=fnv1a64:05A0B8785FF3553C gen=<0|1> phys=0x<va> active=20/64 verts=120 inst=1 draws=1 buffer=<owner-buffer-id> target=960x540 timeline=<n> render_release=<n> render_us=<n> path=o1ui5-shingle-floor->resident-render0->ui4
+
+Once-per-second Blueprint summary:
+
+  [apps] [info] ui5-bp/frame: req=<n> present=<n> busy=<n> fail=<n> gpu=<n> cpu=0 win=<n> acquire_us=<n> slab_step_ns=<n> upload_us=<n> grant_us=<n> publish_us=<n> max_total_us=<n> buffer=<0|1> interval_us=<n> timeline=<n> active=20/64 verts=120 inst=1
+
+GPU-authored UI4 handoff:
+
+  [global] [info] ui4/direct-present: compositor-rewire frame=<frame> slot=<slot> producer=<producer> gpu_authored=1 buffering=Triple action=import-complete-buffer-and-flip per_frame_guc_jobs=0 producer_release_sequence=<same-release> display_release=surflive cpu_frame_copy=0
+
+Physical display proof:
+
+  [global] [info] ui4/direct-present: scanout-ready checkpoint=<n> reason=<reason> slot=<slot> alias=<n> producer_frame=<frame> producer_buffer=<0|1|2> publish_serial=<n> producer_release_sequence=<same-release> source_phys=0x<phys> display_gpu=0x<gpu> source=960x540 destination=960x540 pitch=0xF00 pixel_alpha=premultiplied plane_opacity=255 guc_jobs=0 engine_output_ready=surflive ownership=display-live elapsed_us=<n>
+
+Healthy trace properties:
+
+  - Shell3 starts o1ui5-demo through the normal Blueprint path.
+  - visual_hz=60 and target_hz=60 are present.
+  - ui5-bp: online appears once with digest 05A0B8785FF3553C.
+  - Shingle retire records report active=20/64, verts=120, draws=1, and an
+    increasing nonzero render_release and timeline.
+  - ui5-bp/frame shows present increasing, gpu increasing, cpu=0, and fail=0.
+    The first two windows may show full-slab upload cost; later windows should
+    settle near the 384-byte bounding-span upload behavior.
+  - compositor-rewire shows gpu_authored=1 and a producer release matching the
+    shingle retire record, with cpu_frame_copy=0.
+  - scanout-ready alternates display buffers and shows ownership=display-live.
+  - No Shell3 "ui5: preview update" records appear; that kernel preview path
+    no longer exists.
+  - No shingle completion rejection, device-lost, or Blueprint error record
+    appears.
+
+Collection commands after typing "ui5" on the rig:
+
+  rg -n 'ui5-bp|shingle floor|blueprint-frame.*visual_hz=60|compositor-rewire.*gpu_authored=1|scanout-ready' bld/baremetal-logs/LatestOfThree.logs
+
+  rg -n 'ui5-bp: stopped|shingle floor rejected|shingle grant failed|visual frame begin failed|surface import denied|UI4 publish failed|device-lost' bld/baremetal-logs/LatestOfThree.logs
+
+
+8. HISTORICAL CPU-PREVIEW BASELINE
+----------------------------------
+
+Before this integration, Shell3 owned a 30 Hz CPU preview that retained the
+same SVG scene in kernel memory and software-blitted every 960x540 frame. The
+earlier review captured that CPU path in baremetal log trueos-baremetal.2.log.
+It was functionally visible, but every display record had gpu_authored=0,
+the Shell3 worker performed the full CPU paint and DMA flush, the initial
+overlay handoff needed 13 compositor retries, and two scheduled updates
+dropped because no back buffer was writable.
+
+The sampled display-ready time in that run was:
+
+  min 1,000 us, average 8,588 us, max 17,000 us
+
+That path is no longer the current implementation. It remains useful only as
+the CPU baseline for comparison. Do not attribute those old scanout counters
+or Shell3 worker costs to the new Blueprint/Render0 path.
+
+
+9. REVIEW FINDINGS AND FOLLOW-UPS
+---------------------------------
+
+1. Physical GPU execution is still unverified for this revision.
+   The bake is compile-only and all local checks stop before hardware raster
+   execution. The acceptance trace in section 7 is the required proof.
+
+2. Use render_release and gpu_authored=1 as GPU evidence, not guc_jobs.
+   The display plane can report guc_jobs=0 while Render0 has already completed
+   the shader and published an exact release sequence.
+
+3. The grant is synchronous.
+   This minimizes ownership ambiguity and makes the current ring gating easy
+   to audit. It serializes preparation and GPU completion. Pipelining would
+   require a persistent queue submission plus real asynchronous retirement,
+   not merely returning a speculative timeline value.
+
+4. Dirty uploads currently use one bounding span.
+   Slots 7 and 12 cause a 384-byte copy although only 128 bytes changed. If
+   upload_us is material, the vGPU API could accept an exact line list or the
+   Blueprint could issue one bounded scatter through a future vGPU primitive.
+
+5. Two warm-up frames copy the full active generation.
+   This follows directly from two coherent generations and their initial
+   full-dirty proof. It is bounded and intentional; compare steady-state
+   windows separately from startup.
+
+6. The shader target is 8086:4680.
+   Other Gen12 device IDs require their own bake/admission. The kernel must not
+   silently treat the compiled target as portable across ADL and Gen12.5.
+
+7. The demo is intentionally fixed at 960x540 and 60 Hz.
+   Resize policy, input-driven panel dragging, and quality/pacing controls were
+   not added to this integration. The important ownership and render path is
+   now in the Blueprint where those features belong.
+
+
+10. VERIFICATION PERFORMED
+--------------------------
+
+Passed:
+
+  - rustc --edition=2021 --test crates/o1ui5/src/lib.rs
+      6 tests passed: shingle ABI, SVG inheritance, O(1) animation and dirty
+      spans, two-generation timeline gating, submit validation, telemetry.
+  - cargo check --release in TRUEOS
+      release kernel type-check passed.
+  - cargo bp o1ui5-demo
+      release Blueprint compiled, packed, and published with CABI compatible=1.
+  - cargo rigreal
+      release kernel and loader built; 12 existing buildins packaged; PXE and
+      live-update image published; ESP32 reset acknowledged.
+  - git diff --check in the working repositories.
+
+Not yet available:
+
+  - a bare-metal trace for package hash 22f983dc... after the operator types
+    "ui5" on the reset rig;
+  - physical-frame timing from ui5-bp/frame, kernel render_us, and display
+    elapsed_us for this revision;
+  - visual confirmation that the physical framebuffer shows the expected
+    shingle layout without a fixed-function or shader fault.
+
+
+11. IMPLEMENTATION INDEX
+------------------------
+
+TRUEOS:
+  crates/o1ui5/src/ring.rs             two coherent generations, dirty lines
+  crates/o1ui5/src/demo.rs             OwnedDemo, O(1) step, software fallback
+  crates/o1ui5/src/telemetry.rs        frame outcomes and rolling timings
+  crates/o1ui5/src/pipe.rs             80/120-byte contracts and validation
+  crates/o1ui5/shaders/shingle.wgsl    retained storage shader
+  crates/trueos-shader/o1ui5_shingle/  bake evidence and binaries
+  crates/trueos-shader/generated_o1ui5_shingle.rs
+  tools/o1ui5_shader_bake.py           reproducible local bake driver
+  crates/trueos-vm/src/vmcall.rs       VMCALL 0x23D
+  src/hv/vmcall.rs                     guest dispatch
+  src/r/io/vgpu_cabi.rs                C ABI and broker adapter
+  src/gpu/vgpu.rs                      validation, import, Render0 submit,
+                                       release, rollback, telemetry
+  src/intel/shader.rs                  compile-time generated pipeline link
+  src/intel/render/resources.rs        borrowed Render0 PPGTT import
+  src/intel/render/primary.rs          ShingleFloor native draw contract
+  src/intel/render/pipeline.rs         storage BTI and native-state contract
+  src/shell3/shell3.rs                 normal Blueprint launcher
+  src/shell3/service.rs                removed preview wake/presentation hooks
+  src/shell3/ui5.rs                    deleted CPU preview
+  src/shell3/names.rs                  ui5 remains after disc
+
+TRUEOS-V:
+  Cargo.toml                           o1ui5 dependency
+  src/bp_abi.rs                        public C ABI declaration
+  src/vgpu.rs                          Device wrapper and 136-byte wire record
+
+TRUEOS-Blueprints:
+  apps/o1ui5/src/main.rs               visual-frame Blueprint and telemetry
+  apps/o1ui5/Cargo.toml                on-demand app package
+  apps.json                             o1ui5-demo registration
+  Cargo.toml                            workspace member
+  dist/o1ui5-demo.bp                    published package
 
 End of report.

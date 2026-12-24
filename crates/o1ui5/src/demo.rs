@@ -112,7 +112,7 @@ impl<'a> Demo<'a> {
 /// Self-contained form of [`Demo`] for kernel owners that need to store the
 /// shingle slab, scene state, and UI4 window in one place without a self-borrow.
 pub struct OwnedDemo {
-    ring: SlabRing<OWNED_SLAB_CAPACITY>,
+    pub ring: SlabRing<OWNED_SLAB_CAPACITY>,
     pub width: f32,
     pub height: f32,
     pub time_sec: f32,
@@ -389,12 +389,20 @@ mod tests {
         let mut demo = OwnedDemo::init(width as f32, height as f32);
 
         assert_eq!(demo.active_count(), 20);
+        assert_eq!(demo.take_dirty_span(), Some((0, 20 * 64)));
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
         assert_eq!(&frame[(20 * stride) + 500 * 4..][..4], &[20, 24, 33, 255]);
         assert_eq!(&frame[(300 * stride) + 600 * 4..][..4], &[10, 11, 14, 255]);
         let before = frame.clone();
 
         demo.step(0.2);
+        // The first submit switches to the mirrored second generation, which
+        // still carries the initial full-slab dirty proof.
+        assert_eq!(demo.take_dirty_span(), Some((0, 20 * 64)));
+        demo.step(0.2);
+        // Once both generations are coherent, the two edited slots bound to a
+        // 384-byte upload span (slots 7..=12) rather than the active 1280 bytes.
+        assert_eq!(demo.take_dirty_span(), Some((7 * 64, 6 * 64)));
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
         assert_ne!(frame, before);
         assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));

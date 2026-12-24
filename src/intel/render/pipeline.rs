@@ -23,6 +23,10 @@ const PICASSO_VUE_L3ALLOC_SRM_SENTINEL: u32 = 0xD15C_A113;
 const PICASSO_VUE_RESULT_LIMIT_DWORD: usize = 204;
 const PICASSO_VUE_PREEMPTION_DELAY_DWORDS: usize = 250;
 const PICASSO_VUE_POSITION_RECORD_DWORDS: usize = 8;
+// 3DSTATE_VF_SGVS.DW1 for @builtin(vertex_index) on a zero-input VS:
+// element offset 0, component 2, enable. Mesa pairs this with one
+// constant-filled dummy vertex element.
+const SHINGLE_FLOOR_VF_SGVS_VERTEX_ID: u32 = (2 << 13) | (1 << 15);
 const PICASSO_VUE_PBR_RECORD_DWORDS: usize = 16;
 const _: () = {
     assert!(PICASSO_VUE_COUNTER_BEGIN_DWORD >= RESULT_OA_END_DWORD + RESULT_OA_REPORT_DWORDS);
@@ -517,7 +521,11 @@ const fn instance_palette_vertex_buffer_dw1(geometry_dw1: u32) -> u32 {
 }
 
 fn cmd_3dstate_vertex_elements(count: usize) -> Result<u32, &'static str> {
-    let body_dwords = count
+    // Gen12 requires at least one Vertex Element State structure. A
+    // zero-attribute shader uses one constant-filled element rather than a
+    // zero-length packet (matching iris_create_vertex_elements).
+    let hardware_count = count.max(1);
+    let body_dwords = hardware_count
         .checked_mul(2)
         .and_then(|n| n.checked_sub(1))
         .ok_or("ve-count-overflow")?;
@@ -556,6 +564,7 @@ mod ordinary_pos_uv_state_tests {
         let packet = [header, 0x0240_0000, 0x1113_0000, 0x0285_000C, 0x1123_0000];
         assert_eq!((header & 0xFF) as usize + 2, packet.len());
         assert_eq!(header, 0x7809_0003);
+        assert_eq!(cmd_3dstate_vertex_elements(0).unwrap(), 0x7809_0001);
         assert_eq!(ordinary_vf_vertex_element_count(TriangleVertexFormat::Float3), 1);
         assert_eq!(ordinary_vf_vertex_element_count(TriangleVertexFormat::PosNormal), 3);
         assert_eq!(ordinary_vf_vertex_element_count(TriangleVertexFormat::PosNormalUv), 3);
@@ -1287,8 +1296,12 @@ fn write_triangle_probe_state_with_flush(
         2usize
     } else if draw.voxy_headless {
         voxy_headless_shared_binding_table_entries(draw.sampled_texture.is_some())
-    } else if draw.native.is_some() {
-        4usize
+    } else if let Some(native) = draw.native {
+        if native.operation == TriangleNativeDrawOperation::ShingleFloor {
+            3usize
+        } else {
+            4usize
+        }
     } else if draw.sampled_texture.is_some() {
         3usize
     } else {
@@ -2704,9 +2717,12 @@ fn validate_triangle_native_draw_contract(
             || slab.byte_len < expected_bytes
             || frame.gpu_addr == 0
             || frame.byte_len != 80
-            || unused != TriangleStorageBufferBinding { gpu_addr: 0, byte_len: 0 }
+            || unused != (TriangleStorageBufferBinding { gpu_addr: 0, byte_len: 0 })
             || native.vertex_element_count != 0
-            || native.vf_sgvs_dw1 != 0
+            // The zero-attribute VS consumes @builtin(vertex_index), so SGVS
+            // injects VertexID into synthetic element 0/component 2. This is
+            // the exact iris zero-count uses_vertexid encoding.
+            || native.vf_sgvs_dw1 != SHINGLE_FLOOR_VF_SGVS_VERTEX_ID
             || native.vf_sgvs_2_dw1 != 0
             || native.vf_sgvs_2_dw2 != 0
             || native.vf_component_packing != [0x0000_000F, 0, 0, 0]
@@ -3804,6 +3820,7 @@ fn encode_triangle_probe_batch(
                 .any(|component| *component != 0.0));
     let diagnostic_cull_off =
         draw.native.is_some() && draw.sampled_texture.is_some() && !picasso_cull_enabled();
+    let native_double_sided = draw.native.is_some_and(|native| native.double_sided);
     let mut clip_dw1 = if viewport_or_rectlist_clip_bypass {
         0
     } else if mesa_host_fixed_function {
@@ -3818,10 +3835,10 @@ fn encode_triangle_probe_batch(
                 0
             }
     };
-    if diagnostic_cull_off || draw.voxy_headless {
+    if diagnostic_cull_off || draw.voxy_headless || native_double_sided {
         // CLIP.DW1[18] performs early backface rejection. Disable it along
-        // with RASTER culling. Voxy's authenticated pipeline has cull-none
-        // semantics and preserves every authored triangle winding.
+        // with RASTER culling for cull-none native contracts so both authored
+        // windings survive the fixed-function front end.
         clip_dw1 &= !(1 << 18);
     }
     let clip_dw2 = if viewport_or_rectlist_clip_bypass {
@@ -3992,8 +4009,11 @@ fn encode_triangle_probe_batch(
         raster_dw1
     };
     let raster_dw1 = microfont_line_aa_raster(raster_dw1, native_line_aa);
-    let (clip_dw1, raster_dw1) =
-        apply_triangle_face_culling(clip_dw1, raster_dw1, front_end_contract.two_sided);
+    let (clip_dw1, raster_dw1) = apply_triangle_face_culling(
+        clip_dw1,
+        raster_dw1,
+        front_end_contract.two_sided || native_double_sided,
+    );
     let raster_dw2 = 0;
     let raster_dw3 = 0;
     let raster_dw4 = 0;
@@ -4553,7 +4573,10 @@ fn encode_triangle_probe_batch(
     log_batch_offset(cursor, "3DSTATE_VERTEX_BUFFERS");
     let instance_palette = draw.vertex_format == TriangleVertexFormat::PosNormalUvTangentInstancePalette;
     push(batch_dwords, &mut cursor, CMD_3DSTATE_VERTEX_BUFFERS_1 + if instance_palette { 4 } else { 0 })?;
-    let vertex_buffer_dw1 = draw.vertex_stride
+    let null_vertex_buffer = draw.vertex_buffer_bytes == 0 && draw.vertex_gpu_addr == 0;
+    let vertex_buffer_pitch = if null_vertex_buffer { 0 } else { draw.vertex_stride };
+    let vertex_buffer_dw1 = vertex_buffer_pitch
+        | if null_vertex_buffer { 1 << 13 } else { 0 }
         | (1 << 14)
         | (VERTEX_BUFFER_MOCS << 16)
         | if device_is_gfx12(warm.device_id) {
@@ -4575,7 +4598,7 @@ fn encode_triangle_probe_batch(
     intel_render_verbose_log!(
         "probe-vb-state dw1=0x{:08X} pitch={} format={:?} mocs={} address_modify=1 l3_bypass_disable={} gpu=0x{:X} bytes={} source=mesa-gen12-verified-draw\n",
         vertex_buffer_dw1,
-        draw.vertex_stride,
+        vertex_buffer_pitch,
         draw.vertex_format,
         VERTEX_BUFFER_MOCS,
         (vertex_buffer_dw1 >> 25) & 0x1,
@@ -4600,7 +4623,22 @@ fn encode_triangle_probe_batch(
         // length before PosUv makes the UV descriptor an invalid command.
         cmd_3dstate_vertex_elements(vf_vertex_element_count)?,
     )?;
-    if mesa_simple_rect_stack && vf_synthesized_vue {
+    if draw.native.is_some_and(|native| native.vertex_element_count == 0) {
+        // A VS with only @builtin(vertex_index) fetches no attributes. Gen12
+        // still requires one Vertex Element State structure; Mesa's zero-input
+        // encoding is one valid A32FLOAT slot with constant 0,0,0,1 values.
+        push_vertex_element_state(
+            batch_dwords,
+            &mut cursor,
+            0,
+            0,
+            SURFACE_FORMAT_R32G32B32A32_FLOAT,
+            VFCOMP_STORE_0,
+            VFCOMP_STORE_0,
+            VFCOMP_STORE_0,
+            VFCOMP_STORE_1_FP,
+        )?;
+    } else if mesa_simple_rect_stack && vf_synthesized_vue {
         // Mesa's simple-shader / BLORP path deliberately builds a synthetic
         // VUE header element and then lets SGVS overwrite header DW1 with the
         // primitive instance id. Position remains the only real vertex buffer.
@@ -5086,7 +5124,12 @@ fn encode_triangle_probe_batch(
         ),
     )?;
     if let Some(native) = draw.native {
-        for instancing in native.vf_instancing {
+        let instancing_count = if native.vertex_element_count == 0 {
+            1
+        } else {
+            native.vf_instancing.len()
+        };
+        for instancing in native.vf_instancing.into_iter().take(instancing_count) {
             log_batch_offset(cursor, "3DSTATE_VF_INSTANCING artifact-native");
             push(batch_dwords, &mut cursor, CMD_3DSTATE_VF_INSTANCING)?;
             push(

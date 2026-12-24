@@ -138,7 +138,8 @@ struct TriangleVfInstancingState {
 struct TriangleNativeDrawContract {
     operation: TriangleNativeDrawOperation,
     hardware_admission: ChurnHardwareAdmission,
-    /// glTF `doubleSided`: leave both windings enabled in 3DSTATE_RASTER.
+    /// glTF/O1UI5 double-sided geometry: disable both CLIP early backface
+    /// rejection and 3DSTATE_RASTER culling so both windings survive.
     double_sided: bool,
     /// The retained Picasso viewport maps glTF's CCW exterior triangles to CW
     /// screen-space winding. Declaring CW as front preserves normal back-face

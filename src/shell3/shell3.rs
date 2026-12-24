@@ -65,7 +65,6 @@ mod status;
 mod title;
 mod transition;
 mod tty;
-mod ui5;
 pub(crate) mod tui;
 mod update;
 pub(crate) mod presentation_probe;
@@ -726,7 +725,6 @@ pub struct Shell3 {
     pending_startup: Option<startup::Startup>,
     local_account: Option<local_account::Bootstrap>,
     camera_preview: Option<camera::Preview>,
-    ui5_preview: Option<ui5::Preview>,
     show: Show,
 }
 
@@ -876,7 +874,6 @@ impl Shell3 {
             pending_startup: None,
             local_account: None,
             camera_preview: None,
-            ui5_preview: None,
             show: Show::default(),
         }
     }
@@ -938,37 +935,6 @@ impl Shell3 {
         }
     }
 
-    fn open_ui5_preview(&mut self, event: &TrueosKeyboardOutputEvent) -> Result<(), &'static str> {
-        let shell_window = self.show.window().ok_or("ui5: a UI4 shell is required")?;
-        self.reap_ui5_preview();
-        let preview = match self.ui5_preview.as_ref() {
-            Some(preview) => preview,
-            None => self.ui5_preview.insert(ui5::Preview::open()?),
-        };
-        preview.select_from(shell_window, event);
-        Ok(())
-    }
-
-    pub(super) fn reap_ui5_preview(&mut self) {
-        if self.ui5_preview.as_ref().is_some_and(ui5::Preview::is_closed) {
-            self.ui5_preview = None;
-        }
-    }
-
-    pub(super) fn ui5_preview_needs_presentation(&self) -> bool {
-        self.ui5_preview
-            .as_ref()
-            .is_some_and(|preview| preview.due(crate::chronos::monotonic_nanos()))
-    }
-
-    fn present_ui5_preview(&mut self) -> Result<(), &'static str> {
-        self.reap_ui5_preview();
-        let now = crate::chronos::monotonic_nanos();
-        self.ui5_preview
-            .as_mut()
-            .map_or(Ok(()), |preview| preview.present(now))
-    }
-
     /// Publish the current title, status, and prompt strips through UI4.
     pub async fn present(&mut self) -> Result<(), &'static str> {
         let _probe = presentation_probe::Pass::begin(
@@ -984,12 +950,6 @@ impl Shell3 {
         let actual_slot = crate::percpu::current_slot() as u32;
         if actual_slot != self.executor_slot {
             return Err("shell3-show-wrong-executor");
-        }
-        if let Err(error) = self.present_ui5_preview() {
-            crate::log_warn!(target: "service";
-                "ui5: preview update failed slot={} error={}\n",
-                self.executor_slot, error,
-            );
         }
         if self.font_scale_needed() {
             presentation_probe::stage(2);
@@ -1880,13 +1840,9 @@ impl Shell3 {
                 );
             }
         } else if self.mode == Mode::ADM && text == "ui5" {
-            if let Err(error) = self.open_ui5_preview(origin) {
-                MatrixSlots::echo(
-                    self.active_matrix_slot.as_deref(),
-                    self.active_matrix_lifetime,
-                    error.into(),
-                );
-            }
+            // O1UI5 belongs to a Blueprint realm. Shell3 performs only the
+            // normal owner-scoped AppDB launch and never paints its UI.
+            self.launch_named_app("o1ui5-demo", false);
         } else if self.mode == Mode::ADM && text == wake::SLOT {
             match wake::start(self.tui_frontend()) {
                 Ok(()) => self.enter_native_terminal(&text),

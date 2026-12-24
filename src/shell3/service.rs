@@ -821,7 +821,6 @@ async fn shell_worker_task(worker_id: usize, expected_slot: u32) {
             if let Some(shell) = owned_shells.get_mut(index)
                 && (shell.refresh_clock()
                     || shell.presentation_pending()
-                    || shell.ui5_preview_needs_presentation()
                     || shell.font_scale_needed()
                     || shell.matrix_output_needed())
                 && let Err(error) = shell.present().await
@@ -852,7 +851,6 @@ async fn shell_worker_task(worker_id: usize, expected_slot: u32) {
         for index in (0..owned_shells.len()).rev() {
             if let Some(shell) = owned_shells.get_mut(index) {
                 shell.reap_camera_preview();
-                shell.reap_ui5_preview();
                 if shell.show_is_closed() {
                     owned_shells.drop_shell(index);
                 }

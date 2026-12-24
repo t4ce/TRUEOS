@@ -1,10 +1,11 @@
 //! GPU submission contract for TRUEOS `vlayer` / `vgpu` (Gen12 Xe-LP).
 //!
-//! Memory & coherency rules for the TRUEOS `SparsePpgtt` + `IntelPhysicalGpuDevice` path:
-//! 1. Map the `Shingle` slab with `map_gpuvm` (**PAT0/WB**) so CPU writes stay hot in LLC.
-//! 2. Map the scanout target with `map_gpuvm_scanout` (**PAT3/UC**).
-//! 3. Emit a `PIPE_CONTROL` with RO/Texture cache invalidate before `3DPRIMITIVE` so
-//!    Gen12 GT L3 pulls fresh 64-byte shingle lines straight from shared LLC.
+//! Submission contract for the TRUEOS vGPU -> Render0 -> UI4 path.
+//!
+//! The Blueprint owns a two-generation DMA buffer containing both shingle
+//! generations plus one 80-byte frame record. The vGPU broker imports that
+//! allocation into Render0's PPGTT, validates the descriptor and buffer
+//! ownership, and emits one non-indexed draw with no vertex or index buffer.
 
 use crate::scene::{Scene, Shingle};
 
@@ -188,9 +189,11 @@ pub struct ShingleBatch<'a> {
     pub vertex_count: u32,
     /// Number of shingle instances to draw.
     pub instance_count: u32,
-    /// 80-byte VS push constants.
+    /// Logical 80-byte frame state. Render0 transports this through storage
+    /// binding 1 because its vertex-shader path has no general push constants.
     pub push: FramePush,
-    /// Hint to the RCS command builder to emit `PIPE_CONTROL` RO cache invalidate.
+    /// Hint for a logical cache-invalidate policy. The vGPU grant instead
+    /// relies on owner buffer upload flushes before GPU access.
     pub invalidate_gt_l3: bool,
 }
 
@@ -221,13 +224,8 @@ impl<'a> ShingleBatch<'a> {
     }
 }
 
-/// Minimal 1-method bridge implemented by TRUEOS `vlayer` / `vgpu`.
-///
-/// The vgpu implementation only needs to:
-/// 1. Bind the PAT0/WB shingle slab GPUVA at binding 0,
-/// 2. Upload `batch.push.as_bytes()` into the 80B VS push-constant slot,
-/// 3. Emit `PIPE_CONTROL` (GT L3 RO invalidate) when `batch.invalidate_gt_l3`,
-/// 4. Kick one `3DPRIMITIVE` (`vertex_count = 6`, `instance_count = batch.instance_count`).
+/// Small realm-independent bridge retained for CPU tests and bring-up sinks.
+/// TRUEOS Blueprints use [`ShingleFloorSubmitV1`] through `Device` instead.
 pub trait VgpuSink {
     fn submit_shingles(&mut self, batch: &ShingleBatch<'_>) -> Result<(), &'static str>;
 }
@@ -244,5 +242,68 @@ impl VgpuSink for NullVgpuSink {
         self.submissions += 1;
         self.last_instances = batch.instance_count;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_submit() -> ShingleFloorSubmitV1 {
+        ShingleFloorSubmitV1 {
+            shader_package_digest: SHINGLE_WGSL_FNV1A64,
+            slab_generation: 1,
+            reserved: [0; 7],
+            slab_byte_offset: 4096,
+            slab_byte_length: 4096,
+            active_count: 20,
+            capacity: 64,
+            push: FramePush::ortho(960.0, 540.0, 12.5, 20),
+        }
+    }
+
+    #[test]
+    fn shingle_floor_submit_is_bounded_and_fail_closed() {
+        let submit = valid_submit();
+        assert_eq!(core::mem::size_of::<FramePush>(), 80);
+        assert_eq!(submit.push.as_bytes().len(), 80);
+        assert_eq!(submit.validate(SHINGLE_WGSL_FNV1A64), Ok(()));
+
+        let mut wrong = submit;
+        wrong.shader_package_digest ^= 1;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::UntrustedShaderPackage)
+        );
+        let mut wrong = submit;
+        wrong.slab_generation = 2;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::InvalidSlabGeneration)
+        );
+        let mut wrong = submit;
+        wrong.slab_byte_offset += 1;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::UnalignedSlabOffset)
+        );
+        let mut wrong = submit;
+        wrong.slab_byte_length -= 64;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::SlabTooSmall)
+        );
+        let mut wrong = submit;
+        wrong.push.shingle_count = 19;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::CountMismatch)
+        );
+        let mut wrong = submit;
+        wrong.push.time_sec = f32::NAN;
+        assert_eq!(
+            wrong.validate(SHINGLE_WGSL_FNV1A64),
+            Err(ShingleSubmitError::NonFinitePushConstants)
+        );
     }
 }
