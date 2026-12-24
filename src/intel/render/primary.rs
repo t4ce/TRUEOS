@@ -153,6 +153,22 @@ pub(crate) enum ResidentSceneFragmentContract {
     FixedGl([u32; 10]),
 }
 
+const fn scene_ps_accepts_constant_color_specialization(
+    fragment_contract: ResidentSceneFragmentContract,
+    has_sampled_texture: bool,
+    voxy_headless: bool,
+    voxy_figure: bool,
+) -> bool {
+    !has_sampled_texture
+        && !voxy_headless
+        && !voxy_figure
+        && !matches!(
+            fragment_contract,
+            ResidentSceneFragmentContract::MicrofontMask(_)
+                | ResidentSceneFragmentContract::ShingleFloor { .. }
+        )
+}
+
 fn resident_scene_shader_pipeline(
     fragment_contract: ResidentSceneFragmentContract,
     has_texture: bool,
@@ -215,7 +231,7 @@ fn resident_scene_shader_pipeline(
 mod resident_scene_shader_pipeline_tests {
     use super::{
         ResidentSceneFragmentContract as Fragment, TriangleVertexFormat as Vertex,
-        resident_scene_shader_pipeline,
+        resident_scene_shader_pipeline, scene_ps_accepts_constant_color_specialization,
     };
     use crate::intel::shader::DispatchMode;
 
@@ -290,6 +306,26 @@ mod resident_scene_shader_pipeline_tests {
         assert!(core::ptr::eq(pipeline, crate::intel::shader::triangle_pipeline_simd16()));
         assert_eq!(pipeline.ps.meta.kernel.dispatch_mode, DispatchMode::Simd16);
         assert_eq!(pipeline.ps.meta.num_varying_inputs, 0);
+    }
+
+    #[test]
+    fn shingle_floor_keeps_its_authored_color_pipeline() {
+        assert!(!scene_ps_accepts_constant_color_specialization(
+            Fragment::ShingleFloor {
+                slab_gpu_addr: 0x1000,
+                frame_gpu_addr: 0x2000,
+                active_count: 20,
+            },
+            false,
+            false,
+            false,
+        ));
+        assert!(scene_ps_accepts_constant_color_specialization(
+            Fragment::ConstantRgba,
+            false,
+            false,
+            false,
+        ));
     }
 
     #[test]
@@ -1610,13 +1646,12 @@ fn stage_resident_scene_secondary(
     let shader_layout = upload_triangle_shader_pipeline_at(
         state_warm,
         pipeline,
-        (sampled_texture.is_none()
-            && !draw.voxy_headless
-            && !draw.voxy_figure
-            && !matches!(
-                fragment_contract,
-                ResidentSceneFragmentContract::MicrofontMask(_)
-            ))
+        scene_ps_accepts_constant_color_specialization(
+            fragment_contract,
+            sampled_texture.is_some(),
+            draw.voxy_headless,
+            draw.voxy_figure,
+        )
         .then_some(rgba),
         state_gpu,
         false,

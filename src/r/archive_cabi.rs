@@ -48,6 +48,7 @@ pub(crate) fn map_error(error: &crate::r::codec::CodecError) -> i32 {
         CodecError::ReadFailed
         | CodecError::WriteFailed
         | CodecError::Lz4(_)
+        | CodecError::Gzip
         | CodecError::Tar(_)
         | CodecError::Fs(_) => FS_ERR_IO,
     }

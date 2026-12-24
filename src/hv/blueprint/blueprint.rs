@@ -2184,6 +2184,7 @@ fn joined_asset_path(root: &str, relative: &str) -> String {
 pub(crate) fn materialize_embedded_assets(
     unpacked: &[u8],
     app_fs_root: &str,
+    cancelled: impl Fn() -> bool,
 ) -> Result<Option<EmbeddedAssetStats>, String> {
     let Some(archive) = embedded_asset_archive(unpacked)? else {
         return Ok(None);
@@ -2194,6 +2195,9 @@ pub(crate) fn materialize_embedded_assets(
     )
     .map_err(|err| alloc::format!("embedded asset tar/LZ4 decode failed: {:?}", err))?;
     let (entries, total_data_len) = parse_embedded_asset_table(decoded.as_slice())?;
+	if cancelled() {
+		return Err(String::from("embedded asset materialization cancelled"));
+	}
 
     crate::r::io::kfs::create_dir_all(app_fs_root).map_err(|err| {
         alloc::format!("embedded asset root create failed path={} err={:?}", app_fs_root, err)
@@ -2201,6 +2205,9 @@ pub(crate) fn materialize_embedded_assets(
 
     let mut created_parents = BTreeSet::new();
     for entry in &entries {
+		if cancelled() {
+			return Err(String::from("embedded asset materialization cancelled"));
+		}
         if let Some((relative_parent, _)) = entry.path.rsplit_once('/')
             && created_parents.insert(relative_parent)
         {
@@ -2223,6 +2230,13 @@ pub(crate) fn materialize_embedded_assets(
             .data
             .chunks(crate::allcaps::blueprint::ASSET_WRITE_CHUNK_BYTES)
         {
+			if cancelled() {
+				let abort = crate::r::io::kfs::write_file_abort(handle);
+				return Err(alloc::format!(
+					"embedded asset materialization cancelled: path={} abort={:?}",
+					path, abort
+				));
+			}
             if let Err(err) = crate::r::io::kfs::write_file_chunk(handle, chunk) {
                 let abort = crate::r::io::kfs::write_file_abort(handle);
                 return Err(alloc::format!(

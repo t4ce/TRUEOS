@@ -21,7 +21,7 @@ pub(crate) fn decode(
     Err(alloc::format!("unsupported content encoding {}", encoding))
 }
 
-fn gzip(input: &[u8], limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn gzip(input: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let invalid = || String::from("invalid or oversized gzip content");
     if input.len() < 18 || input[..3] != [0x1f, 0x8b, 8] || input[3] & 0xe0 != 0 {
         return Err(invalid());

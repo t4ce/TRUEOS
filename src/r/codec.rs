@@ -120,6 +120,7 @@ pub enum CodecError {
     ReadFailed,
     WriteFailed,
     Lz4(super::lz4::Error),
+    Gzip,
     Tar(super::tar::Error),
     Fs(crate::disc::block::Error),
 }
@@ -140,6 +141,7 @@ impl core::fmt::Display for CodecError {
             Self::ReadFailed => f.write_str("read failed"),
             Self::WriteFailed => f.write_str("write failed"),
             Self::Lz4(err) => write!(f, "lz4: {:?}", err),
+            Self::Gzip => f.write_str("gzip decode failed"),
             Self::Tar(err) => write!(f, "tar: {:?}", err),
             Self::Fs(err) => write!(f, "fs: {:?}", err),
         }
@@ -844,9 +846,19 @@ async fn unpack_path_job(
     let decode_started = codec_now_ms();
     let entries = {
         crate::log_info!(target: "storage"; "codec/archive: phase=lz4-begin source={:?} gpu_available={} cpu_fallback=on-unavailable\n", archive_path, crate::intel::gpgpu::lz4_gpu_available());
-        let tar = super::lz4::decompress_frame(archive, MAX_TAR_BYTES)
-            .await
-            .map_err(CodecError::Lz4)?;
+        let tar = if archive.starts_with(&[0x1f, 0x8b]) {
+            CODEC_COMPUTE
+                .run("archive/gzip-decode", move |_| {
+                    crate::r::net::http_content::gzip(&archive, MAX_TAR_BYTES)
+                })
+                .await
+                .map_err(|_| CodecError::NotReady)?
+                .map_err(|_| CodecError::Gzip)?
+        } else {
+            super::lz4::decompress_frame(archive, MAX_TAR_BYTES)
+                .await
+                .map_err(CodecError::Lz4)?
+        };
         crate::log_info!(target: "storage"; "codec/archive: phase=tar-begin source={:?} tar_bytes={}\n", archive_path, tar.len());
         CODEC_COMPUTE
             .run("archive/tar-unpack", move |_| {

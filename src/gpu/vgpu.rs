@@ -5809,6 +5809,14 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
     let release = ui4_indexed_target_release(&rendered, 1, phys, bytes);
     let render_error = rendered.as_ref().err().copied();
     let transient_busy = matches!(render_error, Some("render-busy" | "render-storage-busy"));
+    let completed_draws = rendered
+        .as_ref()
+        .ok()
+        .map_or(0, |result| result.completed_draws);
+    let requested_draws = rendered
+        .as_ref()
+        .ok()
+        .map_or(0, |result| result.requested_draws);
     let Some(release) = release else {
         if transient_busy {
             rollback_shingle_submission_lease(
@@ -5820,14 +5828,29 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             );
             return Err(VgpuError::Busy);
         }
-        let completed_draws = rendered
-            .as_ref()
-            .ok()
-            .map_or(0, |result| result.completed_draws);
-        let requested_draws = rendered
-            .as_ref()
-            .ok()
-            .map_or(0, |result| result.requested_draws);
+        // The direct single-sample shingle route returns Err only from
+        // preparation/encoding before submit_warm_render_batch. Once hardware
+        // submission is attempted, it returns Ok with requested/completed draw
+        // counters even when retirement is incomplete. With no requested GPU
+        // work, release the in-broker reservations without quarantining the
+        // whole vGPU device and VM storage.
+        if rendered.is_err() && requested_draws == 0 && completed_draws == 0 {
+            crate::log_error!(target: "vgpu";
+                "vgpu: shingle floor rejected stage=resident-render-preparation error={} expected_draws=1 completed_draws=0 requested_draws=0 render_us={} target_phys=0x{:X} target_bytes=0x{:X} action=lease-rollback-no-gpu-submission\n",
+                render_error.unwrap_or("pre-submit-rejection"),
+                render_us,
+                phys,
+                bytes,
+            );
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Unsupported);
+        }
         crate::log_error!(target: "vgpu";
             "vgpu: shingle floor rejected stage=resident-render-completion error={} expected_draws=1 completed_draws={} requested_draws={} render_us={} target_phys=0x{:X} target_bytes=0x{:X} action=device-lost-and-frame-quarantine\n",
             render_error.unwrap_or("missing-exact-release"),

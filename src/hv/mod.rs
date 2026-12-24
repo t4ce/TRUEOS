@@ -3421,10 +3421,12 @@ fn prepare_blueprint_launch_on_lane(
     }
     let files_at_ms = lifecycle_now_ms();
     files_span.complete();
+    let stop_vm = vm_slot(vm_id);
     let asset_stats = {
         let result = crate::hv::blueprint::materialize_embedded_assets(
             unpacked_bytes.as_slice(),
             app_fs_root.as_str(),
+            || stop_vm.map(immediate_stop_requested).unwrap_or(true),
         )
         .map_err(|err| alloc::format!("app-vm asset materialization failed: {}", err));
         result?

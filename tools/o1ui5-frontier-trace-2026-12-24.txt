@@ -1,0 +1,289 @@
+O1UI5 FRONTIER RUN EVIDENCE RECORD
+==================================
+
+Date: 2026-12-24
+Purpose: frozen evidence from the first physical-rig run that reached the
+         packaged o1ui5-demo Blueprint and its dedicated vGPU shingle grant.
+Style:   factual record only; no grading, recommendation, or root-cause claim.
+
+
+1. SOURCE RECORD
+----------------
+
+Source log:
+  /home/t4ce/Repositories/TRUEOS/bld/baremetal-logs/trueos-baremetal.2.log
+
+Observed metadata while preparing this record:
+  drain run_id  32ab1f58f6d39a6fe1ffbd0acc07653d
+  drain start   2026-12-24T20:51:08+01:00
+  snapshot      8,341 lines at 2026-12-24 20:59:39+01:00
+
+The drain appends to this file after the frontier events. The line numbers and
+verbatim excerpts below are from the stable prefix of that append-only log.
+The frontier event sequence occupies lines 1911-1955.
+
+
+2. BOOT AND KERNEL IDENTITY
+---------------------------
+
+Loader records:
+
+  line 260  Boot source: PXE/TFTP 192.168.178.111
+  line 261  Loading TRUEOS.elf
+  line 262  Loaded 28908880 bytes
+  line 263  ELF loaded: 28908880 bytes; mapped image 62230528 bytes
+  line 264  Loading EFI/BOOT/tgl_guc_70.bin
+  line 265  Loaded 335360 bytes
+  line 266  Loading EFI/BOOT/BOOTX64.EFI
+  line 267  Loaded 102912 bytes
+  line 269  PXE downloads complete; firmware network stopped
+
+Kernel clock record:
+
+  line 430  [global] [warn] Boot timestamp missing or older than the kernel.
+            Using kernel build time (2026-12-24 19:50:32 UTC) until NTP sync.
+
+Host-side PXE artifact accompanying this run:
+  generation   tgt/rig-images/release.vAEBfa
+  TRUEOS.elf   28,908,880 bytes
+  kernel sha256
+    38819a292409cfafeab230edceba7e8857f85826f07a6708ed8e2b362c5567a2
+  archive      TrueOS.tar.lz4, 21,113,122 bytes
+  archive sha256
+    63fee5e1a0f108bc7c57851cf93eb21fc39009b113091cc9a6cae4839f6b8fd6
+  pxe-current points to that generation.
+
+
+3. APPLICATION SELECTION AND PACKAGE ACQUISITION
+------------------------------------------------
+
+The Apps UI listed o1ui5-demo among 46 entries. The displayed archive hash
+prefix was:
+
+  22f983dc543a959f27b14c5b641950ad4351fc596e2430466a90c09daed97137
+
+The Apps Blueprint requested:
+
+  https://trueos.eu:443/apps/o1ui5-demo.bp%C2%A7%C2%A722f983dc543a959f27b14c5b641950ad4351fc596e2430466a90c09daed97137
+
+HTTP records:
+
+  line 1785  connect    connection=3 peer=188.193.106.78:443
+             dns_ms=265 ready_ms=0 timeout_ms=90000
+             transport=native-rustls
+
+  line 1786  response   status=200 body_bytes=44292
+             body_sha256=22f983dc543a959f27b14c5b641950ad4351fc596e2430466a90c09daed97137
+             elapsed_ms=200 first_data_ms=200 handshake_ms=100
+
+  line 1787  complete   connection=3 status=200 elapsed_ms=470 error=null
+
+Blueprint loader records:
+
+  line 1834  apps: vm0 preparing o1ui5-demo.bp on AP lane
+  line 1897  run: guest blueprint launch archive=o1ui5-demo.bp
+  line 1903  guest app fs root ready path=apps/o1ui5-demo
+  line 1908  rel image loaded vm=0 used_len=0xB700 main=0xFFFF80010F630590
+  line 1910  blueprint-rel: vm=0 stage=exec-enable status=ok pages=13
+
+
+4. FRAME AND VGPU SETUP
+-----------------------
+
+The window/render setup records preceding the grant were:
+
+  line 1911
+  [global] [info] ui4 window plane assigned requested_slot=1 assigned_slot=2
+  presentation=lease buffering=Double owner=Vm(0) session=65538 window=65538
+  phase=post-spawn-rebalance
+
+  line 1912
+  [global] [info] frame open owner=Vm(0) window=65538 extent=960x540
+  cadence=dirty visual_hz=60 visual_soft_cap_hz=60 buffers=2 plane=slot1
+  scene=text+shader
+
+  line 1913
+  [hv] [info] vgpu-vvideo: vm=0 stage=open status=ok capabilities=0x5F
+
+  line 1914
+  [hv] [info] vgpu-vvideo: vm=0 stage=queue-create status=ok class=1
+
+Blueprint online record:
+
+  line 1915
+  [hv] [info] blueprint vm0: ui5-bp: online owner=Blueprint window=65538
+  extent=960x540 target_hz=60 slab_bytes=8272 generation_bytes=4096
+  frame_offset=8192 bindings=2 source_digest=fnv1a64:05A0B8785FF3553C
+  path=blueprint-slab->dedicated-grant->render0->ui4
+
+
+5. FIRST GRANT AND FAILURE SEQUENCE
+-----------------------------------
+
+The complete frontier sequence, in log order:
+
+  line 1918
+  [render] [warn] resident-scene: phase=shader-upload-rejected secondary=1
+  textured=false reason=ps-color-specialization-contract
+
+  line 1919
+  [render] [warn] resident-scene: phase=geometry-prepare-submit
+  result=rejected reason=ps-color-specialization-contract draws=1 textured=false
+  depth=false target=960x540
+
+  line 1920
+  [global] [error] vgpu: shingle floor rejected
+  stage=resident-render-completion error=ps-color-specialization-contract
+  expected_draws=1 completed_draws=0 requested_draws=0 render_us=1000
+  target_phys=0x12F7C000 target_bytes=0x1FB000
+  action=device-lost-and-frame-quarantine
+
+  line 1921
+  [hv] [info] blueprint vm0: ui5-bp: shingle grant failed error=-32
+  failures=1 generation=0
+
+  line 1924
+  [hv] [info] blueprint vm0: ui5-bp: stopped with error=-32
+
+Recorded numeric values:
+  Blueprint window                     65538
+  frame                                90194313218
+  generation                           0
+  requested/expected draws             1
+  requested_draws                      0
+  completed_draws                      0
+  renderer stage                        resident-render-completion
+  renderer reason                       ps-color-specialization-contract
+  target physical address              0x12F7C000
+  target byte length                   0x1FB000 (2,076,672 bytes)
+  kernel render timing                 1,000 us
+  Blueprint error                      -32
+  TRUEOS-V ERR_DEVICE_LOST             -32
+
+
+6. LIFECYCLE AND QUARANTINE RECORDS
+-----------------------------------
+
+Immediately after the error:
+
+  line 1927  terminal-lifecycle: return-to-cli-enter release-requested
+  line 1929  terminal-lifecycle: shutdown-enter stop-requested
+  line 1930  vm0 lifecycle: blueprint exit reason=blueprint shutdown requested
+  line 1932  terminal-lifecycle: shutdown-ack terminal_returned=1
+  line 1935  vm launch returned vm=0 mode=Hull
+  line 1939  vm0 lifecycle: teardown begin clean_exit=1
+  line 1940  [global] [error] frame quarantine retained owner=Vm(0)
+             window=65538 frame=90194313218
+             action=close-window+retain-frame-ring+retain-scene-sources-until-engine-reset
+  line 1942  ui4-released vm=0 generation=3 surfaces=1 surfaces_remaining=0
+  line 1943  vm0 lifecycle: vgpu cleanup released=0 quarantined=1 epoch=9
+  line 1945  net cleanup complete blueprint_net=0 mio=0 socket_cabi=0
+  line 1949  state cleanup complete
+  line 1952  hv: vm0 lifecycle: stopped
+  line 1953  [hv] [warn] vm0 lifecycle: eject rejected
+             reason=vgpu-storage-quarantined retained_devices=1
+             action=retain-vm-slot-and-guest-pages-until-reset
+  line 1954  [hv] [warn] vm0 lifecycle: resource release retained
+             reason=VgpuQuarantined
+  line 1955  offline native_jobs=0 carrier=released wait_queues_retired=0
+             generation=3
+
+The system log continued after line 1955. Later records include existing
+shell3 presentation probes, network progress, direct scanout for other frame
+IDs, and later VM activity. The snapshot contains no kernel panic, physical
+GPU reset, or subsequent boot sequence.
+
+
+7. RECORD COUNTS AT SNAPSHOT
+----------------------------
+
+Occurrences in trueos-baremetal.2.log:
+
+  ui5-bp: online                                           1
+  shingle grant failed                                     1
+  ui5-bp: stopped                                           1
+  shingle floor rejected                                   1
+  resident-scene: phase=shader-upload-rejected             1
+  resident-scene geometry-prepare-submit result=rejected   1
+  shingle floor retired                                    0
+  ui5-bp/frame                                             0
+  ui5-bp: visual frame denied                              0
+  ui5-bp: surface import denied                            0
+  ui5-bp: UI4 publish failed                               0
+  compositor-rewire for frame 90194313218                  0
+
+No grant-success record was emitted. No timing-window record was emitted. No
+compositor handoff or physical scanout record for frame 90194313218 was
+emitted.
+
+
+8. STATIC SOURCE LOCATIONS FOR THE RECORDED REASON
+--------------------------------------------------
+
+The string returned into the log is defined at:
+
+  src/intel/render/resources.rs:351  specialize_uploaded_triangle_ps_color
+  src/intel/render/resources.rs:380  return Err("ps-color-specialization-contract")
+
+The call site that supplies the optional color specialization value is:
+
+  src/intel/render/primary.rs:1610
+    upload_triangle_shader_pipeline_at(
+        state_warm,
+        pipeline,
+        (sampled_texture.is_none()
+            && !draw.voxy_headless
+            && !draw.voxy_figure
+            && !matches!(
+                fragment_contract,
+                ResidentSceneFragmentContract::MicrofontMask(_)
+            ))
+        .then_some(rgba),
+        state_gpu,
+        false,
+    )
+
+The ShingleFloor pipeline is selected for the shingle contract at:
+
+  src/intel/render/primary.rs:199-203
+
+The ShingleFloor draw preparation records:
+
+  operation                 ShingleFloor
+  vertex_count              6 * active_count (120 for the 20-shingle scene)
+  vertex_buffer_bytes       0
+  vertex_gpu_addr           0
+  index_buffer              none
+  sampled_texture           none
+  double_sided              true
+
+The baked shingle PS is a 12-DWORD SIMD16 program:
+
+  crates/trueos-shader/generated_o1ui5_shingle.rs:197
+    0x607E0061, 0x00110278, 0x60780061, 0x00110280,
+    0x607A0061, 0x00110378, 0x607C0061, 0x00110380,
+    0x00040132, 0x00000004, 0x50007E14, 0x00C47834
+
+The specialization function checks that the candidate PS code pointer and
+instruction words equal one of the two constant-color PS programs before it
+accepts color immediates. The shingle PS is a separately generated program
+with one flat varying input.
+
+
+9. FROZEN FILE-LEVEL CHECKS
+---------------------------
+
+For the snapshot recorded above:
+
+  file hash at snapshot was not embedded because the live drain continued to
+         append after this report was prepared
+
+Stable corroborating command:
+
+  rg -n 'ui5-bp|shingle floor|resident-scene: phase=.*rejected|frame quarantine retains|frame quarantine retained' bld/baremetal-logs/trueos-baremetal.2.log
+
+
+10. END OF FROZEN FRONTIER EVENTS
+---------------------------------
+
+End of evidence record.

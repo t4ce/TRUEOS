@@ -1544,6 +1544,7 @@ fn write_triangle_probe_state_with_flush(
             let raw0 = &dwords[surface_state_offset / 4 + 16..surface_state_offset / 4 + 32];
             let raw1 = &dwords[surface_state_offset / 4 + 32..surface_state_offset / 4 + 48];
             let raw2 = &dwords[surface_state_offset / 4 + 48..surface_state_offset / 4 + 64];
+            let binding_table3 = binding_table.get(3).copied().unwrap_or(0);
             crate::log_info!(
                 target: "gpgpu";
                 "helio-churn: native-state gpu=0x{:X} phys=0x{:X} state_region=0x{:X} binding_table=0x{:X} surface_state=0x{:X} bt=[0x{:X},0x{:X},0x{:X},0x{:X}] bindings=[0x{:X}/0x{:X},0x{:X}/0x{:X},0x{:X}/0x{:X}] raw1=[{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X}] raw2=[{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X}] raw3=[{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X},{:08X}] address_order=gpu/bytes raw_order=dw0,dw1,dw2,dw3,dw7,dw8,dw9,dw11\n",
@@ -1555,7 +1556,7 @@ fn write_triangle_probe_state_with_flush(
                 binding_table[0],
                 binding_table[1],
                 binding_table[2],
-                binding_table[3],
+                binding_table3,
                 native.vs_storage_bindings[0].gpu_addr,
                 native.vs_storage_bindings[0].byte_len,
                 native.vs_storage_bindings[1].gpu_addr,
