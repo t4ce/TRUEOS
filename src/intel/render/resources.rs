@@ -2461,6 +2461,7 @@ fn create_resident_churn_forward_with_admission(
     );
     let instancing = program.map(|program| program.vf_instancing());
     let native_vf = TriangleNativeDrawContract {
+        operation: TriangleNativeDrawOperation::RetainedChurn,
         hardware_admission,
         double_sided: false,
         front_face_clockwise: false,
@@ -3488,6 +3489,39 @@ pub(crate) fn allocate_resident_render_buffer(
         gpu_base,
         carrier: None,
         borrowed: false,
+    })
+}
+
+/// Import one contiguous owner DMA allocation into Render0's PPGTT without
+/// copying or taking ownership of its pages. The vGPU buffer record owns this
+/// mapping and releases it only after the buffer can no longer be in flight.
+pub(crate) fn import_resident_render_buffer(
+    source_phys: u64,
+    bytes: usize,
+) -> Result<ResidentRenderBuffer, &'static str> {
+    if source_phys == 0 || bytes == 0 || !source_phys.is_multiple_of(4096) {
+        return Err("resident-import-shape");
+    }
+    if crate::intel::claimed_device().is_none() {
+        return Err("no-device");
+    }
+    let warm = warm_state().ok_or("render-boot-not-ready")?;
+    if render_ppgtt_pml4_phys() == 0 || warm.vertex_len == 0 {
+        return Err("render-ppgtt");
+    }
+    let storage_bytes = crate::intel::align_up(bytes, 4096).ok_or("resident-import-align")?;
+    let gpu_base = reserve_persistent_render_gpu_va(storage_bytes).ok_or("resident-import-va")?;
+    if !map_render_ppgtt_range(gpu_base, source_phys, storage_bytes) {
+        recycle_persistent_render_gpu_va(gpu_base, storage_bytes);
+        return Err("resident-import-map");
+    }
+    Ok(ResidentRenderBuffer {
+        storage_phys: source_phys,
+        storage_virt: core::ptr::null_mut(),
+        storage_bytes,
+        gpu_base,
+        carrier: None,
+        borrowed: true,
     })
 }
 

@@ -6,7 +6,8 @@
 //! 3. O(1) slider animation (`Cmd::SetOrigin`) and panel translation (`Cmd::Translate`).
 //! 4. Immediate software blit into a `ui4` RGBA frame while `vgpu` is wired in.
 
-use crate::pipe::{ShingleBatch, VgpuSink};
+use crate::pipe::{FramePush, ShingleBatch, ShingleFloorSubmitV1, VgpuSink, SHINGLE_WGSL_FNV1A64};
+use crate::ring::{RingAcquireError, SlabRing};
 use crate::scene::{rgba, rgba_to_xrgb, Cmd, Handle, Scene, Shingle};
 
 /// Minimal SVG scene loaded once at startup in O(n).
@@ -111,8 +112,7 @@ impl<'a> Demo<'a> {
 /// Self-contained form of [`Demo`] for kernel owners that need to store the
 /// shingle slab, scene state, and UI4 window in one place without a self-borrow.
 pub struct OwnedDemo {
-    slab: [Shingle; OWNED_SLAB_CAPACITY],
-    active: u32,
+    ring: SlabRing<OWNED_SLAB_CAPACITY>,
     pub width: f32,
     pub height: f32,
     pub time_sec: f32,
@@ -123,15 +123,11 @@ pub struct OwnedDemo {
 impl OwnedDemo {
     /// Load [`DEMO_SVG`] into a fixed no_std slab once at startup.
     pub fn init(width: f32, height: f32) -> Self {
-        let mut slab = [Shingle::HIDDEN; OWNED_SLAB_CAPACITY];
-        let report = {
-            let mut scene = Scene::new(&mut slab);
-            scene.load_svg(DEMO_SVG)
-        };
+        let mut ring = SlabRing::<OWNED_SLAB_CAPACITY>::new();
+        let report = ring.load_svg(DEMO_SVG);
         debug_assert!(!report.truncated);
         Self {
-            slab,
-            active: report.spawned,
+            ring,
             width,
             height,
             time_sec: 0.0,
@@ -141,28 +137,80 @@ impl OwnedDemo {
     }
 
     pub fn active_count(&self) -> u32 {
-        self.active
+        self.ring.active_count()
     }
 
     /// Apply the demo's two O(1) slab mutations without reloading the SVG.
     pub fn step(&mut self, dt_sec: f32) {
-        let mut scene = Scene::from_existing(&mut self.slab, self.active);
-        advance(
-            &mut scene,
-            &mut self.time_sec,
-            &mut self.slider_t,
-            &mut self.slider_dir,
-            dt_sec,
-        );
+        let _ = self
+            .step_gated(dt_sec, u64::MAX)
+            .expect("unbounded CPU demo never blocks a slab generation");
+        self.ring.commit_submitted(0);
+    }
+
+    /// Advance only after the next slab generation's prior GPU timeline point
+    /// has retired. The caller commits the returned GPU point after submission.
+    pub fn step_gated(
+        &mut self,
+        dt_sec: f32,
+        retired_timeline: u64,
+    ) -> Result<usize, RingAcquireError> {
+        let generation = self.ring.begin_write(retired_timeline)?;
+        self.time_sec += dt_sec;
+        self.slider_t += dt_sec * 0.45 * self.slider_dir;
+        if self.slider_t >= 1.0 {
+            self.slider_t = 1.0;
+            self.slider_dir = -1.0;
+        } else if self.slider_t <= 0.0 {
+            self.slider_t = 0.0;
+            self.slider_dir = 1.0;
+        }
+        let t = self.slider_t;
+        let eased = t * t * (3.0 - 2.0 * t);
+        let thumb_x = SLIDER_MIN_X + eased * SLIDER_SPAN_X;
+        self.ring
+            .apply(Cmd::SetOrigin(SLIDER_THUMB, [thumb_x, 185.0, 0.04]));
+        let green = (140.0 + eased * 85.0) as u8;
+        self.ring
+            .apply(Cmd::SetColor(ACCENT_BADGE, rgba(242, green, 76, 255)));
+        Ok(generation)
     }
 
     pub fn drag_panel(&mut self, dx: f32, dy: f32) {
-        let mut scene = Scene::from_existing(&mut self.slab, self.active);
-        scene.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
+        self.ring.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
+    }
+
+    /// Build the one-crossing descriptor for the current slab generation.
+    pub fn build_submit_v1(&self) -> ShingleFloorSubmitV1 {
+        let generation = self.ring.generation_index();
+        let active = self.ring.active_count();
+        ShingleFloorSubmitV1 {
+            shader_package_digest: SHINGLE_WGSL_FNV1A64,
+            slab_generation: generation as u8,
+            reserved: [0; 7],
+            slab_byte_offset: SlabRing::<OWNED_SLAB_CAPACITY>::generation_byte_offset(generation)
+                as u64,
+            slab_byte_length: SlabRing::<OWNED_SLAB_CAPACITY>::generation_byte_len() as u64,
+            active_count: active,
+            capacity: self.ring.capacity() as u32,
+            push: FramePush::ortho(self.width, self.height, self.time_sec, active),
+        }
+    }
+
+    pub fn flush_dirty_lines(&mut self, flush: impl FnMut(usize, usize)) {
+        self.ring.flush_dirty_lines(flush);
+    }
+
+    pub fn take_dirty_span(&mut self) -> Option<(usize, usize)> {
+        self.ring.take_dirty_span()
+    }
+
+    pub fn commit_submitted(&mut self, timeline_point: u64) -> usize {
+        self.ring.commit_submitted(timeline_point)
     }
 
     pub fn blit_ui4_rgba(&mut self, fb: &mut [u8], width: u32, height: u32, stride_bytes: usize) {
-        let scene = Scene::from_existing(&mut self.slab, self.active);
+        let scene = self.ring.submitted_scene();
         blit_rgba(&scene, fb, width, height, stride_bytes);
     }
 }

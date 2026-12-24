@@ -11,11 +11,28 @@ use crate::scene::{Scene, Shingle};
 /// Embedded WGSL source for offline compilation into TRUEOS's Gen12 shader package.
 pub const SHINGLE_WGSL: &str = include_str!("../shaders/shingle.wgsl");
 
+/// FNV-1a 64-bit digest used by TRUEOS shader-package trust and evidence.
+pub const fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    let mut i = 0;
+    while i < bytes.len() {
+        digest ^= bytes[i] as u64;
+        digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    digest
+}
+
+/// Pinned digest of the exact WGSL source that the offline bake must consume.
+pub const SHINGLE_WGSL_FNV1A64: u64 = fnv1a64(SHINGLE_WGSL.as_bytes());
+
 /// Gen12 PPGTT PAT contract constants matching `ppgtt.rs`.
 pub const PAT_SLAB_WB: u8 = 0;
 pub const PAT_SCANOUT_UC: u8 = 3;
+pub const SHINGLE_ABI_STRIDE_BYTES: usize = 64;
 
-/// Per-frame push-constant payload (80 bytes — fits within Gen12's 96-byte VS window).
+/// Per-frame projection/time payload (80 bytes). The baked shader reads this
+/// from storage binding 1 because Render0 has no general VS push-constant path.
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
 pub struct FramePush {
@@ -25,7 +42,7 @@ pub struct FramePush {
     pub viewport: [f32; 2],
     /// Monotonic time in seconds.
     pub time_sec: f32,
-    /// Number of active shingles submitted to `draw_instanced(6, shingle_count)`.
+    /// Number of active shingles; Render0 draws `6 * shingle_count` vertices.
     pub shingle_count: u32,
 }
 
@@ -53,7 +70,20 @@ impl FramePush {
         }
     }
 
-    /// Raw byte view for writing directly into the VS push-constant buffer.
+    /// Reject non-finite projection/time data and zero-area viewports before
+    /// the descriptor can cross into the trusted kernel broker.
+    pub fn is_finite(&self) -> bool {
+        self.view_proj
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+            && self.viewport.iter().all(|value| value.is_finite())
+            && self.viewport[0] > 0.0
+            && self.viewport[1] > 0.0
+            && self.time_sec.is_finite()
+    }
+
+    /// Raw byte view for copying into the owner-mapped frame storage block.
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         unsafe {
@@ -63,6 +93,90 @@ impl FramePush {
             )
         }
     }
+}
+
+/// One fail-closed, owner-scoped submission across the Blueprint vGPU grant.
+///
+/// The slab generation remains in owner-mapped PPGTT memory. No shingle bytes
+/// are copied by this descriptor; only the selected generation, bounds, and
+/// 80-byte vertex-shader push value cross the boundary.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct ShingleFloorSubmitV1 {
+    pub shader_package_digest: u64,
+    pub slab_generation: u8,
+    pub reserved: [u8; 7],
+    pub slab_byte_offset: u64,
+    pub slab_byte_length: u64,
+    pub active_count: u32,
+    pub capacity: u32,
+    pub push: FramePush,
+}
+
+// FramePush contains f32, so this wire value deliberately is not Eq/PartialEq.
+const _: () = assert!(core::mem::size_of::<ShingleFloorSubmitV1>() == 120);
+const _: () = assert!((core::mem::align_of::<ShingleFloorSubmitV1>() & 7) == 0);
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ShingleSubmitError {
+    UntrustedShaderPackage,
+    InvalidSlabGeneration,
+    ReservedBits,
+    UnalignedSlabOffset,
+    SlabTooSmall,
+    ActiveExceedsCapacity,
+    NonFinitePushConstants,
+    CountMismatch,
+}
+
+impl ShingleFloorSubmitV1 {
+    /// Validate in both the Blueprint wrapper and the kernel broker. Success on
+    /// one side never substitutes for validation on the other.
+    pub fn validate(&self, admitted_digest: u64) -> Result<(), ShingleSubmitError> {
+        if self.shader_package_digest != admitted_digest {
+            return Err(ShingleSubmitError::UntrustedShaderPackage);
+        }
+        if self.slab_generation > 1 {
+            return Err(ShingleSubmitError::InvalidSlabGeneration);
+        }
+        if self.reserved != [0; 7] {
+            return Err(ShingleSubmitError::ReservedBits);
+        }
+        if self.slab_byte_offset & 63 != 0 {
+            return Err(ShingleSubmitError::UnalignedSlabOffset);
+        }
+        if self.capacity == 0 || self.active_count > self.capacity {
+            return Err(ShingleSubmitError::ActiveExceedsCapacity);
+        }
+        if self.push.shingle_count != self.active_count {
+            return Err(ShingleSubmitError::CountMismatch);
+        }
+        let needed_bytes = u64::from(self.capacity)
+            .checked_mul(SHINGLE_ABI_STRIDE_BYTES as u64)
+            .ok_or(ShingleSubmitError::SlabTooSmall)?;
+        if self.slab_byte_length < needed_bytes {
+            return Err(ShingleSubmitError::SlabTooSmall);
+        }
+        if !self.push.is_finite() {
+            return Err(ShingleSubmitError::NonFinitePushConstants);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct ShingleSubmissionReceipt {
+    pub timeline_point: u64,
+    pub render_release: u64,
+}
+
+/// Realm-independent submission bridge. TRUEOS-V implements this over its
+/// owner-scoped vGPU device; headless tests implement it without a kernel.
+pub trait ShingleSink {
+    fn submit_shingle_floor_v1(
+        &mut self,
+        submit: &ShingleFloorSubmitV1,
+    ) -> Result<ShingleSubmissionReceipt, ShingleSubmitError>;
 }
 
 /// Complete single-draw submission packet handed to TRUEOS `vlayer` / `vgpu`.

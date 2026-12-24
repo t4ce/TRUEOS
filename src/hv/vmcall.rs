@@ -184,6 +184,7 @@ pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT: u32 = 0x14F; // arg0 device,arg1 que
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V2: u32 = 0x179; // payload RetainedFrameSubmitV2 -> TimelinePoint
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V3: u32 = 0x17A; // payload RetainedFrameSubmitV3 -> TimelinePoint
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V4: u32 = 0x17D; // payload RetainedFrameSubmitV4 -> TimelinePoint
+pub const OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V1: u32 = 0x23D; // payload ShingleFloorSubmitRequestV1 -> TimelinePoint
 const _: () = {
     assert!(OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT_V2 == 0x14C);
     assert!(OP_BP_VGPU_RETAINED_MESH_CREATE == 0x14D);
@@ -1920,6 +1921,29 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             let result = batch.ok_or(-22).and_then(|batch| {
                 crate::r::io::vgpu_cabi::broker_ui4_indexed_batch_submit_v2(
                     principal, arg0, arg1, batch,
+                )
+            });
+            match result {
+                Ok(point) => write_record_response(vm_id, seq, 0, &point),
+                Err(rc) => write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V1 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let request = request_payload(vm_id, req_len)
+                .filter(|payload| {
+                    payload.len()
+                        == core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV1>()
+                })
+                .map(|payload| unsafe {
+                    core::ptr::read_unaligned(
+                        payload.as_ptr().cast::<v::vgpu::ShingleFloorSubmitRequestV1>(),
+                    )
+                });
+            let result = request.ok_or(-22).and_then(|request| {
+                crate::r::io::vgpu_cabi::broker_ui4_shingle_floor_submit_v1(
+                    principal, arg0, arg1, request,
                 )
             });
             match result {

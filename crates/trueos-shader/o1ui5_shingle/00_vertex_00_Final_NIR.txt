@@ -1,0 +1,856 @@
+shader: MESA_SHADER_VERTEX
+source_blake3: {0xdd8a21a3, 0x6dc22ab2, 0x85134e28, 0xbe1949be, 0x165bdeab, 0x35a4c4ed, 0xa03ab401, 0x51818923}
+num_ssbos: 2
+outputs_written: 0,32
+system_values_read: 0x00000000'00000000'00000000'00005000
+api_subgroup_size: 32
+max_subgroup_size: 8
+min_subgroup_size: 8
+bit_sizes_float: 0x20
+bit_sizes_int: 0x21
+flrp_lowered: true
+decl_var shader_out INTERP_MODE_NONE none vec4 clip_pos (VARYING_SLOT_POS.xyzw, 0, 0)
+decl_var shader_out INTERP_MODE_FLAT none vec4 color (VARYING_SLOT_VAR0.xyzw, 0, 0)
+decl_var ssbo INTERP_MODE_NONE restrict readonly block shingles (~0, 0, 0)
+decl_var ssbo INTERP_MODE_NONE restrict readonly block#0 frame_storage (~0, 0, 1)
+decl_function vs_main () (entrypoint)
+
+impl vs_main {
+    con block b0:         // preds:
+    con 32    %6574 = undefined
+    div 32    %6465 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6460 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6455 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6453 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6451 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6449 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6447 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6445 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6443 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6441 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    div 32    %6439 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    con 32       %0 = load_const (0x00000000 = 0.000000)
+    div 32    %5639 = @load_input (%0 (0x0)) (base=0, range=0, component=2, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
+    div 32    %5637 = @load_input (%0 (0x0)) (base=0, range=0, component=0, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
+    div 32       %3 = iadd %5639, %5637
+    con 32    %5482 = load_const (0x00000002)
+    con 32    %1225 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
+    con 32    %1191 = @resource_intel (%1225 (0xdeaddead), %5482 (0x2), %0 (0x0), %0 (0x0)) (desc_set=0, binding=1, resource_intel=0, resource_block_intel=-1)
+    con 32    %5642 = load_const (0xaaaaaaab = -1431655765 = 2863311531)
+    div 32    %5643 = umul_high %3, %5642 (0xaaaaaaab)
+    div 32    %5645 = ushr %5643, %5482 (0x2)
+    con 32      %10 = load_const (0x00000006)
+    div 32    %6126 = imul_32x16 %5645, %10 (0x6)
+    div 32      %13 = ineg %6126
+    div 32      %14 = iadd %3, %13
+    con 32    %5491 = load_const (0x0000004c = 76)
+    con 32    %1207 = @load_ssbo (%1191, %5491 (0x4c)) (access=readonly|reorderable, align_mul=1073741824, align_offset=76, offset_shift=0)
+    div 32      %18 = ult32 %5645, %1207
+                      // succs: b1 b98
+    if %18 {
+        div block b1:         // preds: b0
+        con 32    %5282 = load_const (0x00000001)
+        con 32    %1229 = @resource_intel (%1225 (0xdeaddead), %5282 (0x1), %0 (0x0), %0 (0x0)) (desc_set=0, binding=0, resource_intel=0, resource_block_intel=-1)
+        con 32      %35 = load_const (0x0000001a = 26)
+        div 32      %36 = ushr %35 (0x1a), %14
+        div 32      %37 = iand %36, %5282 (0x1)
+        div 32      %38 = ine32 %37, %0 (0x0)
+        div 32    %1236 = ishl %5645, %10 (0x6)
+        con 32    %5628 = load_const (0x00000010 = 16)
+        div 32    %5629 = iadd %5628 (0x10), %1236
+        div 32x4  %1324 = @load_ssbo (%1229, %5629) (access=readonly|reorderable, align_mul=64, align_offset=16, offset_shift=0)
+        div 32      %43 = b32csel %38, %1324.x, %0 (0x0)
+        con 32      %39 = load_const (0x00000034 = 52)
+        div 32      %40 = ushr %39 (0x34), %14
+        div 32      %41 = iand %40, %5282 (0x1)
+        div 32      %42 = ine32 %41, %0 (0x0)
+        div 32      %44 = b32csel %42, %1324.y, %0 (0x0)
+        div 32x4  %1246 = @load_ssbo (%1229, %1236) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+        div 32    %6039 = ffma %43, %1324.z, %1246.x
+                          @store_reg (%6039, %6455) (base=0, wrmask=x, legacy_fsat=0)
+        div 32    %6040 = ffma %44, %1324.w, %1246.y
+                          @store_reg (%6040, %6460) (base=0, wrmask=x, legacy_fsat=0)
+        con 32      %50 = load_const (0xffffffff = -1 = 4294967295)
+        div 32      %51 = ine32 %1246.w, %50 (0xffffffff)
+                          // succs: b2 b96
+        if %51 {
+            div block b2:         // preds: b1
+            div 32    %1431 = ishl %1246.w, %10 (0x6)
+            con 32    %5626 = load_const (0x00000018 = 24)
+            div 32    %5621 = iadd %5626 (0x18), %1431
+            div 32x2  %1519 = @load_ssbo (%1229, %5621) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+            div 32x4  %1441 = @load_ssbo (%1229, %1431) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+            div 32    %6564 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+            div 32    %6041 = ffma %6564, %1519.x, %1441.x
+                              @store_reg (%6041, %6455) (base=0, wrmask=x, legacy_fsat=0)
+            div 32    %6563 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+            div 32    %6042 = ffma %6563, %1519.y, %1441.y
+                              @store_reg (%6042, %6460) (base=0, wrmask=x, legacy_fsat=0)
+            div 32      %63 = fadd %1246.z, %1441.z
+                              @store_reg (%63, %6465) (base=0, wrmask=x, legacy_fsat=0)
+            div 32      %64 = ine32 %1441.w, %50 (0xffffffff)
+                              // succs: b3 b94
+            if %64 {
+                div block b3:         // preds: b2
+                div 32    %1548 = ishl %1441.w, %10 (0x6)
+                div 32    %5617 = iadd %5626 (0x18), %1548
+                div 32x2  %1636 = @load_ssbo (%1229, %5617) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                div 32x4  %1558 = @load_ssbo (%1229, %1548) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                div 32    %6562 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                div 32    %6043 = ffma %6562, %1636.x, %1558.x
+                                  @store_reg (%6043, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                div 32    %6561 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                div 32    %6044 = ffma %6561, %1636.y, %1558.y
+                                  @store_reg (%6044, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                div 32    %6560 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                div 32      %76 = fadd %6560, %1558.z
+                                  @store_reg (%76, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                div 32      %77 = ine32 %1558.w, %50 (0xffffffff)
+                                  // succs: b4 b92
+                if %77 {
+                    div block b4:         // preds: b3
+                    div 32    %1665 = ishl %1558.w, %10 (0x6)
+                    div 32    %5613 = iadd %5626 (0x18), %1665
+                    div 32x2  %1753 = @load_ssbo (%1229, %5613) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                    div 32x4  %1675 = @load_ssbo (%1229, %1665) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                    div 32    %6559 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    div 32    %6045 = ffma %6559, %1753.x, %1675.x
+                                      @store_reg (%6045, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                    div 32    %6558 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    div 32    %6046 = ffma %6558, %1753.y, %1675.y
+                                      @store_reg (%6046, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                    div 32    %6557 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    div 32      %89 = fadd %6557, %1675.z
+                                      @store_reg (%89, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                    div 32      %90 = ine32 %1675.w, %50 (0xffffffff)
+                                      // succs: b5 b90
+                    if %90 {
+                        div block b5:         // preds: b4
+                        div 32    %1782 = ishl %1675.w, %10 (0x6)
+                        div 32    %5609 = iadd %5626 (0x18), %1782
+                        div 32x2  %1870 = @load_ssbo (%1229, %5609) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                        div 32x4  %1792 = @load_ssbo (%1229, %1782) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                        div 32    %6556 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        div 32    %6047 = ffma %6556, %1870.x, %1792.x
+                                          @store_reg (%6047, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                        div 32    %6555 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        div 32    %6048 = ffma %6555, %1870.y, %1792.y
+                                          @store_reg (%6048, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                        div 32    %6554 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        div 32     %102 = fadd %6554, %1792.z
+                                          @store_reg (%102, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                        div 32     %103 = ine32 %1792.w, %50 (0xffffffff)
+                                          // succs: b6 b88
+                        if %103 {
+                            div block b6:         // preds: b5
+                            div 32    %1899 = ishl %1792.w, %10 (0x6)
+                            div 32    %5605 = iadd %5626 (0x18), %1899
+                            div 32x2  %1987 = @load_ssbo (%1229, %5605) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                            div 32x4  %1909 = @load_ssbo (%1229, %1899) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                            div 32    %6553 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            div 32    %6049 = ffma %6553, %1987.x, %1909.x
+                                              @store_reg (%6049, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                            div 32    %6552 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            div 32    %6050 = ffma %6552, %1987.y, %1909.y
+                                              @store_reg (%6050, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                            div 32    %6551 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            div 32     %115 = fadd %6551, %1909.z
+                                              @store_reg (%115, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                            div 32     %116 = ine32 %1909.w, %50 (0xffffffff)
+                                              // succs: b7 b86
+                            if %116 {
+                                div block b7:         // preds: b6
+                                div 32    %2016 = ishl %1909.w, %10 (0x6)
+                                div 32    %5601 = iadd %5626 (0x18), %2016
+                                div 32x2  %2104 = @load_ssbo (%1229, %5601) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                div 32x4  %2026 = @load_ssbo (%1229, %2016) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                div 32    %6550 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                div 32    %6051 = ffma %6550, %2104.x, %2026.x
+                                                  @store_reg (%6051, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                div 32    %6549 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                div 32    %6052 = ffma %6549, %2104.y, %2026.y
+                                                  @store_reg (%6052, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                div 32    %6548 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                div 32     %128 = fadd %6548, %2026.z
+                                                  @store_reg (%128, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                div 32     %129 = ine32 %2026.w, %50 (0xffffffff)
+                                                  // succs: b8 b84
+                                if %129 {
+                                    div block b8:         // preds: b7
+                                    div 32    %2133 = ishl %2026.w, %10 (0x6)
+                                    div 32    %5597 = iadd %5626 (0x18), %2133
+                                    div 32x2  %2221 = @load_ssbo (%1229, %5597) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                    div 32x4  %2143 = @load_ssbo (%1229, %2133) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                    div 32    %6547 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    div 32    %6053 = ffma %6547, %2221.x, %2143.x
+                                                      @store_reg (%6053, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                    div 32    %6546 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    div 32    %6054 = ffma %6546, %2221.y, %2143.y
+                                                      @store_reg (%6054, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                    div 32    %6545 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    div 32     %141 = fadd %6545, %2143.z
+                                                      @store_reg (%141, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                    div 32     %142 = ine32 %2143.w, %50 (0xffffffff)
+                                                      // succs: b9 b82
+                                    if %142 {
+                                        div block b9:         // preds: b8
+                                        div 32    %2250 = ishl %2143.w, %10 (0x6)
+                                        div 32    %5593 = iadd %5626 (0x18), %2250
+                                        div 32x2  %2338 = @load_ssbo (%1229, %5593) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                        div 32x4  %2260 = @load_ssbo (%1229, %2250) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                        div 32    %6544 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        div 32    %6055 = ffma %6544, %2338.x, %2260.x
+                                                          @store_reg (%6055, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                        div 32    %6543 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        div 32    %6056 = ffma %6543, %2338.y, %2260.y
+                                                          @store_reg (%6056, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                        div 32    %6542 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        div 32     %154 = fadd %6542, %2260.z
+                                                          @store_reg (%154, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                        div 32     %155 = ine32 %2260.w, %50 (0xffffffff)
+                                                          // succs: b10 b80
+                                        if %155 {
+                                            div block b10:        // preds: b9
+                                            div 32    %2367 = ishl %2260.w, %10 (0x6)
+                                            div 32    %5589 = iadd %5626 (0x18), %2367
+                                            div 32x2  %2455 = @load_ssbo (%1229, %5589) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                            div 32x4  %2377 = @load_ssbo (%1229, %2367) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                            div 32    %6541 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            div 32    %6057 = ffma %6541, %2455.x, %2377.x
+                                                              @store_reg (%6057, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                            div 32    %6540 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            div 32    %6058 = ffma %6540, %2455.y, %2377.y
+                                                              @store_reg (%6058, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                            div 32    %6539 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            div 32     %167 = fadd %6539, %2377.z
+                                                              @store_reg (%167, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                            div 32     %168 = ine32 %2377.w, %50 (0xffffffff)
+                                                              // succs: b11 b78
+                                            if %168 {
+                                                div block b11:        // preds: b10
+                                                div 32    %2484 = ishl %2377.w, %10 (0x6)
+                                                div 32    %5585 = iadd %5626 (0x18), %2484
+                                                div 32x2  %2572 = @load_ssbo (%1229, %5585) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                div 32x4  %2494 = @load_ssbo (%1229, %2484) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                div 32    %6538 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                div 32    %6059 = ffma %6538, %2572.x, %2494.x
+                                                                  @store_reg (%6059, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                div 32    %6537 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                div 32    %6060 = ffma %6537, %2572.y, %2494.y
+                                                                  @store_reg (%6060, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                div 32    %6536 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                div 32     %180 = fadd %6536, %2494.z
+                                                                  @store_reg (%180, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                div 32     %181 = ine32 %2494.w, %50 (0xffffffff)
+                                                                  // succs: b12 b76
+                                                if %181 {
+                                                    div block b12:        // preds: b11
+                                                    div 32    %2601 = ishl %2494.w, %10 (0x6)
+                                                    div 32    %5581 = iadd %5626 (0x18), %2601
+                                                    div 32x2  %2689 = @load_ssbo (%1229, %5581) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                    div 32x4  %2611 = @load_ssbo (%1229, %2601) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                    div 32    %6535 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    div 32    %6061 = ffma %6535, %2689.x, %2611.x
+                                                                      @store_reg (%6061, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                    div 32    %6534 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    div 32    %6062 = ffma %6534, %2689.y, %2611.y
+                                                                      @store_reg (%6062, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                    div 32    %6533 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    div 32     %193 = fadd %6533, %2611.z
+                                                                      @store_reg (%193, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                    div 32     %194 = ine32 %2611.w, %50 (0xffffffff)
+                                                                      // succs: b13 b74
+                                                    if %194 {
+                                                        div block b13:        // preds: b12
+                                                        div 32    %2718 = ishl %2611.w, %10 (0x6)
+                                                        div 32    %5577 = iadd %5626 (0x18), %2718
+                                                        div 32x2  %2806 = @load_ssbo (%1229, %5577) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                        div 32x4  %2728 = @load_ssbo (%1229, %2718) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                        div 32    %6532 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        div 32    %6063 = ffma %6532, %2806.x, %2728.x
+                                                                          @store_reg (%6063, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                        div 32    %6531 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        div 32    %6064 = ffma %6531, %2806.y, %2728.y
+                                                                          @store_reg (%6064, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                        div 32    %6530 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        div 32     %206 = fadd %6530, %2728.z
+                                                                          @store_reg (%206, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                        div 32     %207 = ine32 %2728.w, %50 (0xffffffff)
+                                                                          // succs: b14 b72
+                                                        if %207 {
+                                                            div block b14:        // preds: b13
+                                                            div 32    %2835 = ishl %2728.w, %10 (0x6)
+                                                            div 32    %5573 = iadd %5626 (0x18), %2835
+                                                            div 32x2  %2923 = @load_ssbo (%1229, %5573) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                            div 32x4  %2845 = @load_ssbo (%1229, %2835) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                            div 32    %6529 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            div 32    %6065 = ffma %6529, %2923.x, %2845.x
+                                                                              @store_reg (%6065, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                            div 32    %6528 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            div 32    %6066 = ffma %6528, %2923.y, %2845.y
+                                                                              @store_reg (%6066, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                            div 32    %6527 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            div 32     %219 = fadd %6527, %2845.z
+                                                                              @store_reg (%219, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                            div 32     %220 = ine32 %2845.w, %50 (0xffffffff)
+                                                                              // succs: b15 b70
+                                                            if %220 {
+                                                                div block b15:        // preds: b14
+                                                                div 32    %2952 = ishl %2845.w, %10 (0x6)
+                                                                div 32    %5569 = iadd %5626 (0x18), %2952
+                                                                div 32x2  %3040 = @load_ssbo (%1229, %5569) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                div 32x4  %2962 = @load_ssbo (%1229, %2952) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                div 32    %6526 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                div 32    %6067 = ffma %6526, %3040.x, %2962.x
+                                                                                  @store_reg (%6067, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                div 32    %6525 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                div 32    %6068 = ffma %6525, %3040.y, %2962.y
+                                                                                  @store_reg (%6068, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                div 32    %6524 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                div 32     %232 = fadd %6524, %2962.z
+                                                                                  @store_reg (%232, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                div 32     %233 = ine32 %2962.w, %50 (0xffffffff)
+                                                                                  // succs: b16 b68
+                                                                if %233 {
+                                                                    div block b16:        // preds: b15
+                                                                    div 32    %3069 = ishl %2962.w, %10 (0x6)
+                                                                    div 32    %5565 = iadd %5626 (0x18), %3069
+                                                                    div 32x2  %3157 = @load_ssbo (%1229, %5565) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                    div 32x4  %3079 = @load_ssbo (%1229, %3069) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                    div 32    %6523 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    div 32    %6069 = ffma %6523, %3157.x, %3079.x
+                                                                                      @store_reg (%6069, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    div 32    %6522 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    div 32    %6070 = ffma %6522, %3157.y, %3079.y
+                                                                                      @store_reg (%6070, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    div 32    %6521 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    div 32     %245 = fadd %6521, %3079.z
+                                                                                      @store_reg (%245, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    div 32     %246 = ine32 %3079.w, %50 (0xffffffff)
+                                                                                      // succs: b17 b66
+                                                                    if %246 {
+                                                                        div block b17:        // preds: b16
+                                                                        div 32    %3186 = ishl %3079.w, %10 (0x6)
+                                                                        div 32    %5561 = iadd %5626 (0x18), %3186
+                                                                        div 32x2  %3274 = @load_ssbo (%1229, %5561) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                        div 32x4  %3196 = @load_ssbo (%1229, %3186) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                        div 32    %6520 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        div 32    %6071 = ffma %6520, %3274.x, %3196.x
+                                                                                          @store_reg (%6071, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        div 32    %6519 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        div 32    %6072 = ffma %6519, %3274.y, %3196.y
+                                                                                          @store_reg (%6072, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        div 32    %6518 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        div 32     %258 = fadd %6518, %3196.z
+                                                                                          @store_reg (%258, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        div 32     %259 = ine32 %3196.w, %50 (0xffffffff)
+                                                                                          // succs: b18 b64
+                                                                        if %259 {
+                                                                            div block b18:        // preds: b17
+                                                                            div 32    %3303 = ishl %3196.w, %10 (0x6)
+                                                                            div 32    %5557 = iadd %5626 (0x18), %3303
+                                                                            div 32x2  %3391 = @load_ssbo (%1229, %5557) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                            div 32x4  %3313 = @load_ssbo (%1229, %3303) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                            div 32    %6517 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            div 32    %6073 = ffma %6517, %3391.x, %3313.x
+                                                                                              @store_reg (%6073, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            div 32    %6516 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            div 32    %6074 = ffma %6516, %3391.y, %3313.y
+                                                                                              @store_reg (%6074, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            div 32    %6515 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            div 32     %271 = fadd %6515, %3313.z
+                                                                                              @store_reg (%271, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            div 32     %272 = ine32 %3313.w, %50 (0xffffffff)
+                                                                                              // succs: b19 b62
+                                                                            if %272 {
+                                                                                div block b19:        // preds: b18
+                                                                                div 32    %3420 = ishl %3313.w, %10 (0x6)
+                                                                                div 32    %5553 = iadd %5626 (0x18), %3420
+                                                                                div 32x2  %3508 = @load_ssbo (%1229, %5553) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                div 32x4  %3430 = @load_ssbo (%1229, %3420) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                div 32    %6514 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                div 32    %6075 = ffma %6514, %3508.x, %3430.x
+                                                                                                  @store_reg (%6075, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                div 32    %6513 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                div 32    %6076 = ffma %6513, %3508.y, %3430.y
+                                                                                                  @store_reg (%6076, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                div 32    %6512 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                div 32     %284 = fadd %6512, %3430.z
+                                                                                                  @store_reg (%284, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                div 32     %285 = ine32 %3430.w, %50 (0xffffffff)
+                                                                                                  // succs: b20 b60
+                                                                                if %285 {
+                                                                                    div block b20:        // preds: b19
+                                                                                    div 32    %3537 = ishl %3430.w, %10 (0x6)
+                                                                                    div 32    %5549 = iadd %5626 (0x18), %3537
+                                                                                    div 32x2  %3625 = @load_ssbo (%1229, %5549) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                    div 32x4  %3547 = @load_ssbo (%1229, %3537) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                    div 32    %6511 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    div 32    %6077 = ffma %6511, %3625.x, %3547.x
+                                                                                                      @store_reg (%6077, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    div 32    %6510 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    div 32    %6078 = ffma %6510, %3625.y, %3547.y
+                                                                                                      @store_reg (%6078, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    div 32    %6509 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    div 32     %297 = fadd %6509, %3547.z
+                                                                                                      @store_reg (%297, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    div 32     %298 = ine32 %3547.w, %50 (0xffffffff)
+                                                                                                      // succs: b21 b58
+                                                                                    if %298 {
+                                                                                        div block b21:        // preds: b20
+                                                                                        div 32    %3654 = ishl %3547.w, %10 (0x6)
+                                                                                        div 32    %5545 = iadd %5626 (0x18), %3654
+                                                                                        div 32x2  %3742 = @load_ssbo (%1229, %5545) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                        div 32x4  %3664 = @load_ssbo (%1229, %3654) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                        div 32    %6508 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        div 32    %6079 = ffma %6508, %3742.x, %3664.x
+                                                                                                          @store_reg (%6079, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        div 32    %6507 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        div 32    %6080 = ffma %6507, %3742.y, %3664.y
+                                                                                                          @store_reg (%6080, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        div 32    %6506 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        div 32     %310 = fadd %6506, %3664.z
+                                                                                                          @store_reg (%310, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        div 32     %311 = ine32 %3664.w, %50 (0xffffffff)
+                                                                                                          // succs: b22 b56
+                                                                                        if %311 {
+                                                                                            div block b22:        // preds: b21
+                                                                                            div 32    %3771 = ishl %3664.w, %10 (0x6)
+                                                                                            div 32    %5541 = iadd %5626 (0x18), %3771
+                                                                                            div 32x2  %3859 = @load_ssbo (%1229, %5541) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                            div 32x4  %3781 = @load_ssbo (%1229, %3771) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                            div 32    %6505 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            div 32    %6081 = ffma %6505, %3859.x, %3781.x
+                                                                                                              @store_reg (%6081, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            div 32    %6504 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            div 32    %6082 = ffma %6504, %3859.y, %3781.y
+                                                                                                              @store_reg (%6082, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            div 32    %6503 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            div 32     %323 = fadd %6503, %3781.z
+                                                                                                              @store_reg (%323, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            div 32     %324 = ine32 %3781.w, %50 (0xffffffff)
+                                                                                                              // succs: b23 b54
+                                                                                            if %324 {
+                                                                                                div block b23:        // preds: b22
+                                                                                                div 32    %3888 = ishl %3781.w, %10 (0x6)
+                                                                                                div 32    %5537 = iadd %5626 (0x18), %3888
+                                                                                                div 32x2  %3976 = @load_ssbo (%1229, %5537) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                div 32x4  %3898 = @load_ssbo (%1229, %3888) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                div 32    %6502 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                div 32    %6083 = ffma %6502, %3976.x, %3898.x
+                                                                                                                  @store_reg (%6083, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                div 32    %6501 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                div 32    %6084 = ffma %6501, %3976.y, %3898.y
+                                                                                                                  @store_reg (%6084, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                div 32    %6500 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                div 32     %336 = fadd %6500, %3898.z
+                                                                                                                  @store_reg (%336, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                div 32     %337 = ine32 %3898.w, %50 (0xffffffff)
+                                                                                                                  // succs: b24 b52
+                                                                                                if %337 {
+                                                                                                    div block b24:        // preds: b23
+                                                                                                    div 32    %4005 = ishl %3898.w, %10 (0x6)
+                                                                                                    div 32    %5533 = iadd %5626 (0x18), %4005
+                                                                                                    div 32x2  %4093 = @load_ssbo (%1229, %5533) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                    div 32x4  %4015 = @load_ssbo (%1229, %4005) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                    div 32    %6499 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    div 32    %6085 = ffma %6499, %4093.x, %4015.x
+                                                                                                                      @store_reg (%6085, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    div 32    %6498 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    div 32    %6086 = ffma %6498, %4093.y, %4015.y
+                                                                                                                      @store_reg (%6086, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    div 32    %6497 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    div 32     %349 = fadd %6497, %4015.z
+                                                                                                                      @store_reg (%349, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    div 32     %350 = ine32 %4015.w, %50 (0xffffffff)
+                                                                                                                      // succs: b25 b50
+                                                                                                    if %350 {
+                                                                                                        div block b25:        // preds: b24
+                                                                                                        div 32    %4122 = ishl %4015.w, %10 (0x6)
+                                                                                                        div 32    %5529 = iadd %5626 (0x18), %4122
+                                                                                                        div 32x2  %4210 = @load_ssbo (%1229, %5529) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                        div 32x4  %4132 = @load_ssbo (%1229, %4122) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                        div 32    %6496 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        div 32    %6087 = ffma %6496, %4210.x, %4132.x
+                                                                                                                          @store_reg (%6087, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        div 32    %6495 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        div 32    %6088 = ffma %6495, %4210.y, %4132.y
+                                                                                                                          @store_reg (%6088, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        div 32    %6494 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        div 32     %362 = fadd %6494, %4132.z
+                                                                                                                          @store_reg (%362, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        div 32     %363 = ine32 %4132.w, %50 (0xffffffff)
+                                                                                                                          // succs: b26 b48
+                                                                                                        if %363 {
+                                                                                                            div block b26:        // preds: b25
+                                                                                                            div 32    %4239 = ishl %4132.w, %10 (0x6)
+                                                                                                            div 32    %5525 = iadd %5626 (0x18), %4239
+                                                                                                            div 32x2  %4327 = @load_ssbo (%1229, %5525) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                            div 32x4  %4249 = @load_ssbo (%1229, %4239) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                            div 32    %6493 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            div 32    %6089 = ffma %6493, %4327.x, %4249.x
+                                                                                                                              @store_reg (%6089, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            div 32    %6492 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            div 32    %6090 = ffma %6492, %4327.y, %4249.y
+                                                                                                                              @store_reg (%6090, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            div 32    %6491 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            div 32     %375 = fadd %6491, %4249.z
+                                                                                                                              @store_reg (%375, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            div 32     %376 = ine32 %4249.w, %50 (0xffffffff)
+                                                                                                                              // succs: b27 b46
+                                                                                                            if %376 {
+                                                                                                                div block b27:        // preds: b26
+                                                                                                                div 32    %4356 = ishl %4249.w, %10 (0x6)
+                                                                                                                div 32    %5521 = iadd %5626 (0x18), %4356
+                                                                                                                div 32x2  %4444 = @load_ssbo (%1229, %5521) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                div 32x4  %4366 = @load_ssbo (%1229, %4356) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                div 32    %6490 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                div 32    %6091 = ffma %6490, %4444.x, %4366.x
+                                                                                                                                  @store_reg (%6091, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                div 32    %6489 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                div 32    %6092 = ffma %6489, %4444.y, %4366.y
+                                                                                                                                  @store_reg (%6092, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                div 32    %6488 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                div 32     %388 = fadd %6488, %4366.z
+                                                                                                                                  @store_reg (%388, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                div 32     %389 = ine32 %4366.w, %50 (0xffffffff)
+                                                                                                                                  // succs: b28 b44
+                                                                                                                if %389 {
+                                                                                                                    div block b28:        // preds: b27
+                                                                                                                    div 32    %4473 = ishl %4366.w, %10 (0x6)
+                                                                                                                    div 32    %5517 = iadd %5626 (0x18), %4473
+                                                                                                                    div 32x2  %4561 = @load_ssbo (%1229, %5517) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                    div 32x4  %4483 = @load_ssbo (%1229, %4473) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                    div 32    %6487 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    div 32    %6093 = ffma %6487, %4561.x, %4483.x
+                                                                                                                                      @store_reg (%6093, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    div 32    %6486 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    div 32    %6094 = ffma %6486, %4561.y, %4483.y
+                                                                                                                                      @store_reg (%6094, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    div 32    %6485 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    div 32     %401 = fadd %6485, %4483.z
+                                                                                                                                      @store_reg (%401, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    div 32     %402 = ine32 %4483.w, %50 (0xffffffff)
+                                                                                                                                      // succs: b29 b42
+                                                                                                                    if %402 {
+                                                                                                                        div block b29:        // preds: b28
+                                                                                                                        div 32    %4590 = ishl %4483.w, %10 (0x6)
+                                                                                                                        div 32    %5513 = iadd %5626 (0x18), %4590
+                                                                                                                        div 32x2  %4678 = @load_ssbo (%1229, %5513) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                        div 32x4  %4600 = @load_ssbo (%1229, %4590) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                        div 32    %6484 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        div 32    %6095 = ffma %6484, %4678.x, %4600.x
+                                                                                                                                          @store_reg (%6095, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        div 32    %6483 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        div 32    %6096 = ffma %6483, %4678.y, %4600.y
+                                                                                                                                          @store_reg (%6096, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        div 32    %6482 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        div 32     %414 = fadd %6482, %4600.z
+                                                                                                                                          @store_reg (%414, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        div 32     %415 = ine32 %4600.w, %50 (0xffffffff)
+                                                                                                                                          // succs: b30 b40
+                                                                                                                        if %415 {
+                                                                                                                            div block b30:        // preds: b29
+                                                                                                                            div 32    %4707 = ishl %4600.w, %10 (0x6)
+                                                                                                                            div 32    %5509 = iadd %5626 (0x18), %4707
+                                                                                                                            div 32x2  %4795 = @load_ssbo (%1229, %5509) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                            div 32x4  %4717 = @load_ssbo (%1229, %4707) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                            div 32    %6481 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            div 32    %6097 = ffma %6481, %4795.x, %4717.x
+                                                                                                                                              @store_reg (%6097, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            div 32    %6480 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            div 32    %6098 = ffma %6480, %4795.y, %4717.y
+                                                                                                                                              @store_reg (%6098, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            div 32    %6479 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            div 32     %427 = fadd %6479, %4717.z
+                                                                                                                                              @store_reg (%427, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            div 32     %428 = ine32 %4717.w, %50 (0xffffffff)
+                                                                                                                                              // succs: b31 b38
+                                                                                                                            if %428 {
+                                                                                                                                div block b31:        // preds: b30
+                                                                                                                                div 32    %4824 = ishl %4717.w, %10 (0x6)
+                                                                                                                                div 32    %5505 = iadd %5626 (0x18), %4824
+                                                                                                                                div 32x2  %4912 = @load_ssbo (%1229, %5505) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                                div 32x4  %4834 = @load_ssbo (%1229, %4824) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                                div 32    %6478 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                div 32    %6099 = ffma %6478, %4912.x, %4834.x
+                                                                                                                                                  @store_reg (%6099, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                div 32    %6477 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                div 32    %6100 = ffma %6477, %4912.y, %4834.y
+                                                                                                                                                  @store_reg (%6100, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                div 32    %6476 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                div 32     %440 = fadd %6476, %4834.z
+                                                                                                                                                  @store_reg (%440, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                div 32     %441 = ine32 %4834.w, %50 (0xffffffff)
+                                                                                                                                                  // succs: b32 b36
+                                                                                                                                if %441 {
+                                                                                                                                    div block b32:        // preds: b31
+                                                                                                                                    div 32    %4941 = ishl %4834.w, %10 (0x6)
+                                                                                                                                    div 32    %5501 = iadd %5626 (0x18), %4941
+                                                                                                                                    div 32x2  %5029 = @load_ssbo (%1229, %5501) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                                    div 32x4  %4951 = @load_ssbo (%1229, %4941) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                                    div 32    %6475 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    div 32    %6101 = ffma %6475, %5029.x, %4951.x
+                                                                                                                                                      @store_reg (%6101, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    div 32    %6474 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    div 32    %6102 = ffma %6474, %5029.y, %4951.y
+                                                                                                                                                      @store_reg (%6102, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    div 32    %6473 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    div 32     %453 = fadd %6473, %4951.z
+                                                                                                                                                      @store_reg (%453, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    div 32     %454 = ine32 %4951.w, %50 (0xffffffff)
+                                                                                                                                                      // succs: b33 b34
+                                                                                                                                    if %454 {
+                                                                                                                                        div block b33:        // preds: b32
+                                                                                                                                        div 32    %5058 = ishl %4951.w, %10 (0x6)
+                                                                                                                                        div 32    %5499 = iadd %5626 (0x18), %5058
+                                                                                                                                        div 32x2  %5107 = @load_ssbo (%1229, %5499) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                                        div 32x3  %5068 = @load_ssbo (%1229, %5058) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                                        div 32    %6472 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                        div 32    %6103 = ffma %6472, %5107.x, %5068.x
+                                                                                                                                                          @store_reg (%6103, %6455) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                        div 32    %6471 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                        div 32    %6104 = ffma %6471, %5107.y, %5068.y
+                                                                                                                                                          @store_reg (%6104, %6460) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                        div 32    %6470 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                        div 32     %464 = fadd %6470, %5068.z
+                                                                                                                                                          @store_reg (%464, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                                          // succs: b35
+                                                                                                                                    } else {
+                                                                                                                                        div block b34:  // preds: b32, succs: b35
+                                                                                                                                    }
+                                                                                                                                    div block b35:  // preds: b33 b34, succs: b37
+                                                                                                                                } else {
+                                                                                                                                    div block b36:  // preds: b31, succs: b37
+                                                                                                                                }
+                                                                                                                                div block b37:  // preds: b35 b36, succs: b39
+                                                                                                                            } else {
+                                                                                                                                div block b38:  // preds: b30, succs: b39
+                                                                                                                            }
+                                                                                                                            div block b39:  // preds: b37 b38, succs: b41
+                                                                                                                        } else {
+                                                                                                                            div block b40:  // preds: b29, succs: b41
+                                                                                                                        }
+                                                                                                                        div block b41:  // preds: b39 b40, succs: b43
+                                                                                                                    } else {
+                                                                                                                        div block b42:  // preds: b28, succs: b43
+                                                                                                                    }
+                                                                                                                    div block b43:  // preds: b41 b42, succs: b45
+                                                                                                                } else {
+                                                                                                                    div block b44:  // preds: b27, succs: b45
+                                                                                                                }
+                                                                                                                div block b45:  // preds: b43 b44, succs: b47
+                                                                                                            } else {
+                                                                                                                div block b46:  // preds: b26, succs: b47
+                                                                                                            }
+                                                                                                            div block b47:  // preds: b45 b46, succs: b49
+                                                                                                        } else {
+                                                                                                            div block b48:  // preds: b25, succs: b49
+                                                                                                        }
+                                                                                                        div block b49:  // preds: b47 b48, succs: b51
+                                                                                                    } else {
+                                                                                                        div block b50:  // preds: b24, succs: b51
+                                                                                                    }
+                                                                                                    div block b51:  // preds: b49 b50, succs: b53
+                                                                                                } else {
+                                                                                                    div block b52:  // preds: b23, succs: b53
+                                                                                                }
+                                                                                                div block b53:  // preds: b51 b52, succs: b55
+                                                                                            } else {
+                                                                                                div block b54:  // preds: b22, succs: b55
+                                                                                            }
+                                                                                            div block b55:  // preds: b53 b54, succs: b57
+                                                                                        } else {
+                                                                                            div block b56:  // preds: b21, succs: b57
+                                                                                        }
+                                                                                        div block b57:  // preds: b55 b56, succs: b59
+                                                                                    } else {
+                                                                                        div block b58:  // preds: b20, succs: b59
+                                                                                    }
+                                                                                    div block b59:  // preds: b57 b58, succs: b61
+                                                                                } else {
+                                                                                    div block b60:  // preds: b19, succs: b61
+                                                                                }
+                                                                                div block b61:  // preds: b59 b60, succs: b63
+                                                                            } else {
+                                                                                div block b62:  // preds: b18, succs: b63
+                                                                            }
+                                                                            div block b63:  // preds: b61 b62, succs: b65
+                                                                        } else {
+                                                                            div block b64:  // preds: b17, succs: b65
+                                                                        }
+                                                                        div block b65:  // preds: b63 b64, succs: b67
+                                                                    } else {
+                                                                        div block b66:  // preds: b16, succs: b67
+                                                                    }
+                                                                    div block b67:  // preds: b65 b66, succs: b69
+                                                                } else {
+                                                                    div block b68:  // preds: b15, succs: b69
+                                                                }
+                                                                div block b69:  // preds: b67 b68, succs: b71
+                                                            } else {
+                                                                div block b70:  // preds: b14, succs: b71
+                                                            }
+                                                            div block b71:  // preds: b69 b70, succs: b73
+                                                        } else {
+                                                            div block b72:  // preds: b13, succs: b73
+                                                        }
+                                                        div block b73:  // preds: b71 b72, succs: b75
+                                                    } else {
+                                                        div block b74:  // preds: b12, succs: b75
+                                                    }
+                                                    div block b75:  // preds: b73 b74, succs: b77
+                                                } else {
+                                                    div block b76:  // preds: b11, succs: b77
+                                                }
+                                                div block b77:  // preds: b75 b76, succs: b79
+                                            } else {
+                                                div block b78:  // preds: b10, succs: b79
+                                            }
+                                            div block b79:  // preds: b77 b78, succs: b81
+                                        } else {
+                                            div block b80:  // preds: b9, succs: b81
+                                        }
+                                        div block b81:  // preds: b79 b80, succs: b83
+                                    } else {
+                                        div block b82:  // preds: b8, succs: b83
+                                    }
+                                    div block b83:  // preds: b81 b82, succs: b85
+                                } else {
+                                    div block b84:  // preds: b7, succs: b85
+                                }
+                                div block b85:  // preds: b83 b84, succs: b87
+                            } else {
+                                div block b86:  // preds: b6, succs: b87
+                            }
+                            div block b87:  // preds: b85 b86, succs: b89
+                        } else {
+                            div block b88:  // preds: b5, succs: b89
+                        }
+                        div block b89:  // preds: b87 b88, succs: b91
+                    } else {
+                        div block b90:  // preds: b4, succs: b91
+                    }
+                    div block b91:  // preds: b89 b90, succs: b93
+                } else {
+                    div block b92:  // preds: b3, succs: b93
+                }
+                div block b93:  // preds: b91 b92, succs: b95
+            } else {
+                div block b94:  // preds: b2, succs: b95
+            }
+            div block b95:  // preds: b93 b94, succs: b97
+        } else {
+            div block b96:        // preds: b1
+            div 32      %49 = mov %1246.z
+                              @store_reg (%49, %6465) (base=0, wrmask=x, legacy_fsat=0)
+                              // succs: b97
+        }
+        div block b97:        // preds: b95 b96
+        con 32x16 %5977 = @load_ssbo_uniform_block_intel (%1191, %0 (0x0)) (access=readonly|reorderable, align_mul=1073741824, align_offset=0, base=0)
+        div 32    %6469 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6105 = ffma %5977.i, %6469, %5977.m
+        con 32    %6123 = fneg %5977.j
+        con 32    %6124 = fneg %5977.n
+        div 32    %6468 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6125 = ffma %6123, %6468, %6124
+        div 32    %6467 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6107 = ffma %5977.k, %6467, %5977.o
+        div 32    %6466 = @load_reg (%6465) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6108 = ffma %5977.l, %6466, %5977.p
+        div 32    %6464 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6109 = ffma %5977.e, %6464, %6105
+        con 32    %6120 = fneg %5977.f
+        div 32    %6463 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6122 = ffma %6120, %6463, %6125
+        div 32    %6462 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6111 = ffma %5977.g, %6462, %6107
+        div 32    %6461 = @load_reg (%6460) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6112 = ffma %5977.h, %6461, %6108
+        div 32    %6459 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6113 = ffma %5977.a, %6459, %6109
+                          @store_reg (%6113, %6447) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6117 = fneg %5977.b
+        div 32    %6458 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6119 = ffma %6117, %6458, %6122
+                          @store_reg (%6119, %6449) (base=0, wrmask=x, legacy_fsat=0)
+        div 32    %6457 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6115 = ffma %5977.c, %6457, %6111
+                          @store_reg (%6115, %6451) (base=0, wrmask=x, legacy_fsat=0)
+        div 32    %6456 = @load_reg (%6455) (base=0, legacy_fabs=0, legacy_fneg=0)
+        div 32    %6116 = ffma %5977.d, %6456, %6112
+                          @store_reg (%6116, %6453) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %5624 = load_const (0x00000020 = 32)
+        div 32    %5625 = iadd %5624 (0x20), %1236
+        div 32    %1402 = @load_ssbo (%1229, %5625) (access=readonly|reorderable, align_mul=64, align_offset=32, offset_shift=0)
+        con 32      %34 = load_const (0x00000003)
+        div 32     %594 = extract_u8 %1402, %0 (0x0)
+        div 32     %595 = extract_u8 %1402, %5282 (0x1)
+        div 32     %596 = extract_u8 %1402, %5482 (0x2)
+        div 32     %597 = extract_u8 %1402, %34 (0x3)
+        div 32     %598 = u2f32 %594
+        div 32     %599 = u2f32 %595
+        div 32     %600 = u2f32 %596
+        div 32     %601 = u2f32 %597
+        con 32     %602 = load_const (0x3b808081 = 0.003922)
+        div 32     %603 = fmul %598, %602 (0.003922)
+                          @store_reg (%603, %6439) (base=0, wrmask=x, legacy_fsat=0)
+        div 32     %604 = fmul %599, %602 (0.003922)
+                          @store_reg (%604, %6441) (base=0, wrmask=x, legacy_fsat=0)
+        div 32     %605 = fmul %600, %602 (0.003922)
+                          @store_reg (%605, %6443) (base=0, wrmask=x, legacy_fsat=0)
+        div 32     %606 = fmul %601, %602 (0.003922)
+                          @store_reg (%606, %6445) (base=0, wrmask=x, legacy_fsat=0)
+                          // succs: b99
+    } else {
+        div block b98:        // preds: b0
+        con 32     %610 = load_const (0x40000000 = 2.000000 = 1073741824)
+        con 32     %608 = load_const (0x3f800000 = 1.000000 = 1065353216)
+        con 32     %609 = load_const (0xc0000000 = -2.000000 = -1073741824 = 3221225472)
+        con 32    %6572 = mov %608 (0x3f800000)
+                          @store_reg (%6572, %6453) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6571 = mov %610 (0x40000000)
+                          @store_reg (%6571, %6451) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6570 = mov %609 (0xc0000000)
+                          @store_reg (%6570, %6449) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6569 = mov %610 (0x40000000)
+                          @store_reg (%6569, %6447) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6568 = mov %0 (0x0)
+                          @store_reg (%6568, %6445) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6567 = mov %0 (0x0)
+                          @store_reg (%6567, %6443) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6566 = mov %0 (0x0)
+                          @store_reg (%6566, %6441) (base=0, wrmask=x, legacy_fsat=0)
+        con 32    %6565 = mov %0 (0x0)
+                          @store_reg (%6565, %6439) (base=0, wrmask=x, legacy_fsat=0)
+                          // succs: b99
+    }
+    con block b99:        // preds: b97 b98
+    div 32    %6448 = @load_reg (%6447) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6450 = @load_reg (%6449) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6452 = @load_reg (%6451) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6454 = @load_reg (%6453) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32x4  %5634 = vec4 %6448, %6450, %6452, %6454
+    div 32    %6440 = @load_reg (%6439) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6442 = @load_reg (%6441) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6444 = @load_reg (%6443) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32    %6446 = @load_reg (%6445) (base=0, legacy_fabs=0, legacy_fneg=0)
+    div 32x4  %5635 = vec4 %6440, %6442, %6444, %6446
+    con 32    %6573 = load_const (0x00000000)
+    con 32    %6575 = load_const (0x00000000 = 0.000000)
+    con 32    %6576 = load_const (0x00000000 = 0.000000)
+    con 32    %6577 = load_const (0x00000000 = 0.000000)
+    con 32    %6578 = load_const (0x00000000 = 0.000000)
+    div 32x8  %6579 = vec8 %6575 (0x0), %6576 (0x0), %6577 (0x0), %6578 (0x0), %6448, %6450, %6452, %6454
+    con 32    %6580 = load_const (0x000000ff = 0.000000 = 255)
+    div 32    %6581 = @load_urb_output_handle_intel
+                      @store_urb_vec4_intel (%6579, %6581, %6573 (0x0), %6580 (0xff)) (base=0)
+    div 32x4  %6582 = vec4 %6440, %6442, %6444, %6446
+    con 32    %6583 = load_const (0x0000000f = 0.000000 = 15)
+    div 32    %6584 = @load_urb_output_handle_intel
+                      @store_urb_vec4_intel (%6582, %6584, %6573 (0x0), %6583 (0xf)) (base=2)
+                      // succs: b100
+    block b100:
+}
+
+ 

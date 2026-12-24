@@ -1,0 +1,498 @@
+L0:
+        add (8|M0)               r5.0<1>:d     r4.0<8;8,1>:d     r2.0<8;8,1>:d    {Compacted}
+        mov (8|M0)               r87.0<1>:d    76:d                              
+        mul (8|M0)               acc0.0<1>:ud  r5.0<8;8,1>:ud    0xAAAB:uw              {@2}
+        send.dc1 (8|M0)          r10      r87     null    0x0            0x02106E02           {@2,$0} // wr:1+0, rd:1; untyped surface read with x
+        mach (8|M0)              r6.0<1>:ud    r5.0<8;8,1>:ud    0xAAAAAAAB:ud              {AccWrEn}
+        shr (8|M0)               r7.0<1>:ud    r6.0<8;8,1>:ud    0x2:ud              {Compacted,@1}
+        mul (8|M0)               r8.0<1>:d     r7.0<8;8,1>:d     6:w               {Compacted,@1}
+        add (8|M0)               r9.0<1>:d     r5.0<8;8,1>:d     -r8.0<8;8,1>:d   {Compacted,@1}
+        cmp (8|M0)    (lt)f0.0   null<1>:ud    r7.0<8;8,1>:ud    r10.0<8;8,1>:ud  {$0.dst}
+(f0.0)  if (8|M0)                            L5320                  L5448                
+L128:
+(W)     mov (1|M0)               r90.0<1>:d    26:d                              
+        shl (8|M0)               r12.0<1>:d    r7.0<8;8,1>:d     0x6:ud             
+(W)     sync.nop                             null                             {@2}
+        shr (8|M0)               r11.0<1>:ud   r90.0<0;1,0>:ud   r9.0<8;8,1>:ud   {Compacted}
+(W)     mov (1|M0)               r90.1<1>:d    52:d                              
+        add (8|M0)               r13.0<1>:d    r12.0<8;8,1>:d    16:d               {Compacted,@3}
+        send.dc1 (8|M0)          r21      r12     null    0x0            0x02406001           {$1} // wr:1+0, rd:4; untyped surface read with xyzw
+        and (8|M0)    (ne)f0.0   null<1>:ud    r11.0<8;8,1>:ud   0x1:ud              {@3}
+(W)     sync.nop                             null                             {@3}
+        shr (8|M0)               r19.0<1>:ud   r90.1<0;1,0>:ud   r9.0<8;8,1>:ud   {Compacted}
+        send.dc1 (8|M0)          r14      r13     null    0x0            0x02406001           {@3,$2} // wr:1+0, rd:4; untyped surface read with xyzw
+(f0.0)  sel (8|M0)               r3.0<1>:ud    r14.0<8;8,1>:ud   0x0:ud              {$2.dst}
+        mad (8|M0)               r18.0<1>:f    r21.0<8;1>:f      r16.0<8;1>:f      r3.0<1>:f        {Compacted,@1,$1.dst}
+        and (8|M0)    (ne)f0.0   null<1>:ud    r19.0<8;8,1>:ud   0x1:ud              {@3}
+(f0.0)  sel (8|M0)               r20.0<1>:ud   r15.0<8;8,1>:ud   0x0:ud             
+        mad (8|M0)               r2.0<1>:f     r22.0<8;1>:f      r17.0<8;1>:f      r20.0<1>:f       {Compacted,@1}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r24.0<8;8,1>:d    -1:d              
+(f0.0)  if (8|M0)                            L4808                  L4824                
+L376:
+        shl (8|M0)               r25.0<1>:d    r24.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r26.0<1>:d    r25.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r29      r25     null    0x0            0x02406001           {$3} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r27      r26     null    0x0            0x02206C01           {@1,$4} // wr:1+0, rd:2; untyped surface read with xy
+(W)     sync.nop                             null                             {$3.dst}
+        add (8|M0)               r0.0<1>:f     r23.0<8;8,1>:f    r31.0<8;8,1>:f   {Compacted,$1.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r32.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r29.0<8;1>:f      r27.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$4.dst}
+        mad (8|M0)               r2.0<1>:f     r30.0<8;1>:f      r28.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4776                  L4776                
+L504:
+        shl (8|M0)               r30.0<1>:d    r32.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r31.0<1>:d    r30.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r34      r30     null    0x0            0x02406001           {$5} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r32      r31     null    0x0            0x02206C01           {@1,$6} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r36.0<8;8,1>:f   {Compacted,@7,$5.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r37.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r34.0<8;1>:f      r32.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$6.dst}
+        mad (8|M0)               r2.0<1>:f     r35.0<8;1>:f      r33.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4760                  L4760                
+L616:
+        shl (8|M0)               r35.0<1>:d    r37.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r36.0<1>:d    r35.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r39      r35     null    0x0            0x02406001           {$7} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r37      r36     null    0x0            0x02206C01           {@1,$8} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r41.0<8;8,1>:f   {Compacted,@7,$7.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r42.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r39.0<8;1>:f      r37.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$8.dst}
+        mad (8|M0)               r2.0<1>:f     r40.0<8;1>:f      r38.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4744                  L4744                
+L728:
+        shl (8|M0)               r40.0<1>:d    r42.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r41.0<1>:d    r40.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r44      r40     null    0x0            0x02406001           {$9} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r42      r41     null    0x0            0x02206C01           {@1,$10} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r46.0<8;8,1>:f   {Compacted,@7,$9.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r47.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r44.0<8;1>:f      r42.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$10.dst}
+        mad (8|M0)               r2.0<1>:f     r45.0<8;1>:f      r43.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4728                  L4728                
+L840:
+        shl (8|M0)               r45.0<1>:d    r47.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r46.0<1>:d    r45.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r49      r45     null    0x0            0x02406001           {$11} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r47      r46     null    0x0            0x02206C01           {@1,$12} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r51.0<8;8,1>:f   {Compacted,@7,$11.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r52.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r49.0<8;1>:f      r47.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$12.dst}
+        mad (8|M0)               r2.0<1>:f     r50.0<8;1>:f      r48.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4712                  L4712                
+L952:
+        shl (8|M0)               r50.0<1>:d    r52.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r51.0<1>:d    r50.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r54      r50     null    0x0            0x02406001           {$13} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r52      r51     null    0x0            0x02206C01           {@1,$14} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r56.0<8;8,1>:f   {Compacted,@7,$13.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r57.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r54.0<8;1>:f      r52.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$14.dst}
+        mad (8|M0)               r2.0<1>:f     r55.0<8;1>:f      r53.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4696                  L4696                
+L1064:
+        shl (8|M0)               r55.0<1>:d    r57.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r56.0<1>:d    r55.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r59      r55     null    0x0            0x02406001           {$15} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r57      r56     null    0x0            0x02206C01           {@1,$0} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r61.0<8;8,1>:f   {Compacted,@7,$15.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r62.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r59.0<8;1>:f      r57.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$0.dst}
+        mad (8|M0)               r2.0<1>:f     r60.0<8;1>:f      r58.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4680                  L4680                
+L1176:
+        shl (8|M0)               r60.0<1>:d    r62.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r61.0<1>:d    r60.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r64      r60     null    0x0            0x02406001           {$1} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r62      r61     null    0x0            0x02206C01           {@1,$2} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r66.0<8;8,1>:f   {Compacted,@7,$1.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r67.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r64.0<8;1>:f      r62.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$2.dst}
+        mad (8|M0)               r2.0<1>:f     r65.0<8;1>:f      r63.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4664                  L4664                
+L1288:
+        shl (8|M0)               r65.0<1>:d    r67.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r66.0<1>:d    r65.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r69      r65     null    0x0            0x02406001           {$3} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r67      r66     null    0x0            0x02206C01           {@1,$4} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r71.0<8;8,1>:f   {Compacted,@7,$3.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r72.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r69.0<8;1>:f      r67.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$4.dst}
+        mad (8|M0)               r2.0<1>:f     r70.0<8;1>:f      r68.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4648                  L4648                
+L1400:
+        shl (8|M0)               r70.0<1>:d    r72.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r71.0<1>:d    r70.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r74      r70     null    0x0            0x02406001           {$5} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r72      r71     null    0x0            0x02206C01           {@1,$6} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r76.0<8;8,1>:f   {Compacted,@7,$5.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r77.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r74.0<8;1>:f      r72.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$6.dst}
+        mad (8|M0)               r2.0<1>:f     r75.0<8;1>:f      r73.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4632                  L4632                
+L1512:
+        shl (8|M0)               r75.0<1>:d    r77.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r76.0<1>:d    r75.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r79      r75     null    0x0            0x02406001           {$7} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r77      r76     null    0x0            0x02206C01           {@1,$8} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r81.0<8;8,1>:f   {Compacted,@7,$7.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r82.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r79.0<8;1>:f      r77.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$8.dst}
+        mad (8|M0)               r2.0<1>:f     r80.0<8;1>:f      r78.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4616                  L4616                
+L1624:
+        shl (8|M0)               r80.0<1>:d    r82.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r81.0<1>:d    r80.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$0.src}
+        send.dc1 (8|M0)          r84      r80     null    0x0            0x02406001           {$9} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r82      r81     null    0x0            0x02206C01           {@1,$10} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r86.0<8;8,1>:f   {Compacted,@7,$9.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r87.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r84.0<8;1>:f      r82.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$10.dst}
+        mad (8|M0)               r2.0<1>:f     r85.0<8;1>:f      r83.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4600                  L4600                
+L1752:
+        shl (8|M0)               r85.0<1>:d    r87.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r86.0<1>:d    r85.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r89      r85     null    0x0            0x02406001           {$11} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r87      r86     null    0x0            0x02206C01           {@1,$12} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r91.0<8;8,1>:f   {Compacted,@7,$11.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r92.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r89.0<8;1>:f      r87.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$12.dst}
+        mad (8|M0)               r2.0<1>:f     r90.0<8;1>:f      r88.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4584                  L4584                
+L1864:
+        shl (8|M0)               r90.0<1>:d    r92.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r91.0<1>:d    r90.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r94      r90     null    0x0            0x02406001           {$13} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r92      r91     null    0x0            0x02206C01           {@1,$14} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r96.0<8;8,1>:f   {Compacted,@7,$13.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r97.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r94.0<8;1>:f      r92.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$14.dst}
+        mad (8|M0)               r2.0<1>:f     r95.0<8;1>:f      r93.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4568                  L4568                
+L1976:
+        shl (8|M0)               r95.0<1>:d    r97.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r96.0<1>:d    r95.0<8;8,1>:d    24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r99      r95     null    0x0            0x02406001           {$15} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r97      r96     null    0x0            0x02206C01           {@1,$0} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r101.0<8;8,1>:f  {Compacted,@7,$15.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r102.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r99.0<8;1>:f      r97.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$0.dst}
+        mad (8|M0)               r2.0<1>:f     r100.0<8;1>:f     r98.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4552                  L4552                
+L2088:
+        shl (8|M0)               r100.0<1>:d   r102.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r101.0<1>:d   r100.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r104     r100    null    0x0            0x02406001           {$1} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r102     r101    null    0x0            0x02206C01           {@1,$2} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r106.0<8;8,1>:f  {Compacted,@7,$1.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r107.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r104.0<8;1>:f     r102.0<8;1>:f     r18.0<1>:f       {Compacted,@7,$2.dst}
+        mad (8|M0)               r2.0<1>:f     r105.0<8;1>:f     r103.0<8;1>:f     r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4536                  L4536                
+L2200:
+        shl (8|M0)               r105.0<1>:d   r107.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r106.0<1>:d   r105.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r109     r105    null    0x0            0x02406001           {$3} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r107     r106    null    0x0            0x02206C01           {@1,$4} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r111.0<8;8,1>:f  {Compacted,@7,$3.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r112.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r109.0<8;1>:f     r107.0<8;1>:f     r18.0<1>:f       {Compacted,@7,$4.dst}
+        mad (8|M0)               r2.0<1>:f     r110.0<8;1>:f     r108.0<8;1>:f     r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4520                  L4520                
+L2312:
+        shl (8|M0)               r110.0<1>:d   r112.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r111.0<1>:d   r110.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r114     r110    null    0x0            0x02406001           {$5} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r112     r111    null    0x0            0x02206C01           {@1,$6} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r116.0<8;8,1>:f  {Compacted,@7,$5.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r117.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r114.0<8;1>:f     r112.0<8;1>:f     r18.0<1>:f       {Compacted,@7,$6.dst}
+        mad (8|M0)               r2.0<1>:f     r115.0<8;1>:f     r113.0<8;1>:f     r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4504                  L4504                
+L2424:
+        shl (8|M0)               r115.0<1>:d   r117.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r116.0<1>:d   r115.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r119     r115    null    0x0            0x02406001           {$7} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r117     r116    null    0x0            0x02206C01           {@1,$8} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r121.0<8;8,1>:f  {Compacted,@7,$7.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r122.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r119.0<8;1>:f     r117.0<8;1>:f     r18.0<1>:f       {Compacted,@7,$8.dst}
+        mad (8|M0)               r2.0<1>:f     r120.0<8;1>:f     r118.0<8;1>:f     r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4488                  L4488                
+L2536:
+        shl (8|M0)               r120.0<1>:d   r122.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r121.0<1>:d   r120.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r124     r120    null    0x0            0x02406001           {$9} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r122     r121    null    0x0            0x02206C01           {@1,$10} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r126.0<8;8,1>:f  {Compacted,@7,$9.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r127.0<8;8,1>:d   -1:d              
+        mad (8|M0)               r18.0<1>:f    r124.0<8;1>:f     r122.0<8;1>:f     r18.0<1>:f       {Compacted,@7,$10.dst}
+        mad (8|M0)               r2.0<1>:f     r125.0<8;1>:f     r123.0<8;1>:f     r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4472                  L4472                
+L2648:
+        shl (8|M0)               r125.0<1>:d   r127.0<8;8,1>:d   0x6:ud             
+        add (8|M0)               r126.0<1>:d   r125.0<8;8,1>:d   24:d               {Compacted,@1}
+        send.dc1 (8|M0)          r6       r125    null    0x0            0x02406001           {$11} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r4       r126    null    0x0            0x02206C01           {@1,$12} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r8.0<8;8,1>:f    {Compacted,@7,$11.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r9.0<8;8,1>:d     -1:d              
+        mad (8|M0)               r18.0<1>:f    r6.0<8;1>:f       r4.0<8;1>:f       r18.0<1>:f       {Compacted,@7,$12.dst}
+        mad (8|M0)               r2.0<1>:f     r7.0<8;1>:f       r5.0<8;1>:f       r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4456                  L4456                
+L2760:
+        shl (8|M0)               r7.0<1>:d     r9.0<8;8,1>:d     0x6:ud             
+        add (8|M0)               r8.0<1>:d     r7.0<8;8,1>:d     24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$2.src}
+        send.dc1 (8|M0)          r13      r7      null    0x0            0x02406001           {$13} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r9       r8      null    0x0            0x02206C01           {@1,$14} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r15.0<8;8,1>:f   {Compacted,@7,$13.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r16.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r13.0<8;1>:f      r9.0<8;1>:f       r18.0<1>:f       {Compacted,@7,$14.dst}
+        mad (8|M0)               r2.0<1>:f     r14.0<8;1>:f      r10.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4440                  L4440                
+L2888:
+        shl (8|M0)               r14.0<1>:d    r16.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r15.0<1>:d    r14.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$3.src}
+(W)     sync.nop                             null                             {$4.src}
+        send.dc1 (8|M0)          r25      r14     null    0x0            0x02406001           {$15} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r16      r15     null    0x0            0x02206C01           {@1,$0} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r27.0<8;8,1>:f   {Compacted,@7,$15.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r28.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r25.0<8;1>:f      r16.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$0.dst}
+        mad (8|M0)               r2.0<1>:f     r26.0<8;1>:f      r17.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4424                  L4424                
+L3032:
+        shl (8|M0)               r26.0<1>:d    r28.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r27.0<1>:d    r26.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$5.src}
+(W)     sync.nop                             null                             {$6.src}
+        send.dc1 (8|M0)          r30      r26     null    0x0            0x02406001           {$4} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r28      r27     null    0x0            0x02206C01           {@1,$1} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r32.0<8;8,1>:f   {Compacted,@7,$4.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r33.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r30.0<8;1>:f      r28.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$1.dst}
+        mad (8|M0)               r2.0<1>:f     r31.0<8;1>:f      r29.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4408                  L4408                
+L3176:
+        shl (8|M0)               r31.0<1>:d    r33.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r32.0<1>:d    r31.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$7.src}
+(W)     sync.nop                             null                             {$8.src}
+        send.dc1 (8|M0)          r35      r31     null    0x0            0x02406001           {$6} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r33      r32     null    0x0            0x02206C01           {@1,$2} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r37.0<8;8,1>:f   {Compacted,@7,$6.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r38.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r35.0<8;1>:f      r33.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$2.dst}
+        mad (8|M0)               r2.0<1>:f     r36.0<8;1>:f      r34.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4392                  L4392                
+L3320:
+        shl (8|M0)               r36.0<1>:d    r38.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r37.0<1>:d    r36.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$9.src}
+(W)     sync.nop                             null                             {$10.src}
+        send.dc1 (8|M0)          r40      r36     null    0x0            0x02406001           {$8} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r38      r37     null    0x0            0x02206C01           {@1,$3} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r42.0<8;8,1>:f   {Compacted,@7,$8.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r43.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r40.0<8;1>:f      r38.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$3.dst}
+        mad (8|M0)               r2.0<1>:f     r41.0<8;1>:f      r39.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4376                  L4376                
+L3464:
+        shl (8|M0)               r41.0<1>:d    r43.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r42.0<1>:d    r41.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$11.src}
+(W)     sync.nop                             null                             {$12.src}
+        send.dc1 (8|M0)          r45      r41     null    0x0            0x02406001           {$10} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r43      r42     null    0x0            0x02206C01           {@1,$4} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r47.0<8;8,1>:f   {Compacted,@7,$10.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r48.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r45.0<8;1>:f      r43.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$4.dst}
+        mad (8|M0)               r2.0<1>:f     r46.0<8;1>:f      r44.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4360                  L4360                
+L3608:
+        shl (8|M0)               r46.0<1>:d    r48.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r47.0<1>:d    r46.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$13.src}
+(W)     sync.nop                             null                             {$14.src}
+        send.dc1 (8|M0)          r50      r46     null    0x0            0x02406001           {$12} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r48      r47     null    0x0            0x02206C01           {@1,$5} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r52.0<8;8,1>:f   {Compacted,@7,$12.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r53.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r50.0<8;1>:f      r48.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$5.dst}
+        mad (8|M0)               r2.0<1>:f     r51.0<8;1>:f      r49.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4344                  L4344                
+L3752:
+        shl (8|M0)               r51.0<1>:d    r53.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r52.0<1>:d    r51.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$15.src}
+(W)     sync.nop                             null                             {$0.src}
+        send.dc1 (8|M0)          r55      r51     null    0x0            0x02406001           {$14} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r53      r52     null    0x0            0x02206C01           {@1,$6} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r57.0<8;8,1>:f   {Compacted,@7,$14.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r58.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r55.0<8;1>:f      r53.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$6.dst}
+        mad (8|M0)               r2.0<1>:f     r56.0<8;1>:f      r54.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4328                  L4328                
+L3896:
+        shl (8|M0)               r56.0<1>:d    r58.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r57.0<1>:d    r56.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$1.src}
+(W)     sync.nop                             null                             {$2.src}
+        send.dc1 (8|M0)          r60      r56     null    0x0            0x02406001           {$0} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r58      r57     null    0x0            0x02206C01           {@1,$7} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r62.0<8;8,1>:f   {Compacted,@7,$0.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r63.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r60.0<8;1>:f      r58.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$7.dst}
+        mad (8|M0)               r2.0<1>:f     r61.0<8;1>:f      r59.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4312                  L4312                
+L4040:
+        shl (8|M0)               r61.0<1>:d    r63.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r62.0<1>:d    r61.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$3.src}
+(W)     sync.nop                             null                             {$4.src}
+        send.dc1 (8|M0)          r65      r61     null    0x0            0x02406001           {$2} // wr:1+0, rd:4; untyped surface read with xyzw
+        send.dc1 (8|M0)          r63      r62     null    0x0            0x02206C01           {@1,$8} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r67.0<8;8,1>:f   {Compacted,@7,$2.dst}
+        cmp (8|M0)    (ne)f0.0   null<1>:d     r68.0<8;8,1>:d    -1:d              
+        mad (8|M0)               r18.0<1>:f    r65.0<8;1>:f      r63.0<8;1>:f      r18.0<1>:f       {Compacted,@7,$8.dst}
+        mad (8|M0)               r2.0<1>:f     r66.0<8;1>:f      r64.0<8;1>:f      r2.0<1>:f        {Compacted,@7}
+(f0.0)  if (8|M0)                            L4296                  L4296                
+L4184:
+        shl (8|M0)               r66.0<1>:d    r68.0<8;8,1>:d    0x6:ud             
+        add (8|M0)               r67.0<1>:d    r66.0<8;8,1>:d    24:d               {Compacted,@1}
+(W)     sync.nop                             null                             {$5.src}
+(W)     sync.nop                             null                             {$6.src}
+        send.dc1 (8|M0)          r70      r66     null    0x0            0x02306801           {$4} // wr:1+0, rd:3; untyped surface read with xyz
+        send.dc1 (8|M0)          r68      r67     null    0x0            0x02206C01           {@1,$9} // wr:1+0, rd:2; untyped surface read with xy
+        add (8|M0)               r0.0<1>:f     r0.0<8;8,1>:f     r72.0<8;8,1>:f   {Compacted,@7,$4.dst}
+        mad (8|M0)               r18.0<1>:f    r70.0<8;1>:f      r68.0<8;1>:f      r18.0<1>:f       {Compacted,@6,$9.dst}
+        mad (8|M0)               r2.0<1>:f     r71.0<8;1>:f      r69.0<8;1>:f      r2.0<1>:f        {Compacted,@6}
+L4296:
+        endif (8|M0)                         L4312                                
+L4312:
+        endif (8|M0)                         L4328                                
+L4328:
+        endif (8|M0)                         L4344                                
+L4344:
+        endif (8|M0)                         L4360                                
+L4360:
+        endif (8|M0)                         L4376                                
+L4376:
+        endif (8|M0)                         L4392                                
+L4392:
+        endif (8|M0)                         L4408                                
+L4408:
+        endif (8|M0)                         L4424                                
+L4424:
+        endif (8|M0)                         L4440                                
+L4440:
+        endif (8|M0)                         L4456                                
+L4456:
+        endif (8|M0)                         L4472                                
+L4472:
+        endif (8|M0)                         L4488                                
+L4488:
+        endif (8|M0)                         L4504                                
+L4504:
+        endif (8|M0)                         L4520                                
+L4520:
+        endif (8|M0)                         L4536                                
+L4536:
+        endif (8|M0)                         L4552                                
+L4552:
+        endif (8|M0)                         L4568                                
+L4568:
+        endif (8|M0)                         L4584                                
+L4584:
+        endif (8|M0)                         L4600                                
+L4600:
+        endif (8|M0)                         L4616                                
+L4616:
+        endif (8|M0)                         L4632                                
+L4632:
+        endif (8|M0)                         L4648                                
+L4648:
+        endif (8|M0)                         L4664                                
+L4664:
+        endif (8|M0)                         L4680                                
+L4680:
+        endif (8|M0)                         L4696                                
+L4696:
+        endif (8|M0)                         L4712                                
+L4712:
+        endif (8|M0)                         L4728                                
+L4728:
+        endif (8|M0)                         L4744                                
+L4744:
+        endif (8|M0)                         L4760                                
+L4760:
+        endif (8|M0)                         L4776                                
+L4776:
+        endif (8|M0)                         L4792                                
+L4792:
+        else (8|M0)                          L4824                  L4824                
+L4808:
+        mov (8|M0)               r0.0<1>:ud    r23.0<8;8,1>:ud                  {@7,$1.dst}
+L4824:
+        endif (8|M0)                         L5304                                
+L4840:
+(W)     mov (8|M0)               r88.0<1>:ud   0x0:ud                             
+(W)     sync.nop                             null                             {$10.src}
+        add (8|M0)               r81.0<1>:d    r12.0<8;8,1>:d    32:d               {Compacted,$1.src}
+(W)     mov (1|M0)               r88.2<1>:ud   0:d                               {@2}
+        send.dc1 (8|M0)          r82      r81     null    0x0            0x02106E01           {@2,$10} // wr:1+0, rd:1; untyped surface read with x
+(W)     sync.nop                             null                             {$6.src}
+(W)     send.dc0 (16|M0)         r71      r88     null    0x0            0x02284302           {@1,$11} // wr:1h+0, rd:2; oword aligned block read x4
+(W)     sync.nop                             null                             {$11.dst}
+        mad (8|M0)               r73.0<1>:f    r72.4<0;0>:f      r0.0<8;1>:f       r72.0<0>:f       {Compacted,@5}
+        mad (8|M0)               r74.0<1>:f    -r72.5<0;0>:f     r0.0<8;1>:f       -r72.1<0>:f     
+        mad (8|M0)               r75.0<1>:f    r72.6<0;0>:f      r0.0<8;1>:f       r72.2<0>:f       {$7.src}
+        mad (8|M0)               r76.0<1>:f    r72.7<0;0>:f      r0.0<8;1>:f       r72.3<0>:f       {$8.src}
+(W)     sync.nop                             null                             {$11.dst}
+        mad (8|M0)               r77.0<1>:f    r73.0<8;1>:f      r2.0<8;1>:f       r71.4<0>:f       {Compacted,@4}
+        mad (8|M0)               r78.0<1>:f    r74.0<8;1>:f      r2.0<8;1>:f       -r71.5<0>:f      {Compacted,@4}
+        mad (8|M0)               r79.0<1>:f    r75.0<8;1>:f      r2.0<8;1>:f       r71.6<0>:f       {Compacted,@4}
+(W)     sync.nop                             null                             {$9.src}
+        mad (8|M0)               r80.0<1>:f    r76.0<8;1>:f      r2.0<8;1>:f       r71.7<0>:f       {Compacted,@4}
+        mad (8|M0)               r93.0<1>:f    r77.0<8;1>:f      r18.0<8;1>:f      r71.0<0>:f       {Compacted,@4}
+        mad (8|M0)               r94.0<1>:f    r78.0<8;1>:f      r18.0<8;1>:f      -r71.1<0>:f      {Compacted,@4}
+(W)     sync.nop                             null                             {$15.src}
+        mad (8|M0)               r95.0<1>:f    r79.0<8;1>:f      r18.0<8;1>:f      r71.2<0>:f       {Compacted,@4}
+(W)     sync.nop                             null                             {$0.src}
+        mad (8|M0)               r96.0<1>:f    r80.0<8;1>:f      r18.0<8;1>:f      r71.3<0>:f       {Compacted,@4}
+        mov (8|M0)               r83.0<1>:f    r82.0<32;8,4>:ub                 {$10.dst}
+        mov (8|M0)               r84.0<1>:f    r82.1<32;8,4>:ub                
+        mov (8|M0)               r85.0<1>:f    r82.2<32;8,4>:ub                 {$11.src}
+        mov (8|M0)               r86.0<1>:f    r82.3<32;8,4>:ub                 {$12.src}
+        mul (8|M0)               r123.0<1>:f   r83.0<8;8,1>:f    3.921569e-03:f               {@4}
+        mul (8|M0)               r124.0<1>:f   r84.0<8;8,1>:f    3.921569e-03:f               {@4}
+(W)     sync.nop                             null                             {$11.src}
+        mul (8|M0)               r125.0<1>:f   r85.0<8;8,1>:f    3.921569e-03:f               {@4}
+(W)     sync.nop                             null                             {$12.src}
+        mul (8|M0)               r126.0<1>:f   r86.0<8;8,1>:f    3.921569e-03:f               {@4}
+L5304:
+        else (8|M0)                          L5448                  L5448                
+L5320:
+        mov (8|M0)               r96.0<1>:ud   0x3F800000:ud                              {@7}
+        mov (8|M0)               r95.0<1>:ud   0x40000000:ud                             
+        mov (8|M0)               r94.0<1>:ud   0xC0000000:ud                             
+        mov (8|M0)               r93.0<1>:ud   0x40000000:ud                             
+        mov (8|M0)               r126.0<1>:ud  0x0:ud                              {@6}
+        mov (8|M0)               r125.0<1>:ud  0x0:ud                              {@7}
+        mov (8|M0)               r124.0<1>:ud  0x0:ud                              {@7}
+        mov (8|M0)               r123.0<1>:ud  0x0:ud                             
+L5448:
+        endif (8|M0)                         L5464                                
+L5464:
+        mov (8|M0)               r89.0<1>:ud   0x0:ud                             
+        mov (8|M0)               r90.0<1>:ud   0x0:ud                              {$13.src}
+        mov (8|M0)               r91.0<1>:ud   0x0:ud                              {$14.src}
+        mov (8|M0)               r92.0<1>:ud   0x0:ud                             
+(W)     mov (8|M0)               r127.0<1>:ud  r1.0<8;8,1>:ud                  
+        send.urb (8|M0)          null     r1      r89     0x200            0x02080007           {@2,$12} // wr:1h+8, rd:0; urb dword write
+(W)     sync.nop                             null                             {@1}
+(W)     mov (16|M0)              acc0.0<1>:f   0.0:f                              
+        send.urb (8|M0)          null     r127    r123    0x100            0x02080027           {EOT,@1} // wr:1h+4, rd:0; urb dword write
+L5608:

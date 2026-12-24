@@ -136,6 +136,7 @@ struct TriangleVfInstancingState {
 /// native path cold rather than falling through to 3DPRIMITIVE.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 struct TriangleNativeDrawContract {
+    operation: TriangleNativeDrawOperation,
     hardware_admission: ChurnHardwareAdmission,
     /// glTF `doubleSided`: leave both windings enabled in 3DSTATE_RASTER.
     double_sided: bool,
@@ -150,6 +151,12 @@ struct TriangleNativeDrawContract {
     vertex_element_count: usize,
     vf_component_packing: [u32; 4],
     vf_instancing: [TriangleVfInstancingState; 6],
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum TriangleNativeDrawOperation {
+    RetainedChurn,
+    ShingleFloor,
 }
 
 #[derive(Copy, Clone)]

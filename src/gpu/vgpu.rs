@@ -736,6 +736,9 @@ struct BufferRecord {
     write_revision: u64,
     uploaded_prefix_bytes: usize,
     dirty_ranges: Vec<core::ops::Range<usize>>,
+    /// Owner allocation imported into Render0 only for the dedicated shingle
+    /// grant. Release requires a definitive unmap after in-flight work retires.
+    render_import: Option<crate::intel::render::ResidentRenderBuffer>,
 }
 
 #[derive(Clone, Copy)]
@@ -1743,6 +1746,7 @@ pub(crate) fn create_buffer(
             write_revision: 0,
             uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
+            render_import: None,
         },
     ))
 }
@@ -1887,6 +1891,7 @@ pub(crate) fn create_vvideo_mem(
             write_revision: 0,
             uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
+            render_import: None,
         },
     ))
 }
@@ -2524,6 +2529,11 @@ pub(crate) fn destroy_buffer(
     physical.unmap_gpuvm(vm, gpu, bytes)?;
     let mut record = buffer_slot.record.take().expect("validated vgpu buffer");
     device.memory_used = device.memory_used.saturating_sub(record.bytes);
+    if let Some(import) = record.render_import.take()
+        && !crate::intel::render::release_resident_render_buffer(&import)
+    {
+        return Err(VgpuError::DeviceLost);
+    }
     release_buffer_backing(&mut record);
     Ok(())
 }
@@ -5597,6 +5607,273 @@ pub(crate) fn submit_ui4_indexed_batch(
         window_id,
         surface: SurfaceInfo {
             handle: batch.surface,
+            bytes,
+            width,
+            height,
+            pitch,
+        },
+        release,
+        point,
+    })
+}
+
+static SHINGLE_DUMMY_MESH: spin::Mutex<Option<Arc<crate::intel::render::ResidentTriangleMesh>>> =
+    spin::Mutex::new(None);
+
+fn shingle_dummy_mesh() -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
+    let mut resident = SHINGLE_DUMMY_MESH.lock();
+    if let Some(mesh) = resident.as_ref() {
+        return Ok(Arc::clone(mesh));
+    }
+    let mesh = crate::intel::render::create_resident_indexed_mesh(
+        &[[0.0, 0.0, 0.0]],
+        &[0],
+        crate::intel::render::ResidentScenePrimitiveTopology::TriangleList,
+    )
+    .map_err(|_| VgpuError::Unsupported)?;
+    let mesh = Arc::new(mesh);
+    *resident = Some(Arc::clone(&mesh));
+    Ok(mesh)
+}
+
+/// Dedicated owner-scoped O1UI5 hardware grant. The app owns geometry and
+/// frame state; the kernel validates one small descriptor and emits one draw.
+pub(crate) fn submit_ui4_shingle_floor_v1(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    queue_handle: QueueHandle,
+    surface_handle: SurfaceHandle,
+    slab_buffer: BufferHandle,
+    submit: o1ui5::ShingleFloorSubmitV1,
+) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
+    submit
+        .validate(o1ui5::SHINGLE_WGSL_FNV1A64)
+        .map_err(|_| VgpuError::Unsupported)?;
+    let mesh = shingle_dummy_mesh()?;
+    let (
+        window_id,
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+        slab_gpu,
+        frame_gpu,
+    ) = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        if !device.capabilities.contains(Capabilities::RENDER)
+            || !device.capabilities.contains(Capabilities::PRESENT)
+            || device.picasso_setup_in_flight
+            || device.voxy_stream_in_flight
+        {
+            return Err(VgpuError::Busy);
+        }
+        {
+            let queue = lookup_queue_mut(device, queue_handle)?;
+            if queue.class != QueueClass::Render || queue.in_flight != 0 {
+                return Err(VgpuError::Busy);
+            }
+            queue.in_flight = 1;
+        }
+        let surface_epoch = device.epoch;
+        let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
+            let surface = lookup_surface_mut(device, surface_handle)?;
+            if surface.epoch != surface_epoch || surface.in_flight != 1 {
+                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
+                return Err(VgpuError::Busy);
+            }
+            surface.in_flight = 2;
+            (
+                surface.window_id,
+                surface.phys,
+                surface.producer_gpu,
+                surface.bytes,
+                surface.width,
+                surface.height,
+                surface.pitch,
+            )
+        };
+
+        let slab_len = submit.slab_byte_length as usize;
+        let frame_offset = slab_len.checked_mul(2).ok_or(VgpuError::Unsupported)?;
+        let required = frame_offset
+            .checked_add(core::mem::size_of::<o1ui5::FramePush>())
+            .ok_or(VgpuError::Unsupported)?;
+        let expected_slab_offset = usize::from(submit.slab_generation)
+            .checked_mul(slab_len)
+            .ok_or(VgpuError::Unsupported)?;
+        if slab_len == 0
+            || submit.slab_byte_offset != expected_slab_offset as u64
+            || submit.slab_byte_offset as usize > frame_offset
+        {
+            lookup_surface_mut(device, surface_handle)?.in_flight = 1;
+            lookup_queue_mut(device, queue_handle)?.in_flight = 0;
+            return Err(VgpuError::Unsupported);
+        }
+
+        let import = {
+            let record = lookup_buffer_mut(device, slab_buffer)?;
+            let required_usage = BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE;
+            if record.usage & required_usage != required_usage
+                || record.epoch != surface_epoch
+                || record.in_flight != 0
+                || record.requested_bytes < required
+            {
+                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
+                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
+                return Err(VgpuError::PermissionDenied);
+            }
+            let BufferBacking::Dma { phys: source_phys, virt } = &record.backing else {
+                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
+                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
+                return Err(VgpuError::Unsupported);
+            };
+            crate::intel::dma_flush(unsafe { virt.add(frame_offset) }, 80);
+            let frame_bytes = unsafe {
+                core::slice::from_raw_parts(virt.add(frame_offset), 80)
+            };
+            if frame_bytes != submit.push.as_bytes() {
+                lookup_surface_mut(device, surface_handle)?.in_flight = 1;
+                lookup_queue_mut(device, queue_handle)?.in_flight = 0;
+                return Err(VgpuError::Unsupported);
+            }
+            let source_phys = *source_phys;
+            let record_bytes = record.bytes;
+            if record.render_import.is_none() {
+                let imported = crate::intel::render::import_resident_render_buffer(
+                    source_phys,
+                    record_bytes,
+                )
+                .map_err(|_| VgpuError::OutOfMemory)?;
+                record.render_import = Some(imported);
+            }
+            let base = record.render_import.as_ref().expect("imported shingle slab").gpu_base();
+            record.in_flight = 1;
+            (base + submit.slab_byte_offset, base + frame_offset as u64)
+        };
+        (
+            window_id,
+            phys,
+            producer_gpu,
+            bytes,
+            width,
+            height,
+            pitch,
+            import.0,
+            import.1,
+        )
+    };
+
+    let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+    )
+    .ok_or(VgpuError::Unsupported)?;
+    let draw = crate::intel::render::ResidentSceneDraw {
+        mesh: mesh.as_ref(),
+        depth_flags: None,
+        rgba: [10, 11, 14, 255],
+        sampled_texture: None,
+        fragment_contract: crate::intel::render::ResidentSceneFragmentContract::ShingleFloor {
+            slab_gpu_addr: slab_gpu,
+            frame_gpu_addr: frame_gpu,
+            active_count: submit.active_count,
+        },
+        viewport_translation_px: [0.0, 0.0],
+        topology: crate::intel::render::ResidentScenePrimitiveTopology::TriangleList,
+        point_width_px: 0,
+        line_width_px: 0.0,
+        clip_adjacency: false,
+    };
+    let rendered = crate::intel::render::render_resident_indexed_scene_frame_premultiplied_direct_to_surface(
+        &[draw],
+        Some([10, 11, 14, 255]),
+        destination,
+        false,
+    );
+    let release = ui4_indexed_target_release(&rendered, 1, phys, bytes);
+    let Some(release) = release else {
+        rollback_indexed_submission_lease(
+            principal,
+            device_handle,
+            queue_handle,
+            surface_handle,
+        );
+        {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
+                && let Ok(record) = lookup_buffer_mut(device, slab_buffer)
+            {
+                record.in_flight = 0;
+            }
+        }
+        return Err(if rendered.is_err_and(|error| matches!(error, "render-busy" | "render-storage-busy")) {
+            VgpuError::Busy
+        } else {
+            VgpuError::DeviceLost
+        });
+    };
+
+    let physical = require_physical()?;
+    let mut broker = BROKER.lock();
+    let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+    ensure_live(device)?;
+    let vm = match device.gpuvm {
+        GpuVmBinding::Owned(vm) => vm,
+        GpuVmBinding::Borrowed { .. } => return Err(VgpuError::Unsupported),
+    };
+    let (slot, generation) = decode_handle(surface_handle.raw())?;
+    let surface_slot = device
+        .surfaces
+        .get_mut(slot)
+        .ok_or(VgpuError::InvalidHandle)?;
+    if surface_slot.generation != generation
+        || surface_slot.record.as_ref().is_none_or(|record| record.in_flight != 2)
+    {
+        return Err(VgpuError::DeviceLost);
+    }
+    let guest_gpu = surface_slot.record.as_ref().expect("validated surface").gpu;
+    physical.unmap_gpuvm(vm, guest_gpu, bytes)?;
+    let record = surface_slot.record.take().expect("validated surface");
+    device.memory_used = device.memory_used.saturating_sub(record.bytes);
+    lookup_buffer_mut(device, slab_buffer)?.in_flight = 0;
+    let queue = lookup_queue_mut(device, queue_handle)?;
+    queue.in_flight = 0;
+    queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
+    queue.timeline.completed = queue.timeline.submitted;
+    queue.timeline.last_physical_serial = release.sequence();
+    let point = TimelinePoint {
+        queue: queue_handle,
+        value: queue.timeline.submitted,
+        physical_serial: release.sequence(),
+        physical_publish_sequence: release.sequence(),
+    };
+    crate::log_info!(target: "vgpu";
+        "vgpu: shingle floor retired principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 buffer={} target={}x{} timeline={} render_release={} path=o1ui5-shingle-floor->resident-render0->ui4\n",
+        principal,
+        o1ui5::SHINGLE_WGSL_FNV1A64,
+        submit.slab_generation,
+        slab_gpu,
+        submit.active_count,
+        submit.capacity,
+        submit.active_count.saturating_mul(6),
+        slab_buffer.raw(),
+        width,
+        height,
+        point.value,
+        release.sequence(),
+    );
+    Ok(Ui4SurfaceIndexedCompletion {
+        window_id,
+        surface: SurfaceInfo {
+            handle: surface_handle,
             bytes,
             width,
             height,
@@ -9550,6 +9827,11 @@ fn destroy_device_resources(
             physical.unmap_gpuvm(vm, record.gpu, record.bytes)?;
         }
         if let Some(mut record) = slot.record.take() {
+            if let Some(import) = record.render_import.take()
+                && !crate::intel::render::release_resident_render_buffer(&import)
+            {
+                return Err(VgpuError::DeviceLost);
+            }
             release_buffer_backing(&mut record);
         }
     }

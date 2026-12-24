@@ -1,0 +1,156 @@
+{
+  "backend": "instrumented-mesa-anv-noop-drm-compile-only",
+  "baremetal_verified": false,
+  "bindings": [
+    {
+      "binding": 0,
+      "group": 0,
+      "hardware_bti": 1,
+      "role": "shingle-slab",
+      "type": "read-only-storage-buffer"
+    },
+    {
+      "binding": 1,
+      "group": 0,
+      "hardware_bti": 2,
+      "role": "frame-storage",
+      "type": "read-only-storage-buffer"
+    },
+    {
+      "hardware_bti": 0,
+      "type": "render-target"
+    }
+  ],
+  "compile_only": true,
+  "compiler_executables": [
+    {
+      "description": "SIMD8 vertex shader",
+      "name": "vertex",
+      "simd_width": 8,
+      "stage": "vertex",
+      "statistics": {
+        "Code size": 5616,
+        "Cycles": 5662,
+        "Fills": 0,
+        "GRF registers": 0,
+        "Instructions": 389,
+        "Loops": 0,
+        "Max dispatch width": 8,
+        "Max live registers": 18,
+        "Non SSA regs after NIR": 23,
+        "Push constant ranges": 0,
+        "Push constant registers": 0,
+        "SENDs": 71,
+        "Scratch Memory Size": 0,
+        "Source hash": 7908930843325374883,
+        "Spills": 0,
+        "Workgroup Memory Size": 0
+      }
+    },
+    {
+      "description": "SIMD8 fragment shader",
+      "name": "SIMD8 fragment",
+      "simd_width": 8,
+      "stage": "fragment",
+      "statistics": {
+        "Code size": 48,
+        "Cycles": 20,
+        "Fills": 0,
+        "GRF registers": 0,
+        "Instructions": 5,
+        "Loops": 0,
+        "Max dispatch width": 16,
+        "Max live registers": 6,
+        "Non SSA regs after NIR": 5,
+        "Push constant ranges": 0,
+        "Push constant registers": 0,
+        "SENDs": 1,
+        "Scratch Memory Size": 0,
+        "Source hash": 10186482983761952656,
+        "Spills": 0,
+        "Workgroup Memory Size": 0
+      }
+    },
+    {
+      "description": "SIMD16 fragment shader",
+      "name": "SIMD16 fragment",
+      "simd_width": 16,
+      "stage": "fragment",
+      "statistics": {
+        "Code size": 48,
+        "Cycles": 28,
+        "Fills": 0,
+        "GRF registers": 0,
+        "Instructions": 5,
+        "Loops": 0,
+        "Max dispatch width": 16,
+        "Max live registers": 10,
+        "Non SSA regs after NIR": 5,
+        "Push constant ranges": 0,
+        "Push constant registers": 0,
+        "SENDs": 1,
+        "Scratch Memory Size": 0,
+        "Source hash": 10186482983761952656,
+        "Spills": 0,
+        "Workgroup Memory Size": 0
+      }
+    }
+  ],
+  "contract": "o1ui5-shingle-floor-v1",
+  "device": {
+    "device_id": 18048,
+    "name": "Intel(R) UHD Graphics 770 (ADL-S GT1)",
+    "vendor_id": 32902
+  },
+  "ps": {
+    "barycentric_interp_modes": 0,
+    "binding_table_entries": 1,
+    "computed_depth_mode": 0,
+    "computed_stencil": 0,
+    "dispatch16": 1,
+    "dispatch32": 0,
+    "dispatch8": 1,
+    "flat_inputs": 1,
+    "grf_start16": 2,
+    "grf_start32": 0,
+    "grf_start8": 2,
+    "num_varying_inputs": 1,
+    "offset16": 64,
+    "push_bytes": 0,
+    "sampler_count": 0,
+    "sampler_prefetch_count": 0,
+    "scratch_bytes": 0,
+    "uses_depth_w_coefficients": 0,
+    "uses_npc_bary_coefficients": 0,
+    "uses_pc_bary_coefficients": 0,
+    "uses_src_depth": 0,
+    "uses_src_w": 0,
+    "uses_vmask": 1,
+    "ver": 12,
+    "verx10": 120
+  },
+  "ps_bytes": 48,
+  "ps_sha256": "b86ee0c75cf37248058fb361220ebf2f9edf60aff6fd674ad468908ccec6b1f4",
+  "schema": 1,
+  "vertex_inputs": [],
+  "vs": {
+    "binding_table_entries": 3,
+    "dispatch_grf_start": 2,
+    "max_threads": 546,
+    "position_slot": 1,
+    "sampler_count": 0,
+    "urb_entry_64b": 1,
+    "urb_read_length": 1,
+    "uses_instanceid": 0,
+    "uses_vertexid": 1,
+    "uv_slot": 2,
+    "ver": 12,
+    "verx10": 120,
+    "vf_packing0": 15,
+    "vue_slots": 3
+  },
+  "vs_bytes": 5608,
+  "vs_sha256": "1218109b72bac180fccf90ae0f55b275e646a9bbbd79ed2412dec065b7fff611",
+  "wgsl_fnv1a64": "05a0b8785ff3553c",
+  "wgsl_sha256": "71b35f4c25fcb360fb071146526b2910fc977bfff18401955ad156197083b0bd"
+}

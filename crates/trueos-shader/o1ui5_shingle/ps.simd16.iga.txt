@@ -1,0 +1,7 @@
+L0:
+        mov (16|M0)              r126.0<1>:f   r2.3<0;1,0>:f                    {Compacted}
+        mov (16|M0)              r120.0<1>:f   r2.7<0;1,0>:f                    {Compacted}
+        mov (16|M0)              r122.0<1>:f   r3.3<0;1,0>:f                    {Compacted}
+        mov (16|M0)              r124.0<1>:f   r3.7<0;1,0>:f                    {Compacted}
+        sendc.rc (16|M0)         null     r126    r120    0x180            0x04031000           {EOT,@1} // wr:2+6, rd:0; full-precision render target write SIMD16; last render target to surface 0
+L48:

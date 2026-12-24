@@ -143,6 +143,12 @@ pub(crate) enum ResidentSceneFragmentContract {
     VoxyHeadlessTexture,
     VoxyFigure,
     VoxyFlatCloud,
+    /// Owner-validated two-generation shingle slab and 80-byte frame storage.
+    ShingleFloor {
+        slab_gpu_addr: u64,
+        frame_gpu_addr: u64,
+        active_count: u32,
+    },
     // scissor xyxy, cull enable, blend enable, then RGB/alpha source/dest factors.
     FixedGl([u32; 10]),
 }
@@ -189,6 +195,11 @@ fn resident_scene_shader_pipeline(
             if vertex_format == TriangleVertexFormat::VoxyFigure && vertex_stride == 8 =>
         {
             crate::intel::shader::voxy_figure_pipeline()
+        }
+        (ResidentSceneFragmentContract::ShingleFloor { .. }, false)
+            if vertex_format == TriangleVertexFormat::Float3 && vertex_stride == 12 =>
+        {
+            Ok(crate::intel::shader::o1ui5_shingle_pipeline())
         }
         (ResidentSceneFragmentContract::FixedGl(_), true)
             if vertex_format == TriangleVertexFormat::FixedGl && vertex_stride == 64 =>
@@ -1574,7 +1585,12 @@ fn stage_resident_scene_secondary(
     if draw.microfont_aa && depth_config.is_some() {
         return Err("microfont-aa-depth");
     }
-    if draw.native.is_some() {
+    if draw.native.is_some()
+        && !matches!(
+            fragment_contract,
+            ResidentSceneFragmentContract::ShingleFloor { .. }
+        )
+    {
         return Err("scene-fragment-contract-native-mismatch");
     }
     let pipeline = resident_scene_shader_pipeline(
@@ -3420,17 +3436,87 @@ fn submit_resident_scene_geometry_batched(
             _ => blend_mode,
         };
         let (state_warm, state_gpu) = resident_scene_state_warm(state, warm, secondary_count)?;
-        let draw = prepare_triangle_draw_resources_for_scene_resident_mesh(
-            state_warm,
-            render_target_gpu,
-            render_target_pitch,
-            target_width,
-            target_height,
-            scene_draw.mesh,
-        )
-        .ok_or("scene-frame-resident-draw")?
-        .with_rt_surface_format(render_target_surface_format)
-        .with_rt_samples(samples);
+        let draw = if let ResidentSceneFragmentContract::ShingleFloor {
+            slab_gpu_addr,
+            frame_gpu_addr,
+            active_count,
+        } = scene_draw.fragment_contract
+        {
+            let mut instancing = [TriangleVfInstancingState {
+                element_index: 0,
+                enabled: false,
+                step_rate: 0,
+            }; 6];
+            for (index, state) in instancing.iter_mut().enumerate() {
+                state.element_index = index as u8;
+            }
+            TriangleDrawPrep {
+                vue_capture: false,
+                fixed_gl: None,
+                voxy_headless: false,
+                voxy_figure: false,
+                microfont_aa: false,
+                vertex_count: active_count
+                    .checked_mul(6)
+                    .ok_or("shingle-floor-vertex-count")?,
+                vertex_stride: 12,
+                vertex_buffer_bytes: 0,
+                vertex_format: TriangleVertexFormat::Float3,
+                vertex_gpu_addr: 0,
+                index_buffer: None,
+                indirect_args_gpu_addr: None,
+                native: Some(TriangleNativeDrawContract {
+                    operation: TriangleNativeDrawOperation::ShingleFloor,
+                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+                    double_sided: false,
+                    front_face_clockwise: false,
+                    vs_storage_bindings: [
+                        TriangleStorageBufferBinding {
+                            gpu_addr: slab_gpu_addr,
+                            byte_len: active_count.saturating_mul(64).max(64),
+                        },
+                        TriangleStorageBufferBinding {
+                            gpu_addr: frame_gpu_addr,
+                            byte_len: 80,
+                        },
+                        TriangleStorageBufferBinding {
+                            gpu_addr: 0,
+                            byte_len: 0,
+                        },
+                    ],
+                    vf_sgvs_dw1: 0,
+                    vf_sgvs_2_dw1: 0,
+                    vf_sgvs_2_dw2: 0,
+                    vertex_element_count: 0,
+                    vf_component_packing: [0x0000_000F, 0, 0, 0],
+                    vf_instancing: instancing,
+                }),
+                sampled_texture: None,
+                metallic_roughness_texture: None,
+                pbr_material: None,
+                emissive_factor: [0.0; 3],
+                state_gpu_addr: GPU_VA_DRAW_STATE_BASE,
+                rt_gpu_addr: render_target_gpu,
+                rt_surface_format: render_target_surface_format,
+                rt_pitch: u32::try_from(render_target_pitch)
+                    .map_err(|_| "shingle-floor-pitch")?,
+                rt_samples: samples,
+                target_w: u32::try_from(target_width).map_err(|_| "shingle-floor-width")?,
+                target_h: u32::try_from(target_height).map_err(|_| "shingle-floor-height")?,
+            }
+        } else {
+            prepare_triangle_draw_resources_for_scene_resident_mesh(
+                state_warm,
+                render_target_gpu,
+                render_target_pitch,
+                target_width,
+                target_height,
+                scene_draw.mesh,
+            )
+            .ok_or("scene-frame-resident-draw")?
+            .with_rt_surface_format(render_target_surface_format)
+            .with_rt_samples(samples)
+        };
         stage_resident_scene_secondary(
             warm,
             state_warm,

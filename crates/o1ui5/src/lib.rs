@@ -27,8 +27,15 @@
 
 pub mod demo;
 pub mod pipe;
+pub mod ring;
 pub mod scene;
+pub mod telemetry;
 
 pub use demo::{Demo, OwnedDemo};
-pub use pipe::{FramePush, ShingleBatch, VgpuSink, SHINGLE_WGSL};
+pub use pipe::{
+    fnv1a64, FramePush, ShingleBatch, ShingleFloorSubmitV1, ShingleSink, ShingleSubmissionReceipt,
+    ShingleSubmitError, VgpuSink, SHINGLE_WGSL, SHINGLE_WGSL_FNV1A64,
+};
+pub use ring::{RingAcquireError, SlabRing};
 pub use scene::{rgba, Cmd, Handle, Scene, Shingle, SvgLoadReport, NO_PARENT};
+pub use telemetry::{FrameTelemetry, FrameTimings, PresentOutcome, TelemetrySnapshot};

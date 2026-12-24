@@ -1,6 +1,11 @@
 // O1UI5 Base Shader — Pure 2-Triangle Shingles
-// Zero vertex buffer, zero index buffer, single instanced draw call:
-//   draw_instanced(vertex_count = 6, instance_count = active_shingles)
+// Zero vertex buffer, zero index buffer, one non-indexed draw call:
+//   draw(vertex_count = 6 * active_shingles, instance_count = 1)
+//
+// TRUEOS Render0 has no general vertex-shader push-constant packet. The frame
+// descriptor therefore lives in storage binding 1; binding 0 is the retained
+// owner-mapped shingle slab. Both are raw storage buffers programmed by the
+// broker after exact owner/range validation.
 
 const NO_PARENT: u32 = 0xFFFFFFFFu;
 const MAX_PARENT_DEPTH: u32 = 32u;
@@ -18,7 +23,6 @@ struct Shingle {
     pad3: vec4<u32>,    // offset 48..64 (reserved for future paint/atlas handle)
 };
 
-// 80-byte push-constant block (fits inside Gen12's 96-byte VS push window).
 struct FramePush {
     view_proj: mat4x4<f32>,
     viewport: vec2<f32>,
@@ -26,8 +30,12 @@ struct FramePush {
     shingle_count: u32,
 };
 
+struct FrameStorage {
+    frame: FramePush,
+};
+
 @group(0) @binding(0) var<storage, read> shingles: array<Shingle>;
-var<push_constant> frame: FramePush;
+@group(0) @binding(1) var<storage, read> frame_storage: FrameStorage;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -43,12 +51,19 @@ const CORNERS = array<vec2<f32>, 6>(
 @vertex
 fn vs_main(
     @builtin(vertex_index) vid: u32,
-    @builtin(instance_index) iid: u32,
 ) -> VsOut {
+    let iid = vid / 6u;
+    let corner = vid - iid * 6u;
+    if (iid >= frame_storage.frame.shingle_count) {
+        var clipped: VsOut;
+        clipped.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        clipped.color = vec4<f32>(0.0);
+        return clipped;
+    }
     let s = shingles[iid];
 
     // Local 2-triangle vertex + own scale & origin.
-    var p = vec3<f32>(CORNERS[vid] * s.diag * s.scale, 0.0) + s.origin;
+    var p = vec3<f32>(CORNERS[corner] * s.diag * s.scale, 0.0) + s.origin;
 
     // Walk parent chain for O(1) pan, scale, and additive 3D Z-stacking.
     var pid = s.parent;
@@ -61,7 +76,7 @@ fn vs_main(
     }
 
     var out: VsOut;
-    out.clip_pos = frame.view_proj * vec4<f32>(p, 1.0);
+    out.clip_pos = frame_storage.frame.view_proj * vec4<f32>(p, 1.0);
     out.color = unpack4x8unorm(s.color);
     return out;
 }

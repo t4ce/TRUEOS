@@ -1519,6 +1519,9 @@ fn write_triangle_probe_state_with_flush(
 
     if let Some(native) = draw.native {
         for (binding_index, binding) in native.vs_storage_bindings.into_iter().enumerate() {
+            if binding.byte_len == 0 {
+                continue;
+            }
             let start = surface_state_offset / 4 + (binding_index + 1) * 16;
             write_triangle_raw_buffer_surface_state(&mut dwords[start..start + 16], binding)?;
         }
@@ -2679,6 +2682,42 @@ fn validate_triangle_native_draw_contract(
     draw: TriangleDrawPrep,
     native: TriangleNativeDrawContract,
 ) -> Result<(), &'static str> {
+    if native.operation == TriangleNativeDrawOperation::ShingleFloor {
+        let [slab, frame, unused] = native.vs_storage_bindings;
+        let expected_bytes = draw
+            .vertex_count
+            .checked_div(6)
+            .and_then(|count| count.checked_mul(64))
+            .ok_or("shingle-floor-contract")?;
+        if draw.vertex_count == 0
+            || draw.vertex_count % 6 != 0
+            || draw.vertex_format != TriangleVertexFormat::Float3
+            || draw.vertex_stride != 12
+            || draw.vertex_buffer_bytes != 0
+            || draw.vertex_gpu_addr != 0
+            || draw.index_buffer.is_some()
+            || draw.indirect_args_gpu_addr.is_some()
+            || draw.sampled_texture.is_some()
+            || draw.pbr_material.is_some()
+            || slab.gpu_addr == 0
+            || slab.gpu_addr & 63 != 0
+            || slab.byte_len < expected_bytes
+            || frame.gpu_addr == 0
+            || frame.byte_len != 80
+            || unused != TriangleStorageBufferBinding { gpu_addr: 0, byte_len: 0 }
+            || native.vertex_element_count != 0
+            || native.vf_sgvs_dw1 != 0
+            || native.vf_sgvs_2_dw1 != 0
+            || native.vf_sgvs_2_dw2 != 0
+            || native.vf_component_packing != [0x0000_000F, 0, 0, 0]
+            || native.vf_instancing.iter().enumerate().any(|(index, element)| {
+                usize::from(element.element_index) != index || element.enabled || element.step_rate != 0
+            })
+        {
+            return Err("shingle-floor-contract");
+        }
+        return Ok(());
+    }
     let [camera, instances, compacted] = native.vs_storage_bindings;
     let instance_count =
         instances.byte_len / trueos_helio::churn::GpuInstanceData::BYTE_LEN as u32;
@@ -2833,7 +2872,8 @@ fn validate_bfly_patch_draw_contract(
 mod retained_native_matrix_draw_contract_tests {
     use super::{
         ChurnHardwareAdmission, TriangleDrawPrep, TriangleIndexBufferPrep,
-        TriangleNativeDrawContract, TriangleSampledTextureBinding, TriangleStorageBufferBinding,
+        TriangleNativeDrawContract, TriangleNativeDrawOperation, TriangleSampledTextureBinding,
+        TriangleStorageBufferBinding,
         TriangleVertexFormat, TriangleVfInstancingState, native_raster_dw1,
         validate_triangle_native_draw_contract,
     };
@@ -2862,6 +2902,7 @@ mod retained_native_matrix_draw_contract_tests {
 
     fn native_contract() -> TriangleNativeDrawContract {
         TriangleNativeDrawContract {
+            operation: TriangleNativeDrawOperation::RetainedChurn,
             hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
             double_sided: false,
             front_face_clockwise: false,
