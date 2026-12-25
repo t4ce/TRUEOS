@@ -1,11 +1,17 @@
 //! Two-generation retained shingle storage with timeline-gated reuse and
 //! exact 64-byte dirty-line tracking.
 
-use crate::scene::{Cmd, Scene, Shingle, SvgLoadReport};
+use crate::scene::{Cmd, Handle, Scene, Shingle, SvgLoadReport};
 
-const DIRTY_WORDS: usize = 4;
+const DIRTY_WORDS: usize = 8;
 const MAX_TRACKED_SLOTS: usize = DIRTY_WORDS * 64;
-const MIRROR_CAPACITY: usize = 32;
+const MIRROR_CAPACITY: usize = 128;
+
+#[derive(Copy, Clone)]
+enum MirrorOp {
+    Cmd(Cmd),
+    Write { handle: Handle, shingle: Shingle },
+}
 
 #[derive(Copy, Clone, Debug)]
 struct DirtyLines {
@@ -90,7 +96,11 @@ impl DirtyLines {
                 word &= word - 1;
             }
         }
-        found.then_some((min_slot * 64, (max_slot - min_slot + 1) * 64))
+        if found {
+            Some((min_slot * 64, (max_slot - min_slot + 1) * 64))
+        } else {
+            None
+        }
     }
 }
 
@@ -111,7 +121,7 @@ pub struct SlabRing<const N: usize> {
     active: u32,
     write_gen: usize,
     submitted_generation: Option<usize>,
-    pending_mirror: [Option<Cmd>; MIRROR_CAPACITY],
+    pending_mirror: [Option<MirrorOp>; MIRROR_CAPACITY],
     pending_mirror_len: usize,
     mirror_overflow: bool,
 }
@@ -169,8 +179,17 @@ impl<const N: usize> SlabRing<N> {
             self.pending_mirror_len = 0;
         } else {
             for index in 0..self.pending_mirror_len {
-                if let Some(cmd) = self.pending_mirror[index] {
-                    self.apply_to_generation(generation, cmd);
+                if let Some(op) = self.pending_mirror[index] {
+                    match op {
+                        MirrorOp::Cmd(cmd) => self.apply_to_generation(generation, cmd),
+                        MirrorOp::Write { handle, shingle } => {
+                            let idx = handle.0 as usize;
+                            if handle.0 < self.active && idx < N {
+                                self.generations[generation][idx] = shingle;
+                                self.dirty[generation].mark(handle.0);
+                            }
+                        }
+                    }
                 }
             }
             self.pending_mirror_len = 0;
@@ -178,14 +197,45 @@ impl<const N: usize> SlabRing<N> {
         Ok(generation)
     }
 
+    /// Reserve the next high-water slot without writing it. Reused slots do
+    /// not need this call; they are written directly with [`Self::write_shingle`].
+    #[inline]
+    pub fn reserve_handle(&mut self) -> Option<Handle> {
+        if self.active as usize >= N {
+            return None;
+        }
+        let handle = Handle(self.active);
+        self.active += 1;
+        Some(handle)
+    }
+
+    /// Write a complete shingle line and queue it for the other generation.
+    #[inline]
+    pub fn write_shingle(&mut self, handle: Handle, shingle: Shingle) -> bool {
+        let idx = handle.0 as usize;
+        if handle.0 >= self.active || idx >= N {
+            return false;
+        }
+        let generation = self.write_gen;
+        self.generations[generation][idx] = shingle;
+        self.dirty[generation].mark(handle.0);
+        self.queue_mirror(MirrorOp::Write { handle, shingle });
+        true
+    }
+
     /// Apply one local O(1) edit and queue it to replay on the other generation.
     #[inline]
     pub fn apply(&mut self, cmd: Cmd) {
         let generation = self.write_gen;
         self.apply_to_generation(generation, cmd);
+        self.queue_mirror(MirrorOp::Cmd(cmd));
+    }
+
+    #[inline]
+    fn queue_mirror(&mut self, op: MirrorOp) {
         if !self.mirror_overflow {
             if self.pending_mirror_len < self.pending_mirror.len() {
-                self.pending_mirror[self.pending_mirror_len] = Some(cmd);
+                self.pending_mirror[self.pending_mirror_len] = Some(op);
                 self.pending_mirror_len += 1;
             } else {
                 self.mirror_overflow = true;
@@ -291,7 +341,7 @@ impl<const N: usize> SlabRing<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Handle, rgba};
+    use crate::scene::{rgba, Handle, NO_PARENT};
 
     #[test]
     fn timeline_gates_reuse_and_edits_mirror_into_next_generation() {
@@ -319,5 +369,35 @@ mod tests {
         );
         assert_eq!(ring.begin_write(7), Ok(0));
         assert_eq!(ring.current_slice()[0].origin[0], 9.0);
+    }
+
+    #[test]
+    fn whole_line_writes_mirror_and_recycle_released_slots() {
+        let mut ring = SlabRing::<2>::new();
+        assert_eq!(ring.begin_write(u64::MAX), Ok(0));
+        let handle = ring.reserve_handle().unwrap();
+        assert!(ring.write_shingle(
+            handle,
+            Shingle::rect(1.0, 2.0, 0.0, 10.0, 20.0, rgba(10, 20, 30, 255), NO_PARENT)
+        ));
+        assert_eq!(ring.take_dirty_span(), Some((0, 64)));
+        ring.commit_submitted(1);
+
+        assert_eq!(ring.begin_write(1), Ok(1));
+        assert_eq!(ring.current_slice()[0].diag, [10.0, 20.0]);
+        ring.apply(Cmd::Hide(handle));
+        assert_eq!(ring.take_dirty_span(), Some((0, 64)));
+        assert_eq!(ring.current_slice()[0].diag, [0.0, 0.0]);
+        ring.commit_submitted(2);
+
+        assert_eq!(ring.begin_write(2), Ok(0));
+        assert_eq!(ring.current_slice()[0].diag, [0.0, 0.0]);
+        assert!(ring.write_shingle(
+            handle,
+            Shingle::rect(3.0, 4.0, 0.0, 30.0, 40.0, rgba(200, 100, 50, 255), NO_PARENT)
+        ));
+        assert_eq!(ring.current_slice()[0].origin, [3.0, 4.0, 0.0]);
+        assert_eq!(ring.active_count(), 1);
+        assert_eq!(ring.take_dirty_span(), Some((0, 64)));
     }
 }

@@ -6,19 +6,21 @@
 //!
 //! ## Architecture
 //! - `scene`: Flat DDR5 `Shingle` slab, N-child parent hierarchy, zero-alloc
-//!   SVG `<g>`/`<rect>` loader, and surgical `Cmd` mutations (no diff engine).
+//!   SVG `<g>`/`<rect>` loader, surgical `Cmd` mutations, and whole-line slot
+//!   reuse for newly forged shingles (no diff engine).
 //! - `pipe`:  80-byte push-constant contract (`FramePush`), `VgpuSink` trait for
 //!   TRUEOS `vlayer`/`vgpu`, and embedded procedural 2-triangle WGSL shader.
-//! - `demo`:  Drop-in demo that renders immediately inside a `ui4` (`shell3`)
-//!   frame or dispatches straight to `vgpu`.
+//! - `demo`:  Retained shingle-tree generator that grows, moves, shrinks, and
+//!   recycles hierarchical shingles across a `ui4` frame or dispatches straight
+//!   to `vgpu`. Space toggles its pause state in the Blueprint app.
 //!
-//! ## 2-Line `ui4` (`shell3`) Quickstart
+//! ## 2-Line `ui4` Quickstart
 //! ```ignore
 //! // Once (backing slab can live in static memory or a PAT0/WB DDR5 MappedRange):
-//! let mut slab = [o1ui5::Shingle::HIDDEN; 256];
+//! let mut slab = [o1ui5::Shingle::HIDDEN; o1ui5::TREE_SLAB_CAPACITY];
 //! let mut demo = o1ui5::Demo::init(&mut slab, width as f32, height as f32);
 //!
-//! // Per frame inside shell3's ui4 frame callback:
+//! // Per frame inside the ui4 frame loop:
 //! demo.step(dt_sec);
 //! demo.blit_ui4_xrgb(frame_pixels, width, height, stride);
 //! // Or once vlayer/vgpu pipeline is bound:
@@ -30,6 +32,7 @@ pub mod pipe;
 pub mod ring;
 pub mod scene;
 pub mod telemetry;
+mod tree;
 
 pub use demo::{Demo, OwnedDemo};
 pub use pipe::{
@@ -39,3 +42,4 @@ pub use pipe::{
 pub use ring::{RingAcquireError, SlabRing};
 pub use scene::{rgba, Cmd, Handle, Scene, Shingle, SvgLoadReport, NO_PARENT};
 pub use telemetry::{FrameTelemetry, FrameTimings, PresentOutcome, TelemetrySnapshot};
+pub use tree::TREE_SLAB_CAPACITY;

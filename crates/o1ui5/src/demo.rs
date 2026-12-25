@@ -1,122 +1,80 @@
-//! Plug-and-play O1UI5 demo for TRUEOS `ui4` (`shell3`) and `vlayer`/`vgpu`.
+//! Plug-and-play O1UI5 shingle-tree demo for TRUEOS `ui4` and `vlayer`/`vgpu`.
 //!
-//! Demonstrates:
-//! 1. O(n) initial load of an SVG layout (`<g>` + `<rect>`) into the Shingle slab.
-//! 2. Multiple independent root groups (header + interactive panel + telemetry card).
-//! 3. O(1) slider animation (`Cmd::SetOrigin`) and panel translation (`Cmd::Translate`).
-//! 4. Immediate software blit into a `ui4` RGBA frame while `vgpu` is wired in.
+//! The demo starts with a small seed box and grows a hierarchy of colored
+//! shingle colonies across the frame. It continuously spawns and prunes
+//! branches, moves and resizes canopies, shrinks whole colonies with one
+//! parent transform, removes expired subtrees, and recycles their slab slots.
 
 use crate::pipe::{FramePush, ShingleBatch, ShingleFloorSubmitV1, VgpuSink, SHINGLE_WGSL_FNV1A64};
 use crate::ring::{RingAcquireError, SlabRing};
-use crate::scene::{rgba, rgba_to_xrgb, Cmd, Handle, Scene, Shingle};
+use crate::scene::{rgba, rgba_to_xrgb, Scene, Shingle};
+use crate::tree::{TreeGenerator, TREE_SLAB_CAPACITY};
 
-/// Minimal SVG scene loaded once at startup in O(n).
-/// - Root 0: Baseline root shingle covering the viewport (enlarged on resize)
-/// - Root 1: Top bar (`rect`, widened on resize)
-/// - Root 2: Main panel (`<g>`) with background, header, 3 rows, slider track & thumb
-/// - Root 3: Independent status card (`<g>`) proving multi-root geometry
-pub const DEMO_SVG: &[u8] = br##"<svg viewBox="0 0 960 540">
-  <rect x="0" y="0" width="960" height="540" fill="#0D1119" data-z="0.01" />
-  <rect x="0" y="0" width="960" height="36" fill="#141821" data-z="0.05" />
-  <rect x="16" y="10" width="88" height="16" fill="#F2C94C" data-z="0.06" />
-  <rect x="116" y="12" width="140" height="12" fill="#2B3245" data-z="0.06" />
-
-  <g transform="translate(48, 72) scale(1, 1)" data-z="0.10">
-    <rect x="0" y="0" width="460" height="260" fill="#181D27" data-z="0.01" />
-    <rect x="0" y="0" width="460" height="34" fill="#232A38" data-z="0.02" />
-    <rect x="16" y="11" width="110" height="12" fill="#E6E8EF" data-z="0.03" />
-    <rect x="424" y="11" width="20" height="12" fill="#F2C94C" data-z="0.03" />
-
-    <rect x="16" y="54" width="428" height="28" fill="#1F2533" data-z="0.02" />
-    <rect x="16" y="92" width="320" height="28" fill="#1F2533" data-z="0.02" />
-    <rect x="16" y="130" width="384" height="28" fill="#1F2533" data-z="0.02" />
-
-    <rect x="16" y="196" width="428" height="10" fill="#2E364A" data-z="0.03" />
-    <rect x="16" y="185" width="24" height="32" fill="#F2C94C" data-z="0.04" />
-  </g>
-
-  <g transform="translate(544, 72) scale(1, 1)" data-z="0.10">
-    <rect x="0" y="0" width="240" height="168" fill="#181D27" data-z="0.01" />
-    <rect x="0" y="0" width="240" height="28" fill="#232A38" data-z="0.02" />
-    <rect x="16" y="48" width="208" height="14" fill="#3B82F6" data-z="0.02" />
-    <rect x="16" y="74" width="164" height="14" fill="#10B981" data-z="0.02" />
-    <rect x="16" y="100" width="188" height="14" fill="#F2C94C" data-z="0.02" />
-    <rect x="16" y="126" width="112" height="14" fill="#EC4899" data-z="0.02" />
-  </g>
-</svg>"##;
-
-/// Slot indices assigned deterministically by `DEMO_SVG` order.
-const BASE_ROOT: Handle = Handle(0);
-const TOP_BAR: Handle = Handle(1);
-const PANEL_GROUP: Handle = Handle(4);
-const ACCENT_BADGE: Handle = Handle(8);
-const SLIDER_THUMB: Handle = Handle(13);
-const TOP_BAR_HEIGHT: f32 = 36.0;
-const INITIAL_VIEWPORT_W: f32 = 960.0;
-const INITIAL_VIEWPORT_H: f32 = 540.0;
-const SLIDER_MIN_X: f32 = 16.0;
-const SLIDER_SPAN_X: f32 = 404.0;
-const OWNED_SLAB_CAPACITY: usize = 64;
+const MAX_SOFTWARE_ORDER: usize = TREE_SLAB_CAPACITY;
 
 pub struct Demo<'a> {
     pub scene: Scene<'a>,
     pub width: f32,
     pub height: f32,
-    pub time_sec: f32,
-    slider_t: f32,
-    slider_dir: f32,
+    tree: TreeGenerator,
 }
 
 impl<'a> Demo<'a> {
-    /// Initialize the demo scene into a caller-owned `Shingle` slab.
+    /// Initialize the shingle tree into a caller-owned `Shingle` slab.
     pub fn init(slab: &'a mut [Shingle], width: f32, height: f32) -> Self {
         let mut scene = Scene::new(slab);
-        let _ = scene.load_svg(DEMO_SVG);
+        let mut tree = TreeGenerator::new(width, height);
+        tree.ensure_initialized(&mut scene);
         Self {
             scene,
-            width,
-            height,
-            time_sec: 0.0,
-            slider_t: 0.25,
-            slider_dir: 1.0,
+            width: width.max(1.0),
+            height: height.max(1.0),
+            tree,
         }
     }
 
-    /// Advance the animated slider in strictly O(1) (2 slab writes total).
+    /// Advance the generator by one frame. A paused generator makes no edits.
     pub fn step(&mut self, dt_sec: f32) {
-        advance(
-            &mut self.scene,
-            &mut self.time_sec,
-            &mut self.slider_t,
-            &mut self.slider_dir,
-            dt_sec,
-        );
+        self.tree.step(&mut self.scene, dt_sec);
     }
 
-    /// Drag the entire panel and all 9 child shingles with a single O(1) write.
-    pub fn drag_panel(&mut self, dx: f32, dy: f32) {
-        self.scene.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
+    pub fn live_count(&self) -> u32 {
+        self.tree.live_count()
     }
 
-    /// Resize the viewport by enlarging only the baseline root shingle and top
-    /// bar in O(1), keeping all panels, slider, and cards in absolute pixels.
+    pub fn is_paused(&self) -> bool {
+        self.tree.is_paused()
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.tree.set_paused(paused);
+    }
+
+    pub fn toggle_paused(&mut self) -> bool {
+        self.tree.toggle_paused()
+    }
+
+    /// Resize the viewport by updating only the world transform in O(1).
     pub fn resize(&mut self, width: f32, height: f32) {
-        let w = width.max(1.0);
-        let h = height.max(1.0);
-        self.width = w;
-        self.height = h;
-        self.scene.apply(Cmd::SetDiag(BASE_ROOT, [w, h]));
-        self.scene.apply(Cmd::SetDiag(TOP_BAR, [w, TOP_BAR_HEIGHT]));
+        self.width = width.max(1.0);
+        self.height = height.max(1.0);
+        self.tree.set_viewport(self.width, self.height);
+        self.tree.apply_pending_resize(&mut self.scene);
     }
 
     /// Hardware path: dispatch 1 instanced draw call to TRUEOS `vlayer` / `vgpu`.
     pub fn submit_vgpu<S: VgpuSink>(&self, sink: &mut S) -> Result<(), &'static str> {
-        let batch = ShingleBatch::from_scene(&self.scene, self.width, self.height, self.time_sec);
+        let batch = ShingleBatch::from_scene(
+            &self.scene,
+            self.width,
+            self.height,
+            self.tree.time_sec(),
+        );
         sink.submit_shingles(&batch)
     }
 
-    /// Day-1 `ui4` (`shell3`) bring-up path: software-blits the exact same shingle
-    /// scene into an XRGB8888 framebuffer (`0x00RRGGBB`) with zero allocations.
+    /// Software-blit the exact same shingle scene into an XRGB8888 framebuffer
+    /// (`0x00RRGGBB`) with zero allocations.
     pub fn blit_ui4_xrgb(&self, fb: &mut [u32], width: u32, height: u32, stride_pixels: u32) {
         blit_xrgb(&self.scene, fb, width, height, stride_pixels);
     }
@@ -130,55 +88,59 @@ impl<'a> Demo<'a> {
 /// Self-contained form of [`Demo`] for kernel owners that need to store the
 /// shingle slab, scene state, and UI4 window in one place without a self-borrow.
 pub struct OwnedDemo {
-    pub ring: SlabRing<OWNED_SLAB_CAPACITY>,
+    pub ring: SlabRing<TREE_SLAB_CAPACITY>,
     pub width: f32,
     pub height: f32,
-    pub time_sec: f32,
-    slider_t: f32,
-    slider_dir: f32,
-    pending_viewport_resize: Option<[f32; 2]>,
+    tree: TreeGenerator,
 }
 
 impl OwnedDemo {
-    /// Load [`DEMO_SVG`] into a fixed no_std slab once at startup.
+    /// Build the seed tree in a fixed no_std slab once at startup.
     pub fn init(width: f32, height: f32) -> Self {
-        let mut ring = SlabRing::<OWNED_SLAB_CAPACITY>::new();
-        let report = ring.load_svg(DEMO_SVG);
-        debug_assert!(!report.truncated);
-        let mut demo = Self {
+        let mut ring = SlabRing::<TREE_SLAB_CAPACITY>::new();
+        let mut tree = TreeGenerator::new(width, height);
+        // Make generation zero a coherent baseline for blit/debug inspection.
+        // Its queued edits mirror into generation one on the first real step.
+        let _ = ring.begin_write(u64::MAX);
+        tree.ensure_initialized(&mut ring);
+        ring.commit_submitted(0);
+        Self {
             ring,
-            width: INITIAL_VIEWPORT_W,
-            height: INITIAL_VIEWPORT_H,
-            time_sec: 0.0,
-            slider_t: 0.25,
-            slider_dir: 1.0,
-            pending_viewport_resize: None,
-        };
-        let w = width.max(1.0);
-        let h = height.max(1.0);
-        if w != INITIAL_VIEWPORT_W || h != INITIAL_VIEWPORT_H {
-            demo.set_viewport(w, h);
+            width: width.max(1.0),
+            height: height.max(1.0),
+            tree,
         }
-        demo
     }
 
-    /// Record a new viewport extent without mutating the slab before the next
-    /// timeline-gated `step_gated` call. On the next write generation, only
-    /// the baseline root shingle and top bar are enlarged in O(1); all other
-    /// elements stay at their absolute pixel positions.
+    /// Record a viewport change; the world transform is updated on the next
+    /// timeline-gated write generation.
     pub fn set_viewport(&mut self, width: f32, height: f32) {
-        let w = width.max(1.0);
-        let h = height.max(1.0);
-        self.width = w;
-        self.height = h;
-        self.pending_viewport_resize = Some([w, h]);
+        self.width = width.max(1.0);
+        self.height = height.max(1.0);
+        self.tree.set_viewport(self.width, self.height);
     }
 
     pub fn active_count(&self) -> u32 {
         self.ring.active_count()
     }
 
-    /// Apply the demo's two O(1) slab mutations without reloading the SVG.
+    pub fn live_count(&self) -> u32 {
+        self.tree.live_count()
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.tree.is_paused()
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.tree.set_paused(paused);
+    }
+
+    pub fn toggle_paused(&mut self) -> bool {
+        self.tree.toggle_paused()
+    }
+
+    /// Apply one frame of retained-slab mutations without timeline gating.
     pub fn step(&mut self, dt_sec: f32) {
         let _ = self
             .step_gated(dt_sec, u64::MAX)
@@ -194,32 +156,8 @@ impl OwnedDemo {
         retired_timeline: u64,
     ) -> Result<usize, RingAcquireError> {
         let generation = self.ring.begin_write(retired_timeline)?;
-        if let Some([w, h]) = self.pending_viewport_resize.take() {
-            self.ring.apply(Cmd::SetDiag(BASE_ROOT, [w, h]));
-            self.ring.apply(Cmd::SetDiag(TOP_BAR, [w, TOP_BAR_HEIGHT]));
-        }
-        self.time_sec += dt_sec;
-        self.slider_t += dt_sec * 0.45 * self.slider_dir;
-        if self.slider_t >= 1.0 {
-            self.slider_t = 1.0;
-            self.slider_dir = -1.0;
-        } else if self.slider_t <= 0.0 {
-            self.slider_t = 0.0;
-            self.slider_dir = 1.0;
-        }
-        let t = self.slider_t;
-        let eased = t * t * (3.0 - 2.0 * t);
-        let thumb_x = SLIDER_MIN_X + eased * SLIDER_SPAN_X;
-        self.ring
-            .apply(Cmd::SetOrigin(SLIDER_THUMB, [thumb_x, 185.0, 0.04]));
-        let green = (140.0 + eased * 85.0) as u8;
-        self.ring
-            .apply(Cmd::SetColor(ACCENT_BADGE, rgba(242, green, 76, 255)));
+        self.tree.step(&mut self.ring, dt_sec);
         Ok(generation)
-    }
-
-    pub fn drag_panel(&mut self, dx: f32, dy: f32) {
-        self.ring.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
     }
 
     /// Build the one-crossing descriptor for the current slab generation.
@@ -230,12 +168,12 @@ impl OwnedDemo {
             shader_package_digest: SHINGLE_WGSL_FNV1A64,
             slab_generation: generation as u8,
             reserved: [0; 7],
-            slab_byte_offset: SlabRing::<OWNED_SLAB_CAPACITY>::generation_byte_offset(generation)
+            slab_byte_offset: SlabRing::<TREE_SLAB_CAPACITY>::generation_byte_offset(generation)
                 as u64,
-            slab_byte_length: SlabRing::<OWNED_SLAB_CAPACITY>::generation_byte_len() as u64,
+            slab_byte_length: SlabRing::<TREE_SLAB_CAPACITY>::generation_byte_len() as u64,
             active_count: active,
             capacity: self.ring.capacity() as u32,
-            push: FramePush::ortho(self.width, self.height, self.time_sec, active),
+            push: FramePush::ortho(self.width, self.height, self.tree.time_sec(), active),
         }
     }
 
@@ -257,36 +195,8 @@ impl OwnedDemo {
     }
 }
 
-fn advance(
-    scene: &mut Scene<'_>,
-    time_sec: &mut f32,
-    slider_t: &mut f32,
-    slider_dir: &mut f32,
-    dt_sec: f32,
-) {
-    *time_sec += dt_sec;
-    *slider_t += dt_sec * 0.45 * *slider_dir;
-    if *slider_t >= 1.0 {
-        *slider_t = 1.0;
-        *slider_dir = -1.0;
-    } else if *slider_t <= 0.0 {
-        *slider_t = 0.0;
-        *slider_dir = 1.0;
-    }
-
-    // Smoothstep easing without libm.
-    let t = *slider_t;
-    let eased = t * t * (3.0 - 2.0 * t);
-    let thumb_x = SLIDER_MIN_X + eased * SLIDER_SPAN_X;
-
-    // O(1) slider thumb move + O(1) accent tint shift.
-    scene.apply(Cmd::SetOrigin(SLIDER_THUMB, [thumb_x, 185.0, 0.04]));
-    let g = (140.0 + eased * 85.0) as u8;
-    scene.apply(Cmd::SetColor(ACCENT_BADGE, rgba(242, g, 76, 255)));
-}
-
-fn visible_order(scene: &Scene<'_>) -> ([(u32, f32); 256], usize) {
-    let mut order = [(0, 0.0); 256];
+fn visible_order(scene: &Scene<'_>) -> ([(u32, f32); MAX_SOFTWARE_ORDER], usize) {
+    let mut order = [(0, 0.0); MAX_SOFTWARE_ORDER];
     let mut count = 0usize;
     let active = scene.active_count();
     for i in 0..active {
@@ -423,52 +333,87 @@ mod tests {
     use std::vec;
 
     #[test]
-    fn owned_demo_animates_in_place_and_writes_ui4_rgba() {
-        let width = 960u32;
-        let height = 540u32;
+    fn owned_demo_grows_a_shingle_tree_and_writes_ui4_rgba() {
+        let width = 160u32;
+        let height = 90u32;
         let stride = width as usize * 4;
         let mut frame = vec![0u8; stride * height as usize];
         let mut demo = OwnedDemo::init(width as f32, height as f32);
 
-        assert_eq!(demo.active_count(), 21);
-        assert_eq!(demo.take_dirty_span(), Some((0, 21 * 64)));
+        assert!(demo.live_count() >= 20);
+        assert!(demo.active_count() >= 20);
+        assert_eq!(demo.take_dirty_span(), None);
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
-        assert_eq!(&frame[(20 * stride) + 500 * 4..][..4], &[20, 24, 33, 255]);
-        assert_eq!(&frame[(300 * stride) + 600 * 4..][..4], &[13, 17, 25, 255]);
+        assert!(frame.chunks_exact(4).any(|pixel| pixel[..3] != [10, 11, 14]));
+        assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));
         let before = frame.clone();
 
-        demo.step(0.2);
-        // The first submit switches to the mirrored second generation, which
-        // still carries the initial full-slab dirty proof.
-        assert_eq!(demo.take_dirty_span(), Some((0, 21 * 64)));
-        demo.step(0.2);
-        // Once both generations are coherent, the two edited slots bound to a
-        // 384-byte upload span (slots 8..=13) rather than the active 1344 bytes.
-        assert_eq!(demo.take_dirty_span(), Some((8 * 64, 6 * 64)));
+        for _ in 0..30 {
+            demo.step(0.1);
+        }
+        assert!(demo.live_count() > 100);
+        assert!(demo.active_count() <= TREE_SLAB_CAPACITY as u32);
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
         assert_ne!(frame, before);
         assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));
     }
 
     #[test]
-    fn owned_demo_resize_enlarges_baseline_root_and_keeps_children_absolute() {
+    fn paused_demo_stops_mutating_and_resumes() {
+        let mut demo = OwnedDemo::init(320.0, 180.0);
+        demo.step_gated(0.1, u64::MAX).unwrap();
+        let _ = demo.take_dirty_span();
+        demo.commit_submitted(1);
+        demo.step_gated(0.1, u64::MAX).unwrap();
+        let _ = demo.take_dirty_span();
+        demo.commit_submitted(2);
+
+        demo.set_paused(true);
+        demo.step_gated(0.1, u64::MAX).unwrap();
+        let _ = demo.take_dirty_span();
+        demo.commit_submitted(3);
+        demo.step_gated(0.1, u64::MAX).unwrap();
+        assert_eq!(demo.take_dirty_span(), None);
+        demo.commit_submitted(4);
+
+        demo.set_paused(false);
+        demo.step_gated(0.1, u64::MAX).unwrap();
+        assert!(demo.take_dirty_span().is_some());
+        demo.commit_submitted(5);
+    }
+
+    #[test]
+    fn owned_demo_resize_updates_world_transform_on_both_generations() {
         let mut demo = OwnedDemo::init(960.0, 540.0);
         demo.set_viewport(1400.0, 800.0);
-        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(0));
+        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(1));
 
         let submit = demo.build_submit_v1();
         assert_eq!(submit.push.viewport, [1400.0, 800.0]);
-        assert_eq!(demo.ring.current_slice()[BASE_ROOT.0 as usize].diag, [1400.0, 800.0]);
-        assert_eq!(demo.ring.current_slice()[TOP_BAR.0 as usize].diag, [1400.0, TOP_BAR_HEIGHT]);
-        assert_eq!(demo.ring.current_slice()[PANEL_GROUP.0 as usize].origin, [48.0, 72.0, 0.10]);
-        assert_eq!(demo.ring.current_slice()[14].origin, [544.0, 72.0, 0.10]);
+        let expected_fit = 1400.0f32 / 960.0f32;
+        assert_eq!(demo.ring.current_slice()[0].origin, [700.0, 400.0, 0.0]);
+        assert_eq!(demo.ring.current_slice()[0].scale, [expected_fit, expected_fit]);
         demo.commit_submitted(1);
 
-        // Next generation must mirror the resized baseline root and top bar.
-        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(1));
-        assert_eq!(demo.ring.current_slice()[BASE_ROOT.0 as usize].diag, [1400.0, 800.0]);
-        assert_eq!(demo.ring.current_slice()[TOP_BAR.0 as usize].diag, [1400.0, TOP_BAR_HEIGHT]);
-        assert_eq!(demo.ring.current_slice()[PANEL_GROUP.0 as usize].origin, [48.0, 72.0, 0.10]);
-        assert_eq!(demo.ring.current_slice()[14].origin, [544.0, 72.0, 0.10]);
+        // The mirrored world transform must also be present on generation zero.
+        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(0));
+        assert_eq!(demo.ring.current_slice()[0].origin, [700.0, 400.0, 0.0]);
+        assert_eq!(demo.ring.current_slice()[0].scale, [expected_fit, expected_fit]);
+    }
+
+    #[test]
+    fn borrowed_demo_grows_on_a_caller_slab_and_resizes() {
+        let mut slab = [Shingle::HIDDEN; TREE_SLAB_CAPACITY];
+        let mut demo = Demo::init(&mut slab, 160.0, 90.0);
+        assert!(demo.live_count() >= 20);
+        for _ in 0..10 {
+            demo.step(0.1);
+        }
+        assert!(demo.live_count() > 50);
+        demo.resize(640.0, 360.0);
+        assert_eq!(demo.scene.get(crate::scene::Handle(0)).unwrap().origin, [320.0, 180.0, 0.0]);
+        let mut frame = vec![0u32; 160 * 90];
+        demo.blit_ui4_xrgb(&mut frame, 160, 90, 160);
+        assert!(frame.iter().any(|&pixel| pixel != 0x000A_0B0E));
     }
 }

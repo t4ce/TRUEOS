@@ -544,8 +544,17 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
                             .gpu_release
                             .is_some_and(|release| !release.is_retired())
                 });
+            let plane_has_newer_unretired = windows
+                .iter()
+                .zip(views.iter())
+                .any(|(window, view)| window.plane.slot() == slot && view.has_newer_unretired);
             if plane_unretired {
                 plan.changed = false;
+                deferred_unretired = true;
+            } else if plane_has_newer_unretired {
+                // Keep presenting the newly retired buffer right now, while
+                // keeping the broker revision uncommitted so we wake again for
+                // the newer unretired buffer.
                 deferred_unretired = true;
             }
             plan
@@ -555,11 +564,27 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         .profile
         .plan_ns
         .saturating_add(crate::chronos::monotonic_nanos().saturating_sub(phase_started_ns));
-    let active_planes = windows
+    let streaming_plane_mask = windows
         .iter()
-        .fold(0u32, |mask, window| mask | (1u32 << window.plane.slot()))
-        .count_ones();
-    let changed_planes = plans.iter().filter(|plan| plan.changed).count() as u32;
+        .zip(views.iter())
+        .fold(0u32, |mask, (window, view)| {
+            let is_streaming = frame_snapshot(window.frame)
+                .is_ok_and(|snapshot| snapshot.plan.cadence == super::FrameCadence::Streaming)
+                || view.gpu_release.is_some_and(|release| !release.is_retired())
+                || view.has_newer_unretired;
+            if is_streaming {
+                mask | (1u32 << window.plane.slot())
+            } else {
+                mask
+            }
+        });
+    let streaming_planes = streaming_plane_mask.count_ones();
+    let changed_streaming_planes = plans
+        .iter()
+        .filter(|plan| {
+            plan.changed && (streaming_plane_mask & (1u32 << target_plane_slot(plan.target))) != 0
+        })
+        .count() as u32;
     if !plans.iter().any(|plan| plan.changed) {
         runtime.profile.no_change_turns = runtime.profile.no_change_turns.saturating_add(1);
         if deferred_unretired {
@@ -577,10 +602,10 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
     }
     let since_surflive_ns =
         crate::chronos::monotonic_nanos().saturating_sub(runtime.last_surflive_ns);
-    let should_coalesce = active_planes > 1
+    let should_coalesce = streaming_planes > 1
         && runtime.last_surflive_ns != 0
         && since_surflive_ns < MULTI_PLANE_COALESCE_WINDOW_NS
-        && (deferred_unretired || changed_planes < active_planes);
+        && (deferred_unretired || changed_streaming_planes < streaming_planes);
     if should_coalesce {
         runtime.waiting_render_release = true;
         release_leases(&leases);
@@ -656,7 +681,11 @@ fn build_plane_plan(
             layer: window.layer,
             id: window.id,
             frame: window.frame,
-            publish_serial: window.publish_serial,
+            publish_serial: if view.publish_serial != 0 {
+                view.publish_serial
+            } else {
+                window.publish_serial
+            },
             placement,
             arc: window.arc,
         };
@@ -967,7 +996,11 @@ fn queue_async_plane(
                     pitch_bytes: view.pitch,
                     producer_frame: window.frame.raw(),
                     producer_buffer_index: display_lease.buffer_index,
-                    producer_publish_serial: window.publish_serial,
+                    producer_publish_serial: if view.publish_serial != 0 {
+                        view.publish_serial
+                    } else {
+                        window.publish_serial
+                    },
                     producer_release_sequence: view
                         .gpu_release
                         .map_or(0, |release| release.sequence()),

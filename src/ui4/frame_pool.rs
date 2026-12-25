@@ -102,6 +102,11 @@ pub(crate) struct FrameRgbaView {
     /// The producer cleared every pixel with alpha 255 before any subsequent
     /// source-over rendering, so the full source rectangle is opaque.
     pub(crate) fully_opaque: bool,
+    /// Per-buffer publish serial matching this exact leased buffer.
+    pub(crate) publish_serial: u64,
+    /// True when the frame has a newer published `front_buffer` whose async
+    /// GPU release has not yet retired.
+    pub(crate) has_newer_unretired: bool,
 }
 
 unsafe impl Send for FrameRgbaView {}
@@ -159,6 +164,7 @@ struct FrameRecord {
     gpu_authored: [bool; FRAME_BUFFER_CAPACITY],
     gpu_release: [Option<FrameGpuRelease>; FRAME_BUFFER_CAPACITY],
     fully_opaque: [bool; FRAME_BUFFER_CAPACITY],
+    buffer_publish_serial: [u64; FRAME_BUFFER_CAPACITY],
     /// Pixels are intentionally uninitialized until a full-frame GPU write.
     /// Ordinary CPU publication is forbidden for every lease in this frame.
     gpu_full_overwrite_required: bool,
@@ -181,6 +187,7 @@ impl FrameRecord {
             gpu_authored: [false; FRAME_BUFFER_CAPACITY],
             gpu_release: [None; FRAME_BUFFER_CAPACITY],
             fully_opaque: [false; FRAME_BUFFER_CAPACITY],
+            buffer_publish_serial: [0; FRAME_BUFFER_CAPACITY],
             gpu_full_overwrite_required: false,
             next_token: 0,
             publish_serial: 0,
@@ -205,6 +212,7 @@ impl FrameRecord {
         self.gpu_authored = [false; FRAME_BUFFER_CAPACITY];
         self.gpu_release = [None; FRAME_BUFFER_CAPACITY];
         self.fully_opaque = [false; FRAME_BUFFER_CAPACITY];
+        self.buffer_publish_serial = [0; FRAME_BUFFER_CAPACITY];
         self.gpu_full_overwrite_required = gpu_full_overwrite_required;
         self.next_token = 0;
         self.publish_serial = 0;
@@ -476,6 +484,52 @@ mod resident_scene_frame_destroy_tests {
             crate::ui4::FrameBuffering::Double,
         ));
     }
+
+    #[test]
+    fn latest_retired_buffer_prevents_unretired_front_from_starving_compositor() {
+        let mut frame = FrameRecord::inactive(1);
+        frame.active = true;
+        frame.buffer_count = 3;
+        frame.surfaces[0] = Some(super::ui_surface::UiSurfaceHandle::from_raw(1));
+        frame.surfaces[1] = Some(super::ui_surface::UiSurfaceHandle::from_raw(2));
+        frame.surfaces[2] = Some(super::ui_surface::UiSurfaceHandle::from_raw(3));
+        // Buffer 0 published & retired (serial 1).
+        frame.buffer_publish_serial[0] = 1;
+        frame.gpu_release[0] = Some(super::FrameGpuRelease::ResidentScene(
+            crate::intel::render::ResidentSceneReleaseFence::test_async(0x1000, 4096, 0),
+        ));
+        // Buffer 1 published & still unretired (serial 2, front_buffer = 1).
+        frame.buffer_publish_serial[1] = 2;
+        frame.gpu_release[1] = Some(super::FrameGpuRelease::ResidentScene(
+            crate::intel::render::ResidentSceneReleaseFence::test_async(0x2000, 4096, u64::MAX),
+        ));
+        frame.front_buffer = Some(1);
+        frame.publish_serial = 2;
+
+        // Compositor must still pick retired Buffer 0 rather than starving on Buffer 1.
+        assert_eq!(super::latest_retired_published_buffer(&frame), Some(0));
+        // Only Buffer 2 is free for a new writer lease; both 0 and 1 stay protected.
+        let latest_retired = super::latest_retired_published_buffer(&frame);
+        let free: [bool; 3] = core::array::from_fn(|idx| {
+            let idx = idx as u8;
+            frame.front_buffer != Some(idx)
+                && latest_retired != Some(idx)
+                && frame.gpu_release[idx as usize].is_none_or(|r| r.is_retired())
+        });
+        assert_eq!(free, [false, false, true]);
+    }
+}
+
+fn latest_retired_published_buffer(frame: &FrameRecord) -> Option<u8> {
+    (0..frame.buffer_count)
+        .filter(|&index| {
+            let i = index as usize;
+            frame.buffer_publish_serial[i] != 0
+                && frame.acquired[i].is_none()
+                && frame.surfaces[i].is_some()
+                && frame.gpu_release[i].is_none_or(|release| release.is_retired())
+        })
+        .max_by_key(|&index| frame.buffer_publish_serial[index as usize])
 }
 
 pub(crate) fn acquire_frame_buffer(handle: FrameHandle) -> Result<FrameWriteLease, FramePoolError> {
@@ -486,10 +540,11 @@ pub(crate) fn acquire_frame_buffer(handle: FrameHandle) -> Result<FrameWriteLeas
     }
 
     let count = frame.buffer_count;
+    let latest_retired = latest_retired_published_buffer(frame);
     let index = (0..count)
         .map(|offset| (frame.next_buffer + offset) % count)
         .find(|index| {
-            (count == 1 || frame.front_buffer != Some(*index))
+            (count == 1 || (frame.front_buffer != Some(*index) && latest_retired != Some(*index)))
                 && frame.acquired[*index as usize].is_none()
                 && frame.readers[*index as usize] == 0
                 && frame.surfaces[*index as usize].is_some()
@@ -501,6 +556,7 @@ pub(crate) fn acquire_frame_buffer(handle: FrameHandle) -> Result<FrameWriteLeas
     frame.gpu_authored[index as usize] = false;
     frame.gpu_release[index as usize] = None;
     frame.fully_opaque[index as usize] = false;
+    frame.buffer_publish_serial[index as usize] = 0;
     frame.next_token = next_serial(frame.next_token);
     let acquired = AcquiredBuffer {
         index,
@@ -543,7 +599,9 @@ pub(crate) fn acquire_published_frame(
 ) -> Result<FrameReadLease, FramePoolError> {
     let mut pool = FRAME_POOL.lock();
     let frame = pool.checked_mut(handle)?;
-    let index = frame.front_buffer.ok_or(FramePoolError::NotPublished)?;
+    let index = latest_retired_published_buffer(frame)
+        .or(frame.front_buffer)
+        .ok_or(FramePoolError::NotPublished)?;
     let readers = &mut frame.readers[index as usize];
     *readers = readers.checked_add(1).ok_or(FramePoolError::Busy)?;
     Ok(FrameReadLease {
@@ -574,7 +632,7 @@ pub(crate) fn retain_published_frame(
 }
 
 pub(crate) fn published_rgba_view(lease: FrameReadLease) -> Result<FrameRgbaView, FramePoolError> {
-    let (surface, gpu_authored, gpu_release, fully_opaque) = {
+    let (surface, gpu_authored, gpu_release, fully_opaque, publish_serial, has_newer_unretired) = {
         let pool = FRAME_POOL.lock();
         let frame = pool.checked(lease.frame)?;
         if frame.readers[lease.buffer_index as usize] == 0 {
@@ -583,11 +641,17 @@ pub(crate) fn published_rgba_view(lease: FrameReadLease) -> Result<FrameRgbaView
         if frame.plan.format != ScanoutFormat::Rgba8888Premultiplied {
             return Err(FramePoolError::UnsupportedFormat);
         }
+        let has_newer_unretired = frame.front_buffer.is_some_and(|fb| {
+            fb != lease.buffer_index
+                && frame.gpu_release[fb as usize].is_some_and(|release| !release.is_retired())
+        });
         (
             frame.surfaces[lease.buffer_index as usize].ok_or(FramePoolError::InvalidLease)?,
             frame.gpu_authored[lease.buffer_index as usize],
             frame.gpu_release[lease.buffer_index as usize],
             frame.fully_opaque[lease.buffer_index as usize],
+            frame.buffer_publish_serial[lease.buffer_index as usize],
+            has_newer_unretired,
         )
     };
     let access = ui_surface::rgba_access(surface).ok_or(FramePoolError::InvalidLease)?;
@@ -602,6 +666,8 @@ pub(crate) fn published_rgba_view(lease: FrameReadLease) -> Result<FrameRgbaView
         gpu_authored,
         gpu_release,
         fully_opaque,
+        publish_serial,
+        has_newer_unretired,
     })
 }
 
@@ -627,6 +693,8 @@ pub(crate) fn writable_rgba_view(lease: FrameWriteLease) -> Result<FrameRgbaView
         gpu_authored: false,
         gpu_release: None,
         fully_opaque: false,
+        publish_serial: 0,
+        has_newer_unretired: false,
     })
 }
 
@@ -896,6 +964,7 @@ fn publish_checked_frame(
     frame.front_buffer = Some(lease.buffer_index);
     frame.acquired[lease.buffer_index as usize] = None;
     frame.publish_serial = next_serial(frame.publish_serial);
+    frame.buffer_publish_serial[lease.buffer_index as usize] = frame.publish_serial;
     Ok(PublishedFrame {
         frame: lease.frame,
         buffer_index: lease.buffer_index,

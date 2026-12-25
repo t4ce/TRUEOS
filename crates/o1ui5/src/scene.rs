@@ -146,6 +146,31 @@ impl<'a> Scene<'a> {
         Some(Handle(idx as u32))
     }
 
+    /// Reserve the next high-water slot without initializing its contents.
+    /// Callers that recycle shingles use this together with [`Self::write_shingle`]
+    /// and keep `active` as the slab high-water mark.
+    #[inline]
+    pub fn reserve_handle(&mut self) -> Option<Handle> {
+        let idx = self.active as usize;
+        if idx >= self.slab.len() {
+            return None;
+        }
+        self.active += 1;
+        Some(Handle(idx as u32))
+    }
+
+    /// Write one complete 64-byte shingle line in O(1). This is the write path
+    /// used when a freed slab slot is reused for a newly forged shingle.
+    #[inline]
+    pub fn write_shingle(&mut self, handle: Handle, shingle: Shingle) -> bool {
+        let idx = handle.0 as usize;
+        if handle.0 >= self.active || idx >= self.slab.len() {
+            return false;
+        }
+        self.slab[idx] = shingle;
+        true
+    }
+
     /// Apply a single surgical O(1) mutation straight into the slab.
     #[inline(always)]
     pub fn apply(&mut self, cmd: Cmd) {

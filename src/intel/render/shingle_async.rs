@@ -228,15 +228,27 @@ static SHINGLE_ASYNC_POOL: Mutex<Option<ShingleAsyncPool>> = Mutex::new(None);
 static SHINGLE_ASYNC_POOL_INIT: Mutex<()> = Mutex::new(());
 static SHINGLE_ASYNC_RING: Mutex<ShingleAsyncRing> = Mutex::new(ShingleAsyncRing::new());
 
-static SHINGLE_COMPLETED_TIMELINE: AtomicU64 = AtomicU64::new(0);
+static SHINGLE_PIXEL_RETIRED_TIMELINE: AtomicU64 = AtomicU64::new(0);
+static SHINGLE_WAVE_RETIRED_TIMELINE: AtomicU64 = AtomicU64::new(0);
 static SHINGLE_ACTIVE_COUNT: AtomicU32 = AtomicU32::new(0);
 static SHINGLE_WAVE_ACTIVE: AtomicBool = AtomicBool::new(false);
 static SHINGLE_ASYNC_QUARANTINED: AtomicBool = AtomicBool::new(false);
 static RENDER_PPGTT_MUTATING: AtomicU32 = AtomicU32::new(0);
 
+/// Highest slot whose RT flush + post-sync QWord seqno has been observed in
+/// DRAM. Safe for UI4 scanout and per-generation SlabRing reuse without
+/// waiting for slower draws later in the same Render0 wave.
 #[inline]
 pub(crate) fn shingle_async_completed_timeline() -> u64 {
-    SHINGLE_COMPLETED_TIMELINE.load(Ordering::Acquire)
+    SHINGLE_PIXEL_RETIRED_TIMELINE.load(Ordering::Acquire)
+}
+
+/// Highest slot whose entire Render0 wave has also passed GuC saved-HEAD
+/// retirement. Required before recycling batch slots, unmapping PPGTT ranges,
+/// or finalizing deferred teardown.
+#[inline]
+pub(crate) fn shingle_async_wave_retired_timeline() -> u64 {
+    SHINGLE_WAVE_RETIRED_TIMELINE.load(Ordering::Acquire)
 }
 
 #[inline]
@@ -620,11 +632,16 @@ fn encode_shingle_async_slot(
             draw_state_gpu,
             false,
         )?;
+        // Immediate opaque write-only path: hardware alpha blending directly
+        // onto a PAT3-UC scanout target triggers a fullscreen uncached DRAM
+        // read-modify-write pass (measured ~27 ms at 1280x1440 / ~39 ms at
+        // 2560x1440). Future scene blending should target a PAT0-WB/L3 buffer
+        // with resolve, or split opaque vs translucent passes.
         let draw_probe_state = write_triangle_probe_state_unflushed(
             draw_warm,
             draw,
             draw_shader_layout,
-            TriangleBlendProbeMode::StraightAlpha,
+            TriangleBlendProbeMode::MesaZeroedState,
             BackendProbeMode::MesaLike,
             [0.0, 0.0],
         )?;
@@ -641,7 +658,7 @@ fn encode_shingle_async_slot(
             &mut draw_sec[RESIDENT_SECONDARY_ENTRY_PREFIX_DWORDS..],
             draw_warm,
             draw,
-            TriangleBlendProbeMode::StraightAlpha,
+            TriangleBlendProbeMode::MesaZeroedState,
             None,
             draw_pipeline,
             draw_shader_layout,
@@ -706,6 +723,12 @@ fn poll_shingle_wave_locked(
             return;
         }
         let hw_seqno = read_shingle_status_seqno(pool);
+        if hw_seqno != 0 {
+            // Advance per-slot pixel retirement immediately as each slot's
+            // PIPE_CONTROL flush + QWord seqno lands, even if a later slot in
+            // the same wave is still rasterizing.
+            SHINGLE_PIXEL_RETIRED_TIMELINE.fetch_max(hw_seqno, Ordering::AcqRel);
+        }
         let saved_head = read_gen12_lrc_ring_head(warm) & ring_mask;
         if hw_seqno >= wave.max_timeline && saved_head == wave.target_tail as u32 {
             let _ = crate::gpu::executor::complete_kernel_submission(wave.submission, true);
@@ -718,7 +741,8 @@ fn poll_shingle_wave_locked(
                 ring.slots[slot_idx].timeline = 0;
             }
             SHINGLE_ACTIVE_COUNT.fetch_sub(wave.slot_count as u32, Ordering::AcqRel);
-            SHINGLE_COMPLETED_TIMELINE.store(wave.max_timeline, Ordering::Release);
+            SHINGLE_PIXEL_RETIRED_TIMELINE.fetch_max(wave.max_timeline, Ordering::AcqRel);
+            SHINGLE_WAVE_RETIRED_TIMELINE.fetch_max(wave.max_timeline, Ordering::AcqRel);
             ring.active_wave = None;
             SHINGLE_WAVE_ACTIVE.store(false, Ordering::Release);
         } else if crate::chronos::monotonic_nanos().saturating_sub(wave.submitted_ns)

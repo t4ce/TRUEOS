@@ -1158,6 +1158,10 @@ struct PendingShingleSubmission {
     surface: SurfaceHandle,
     slab_buffer: BufferHandle,
     slab_generation: u8,
+    /// True once `render_timeline <= pixel_retired` has already advanced the
+    /// queue timeline and cleared the slab generation reuse gate. Surface
+    /// unmap and queue removal still wait for `wave_retired`.
+    pixel_completed: bool,
 }
 
 struct QueueRecord {
@@ -2568,7 +2572,16 @@ pub(crate) fn destroy_buffer(
     }
     {
         let record = lookup_buffer(device, buffer_handle)?;
-        if record.in_flight != 0 || record.shingle_gen_timeline.iter().any(|&t| t != 0) {
+        let queued_ref = device
+            .queues
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .flat_map(|queue| queue.shingle_pending.iter())
+            .any(|pending| pending.slab_buffer == buffer_handle);
+        if record.in_flight != 0
+            || record.shingle_gen_timeline.iter().any(|&t| t != 0)
+            || queued_ref
+        {
             return Err(VgpuError::Busy);
         }
     }
@@ -5724,7 +5737,8 @@ pub(crate) fn reconcile_shingle_completions() {
     {
         return;
     }
-    let retired = crate::intel::render::shingle_async_completed_timeline();
+    let pixel_retired = crate::intel::render::shingle_async_completed_timeline();
+    let wave_retired = crate::intel::render::shingle_async_wave_retired_timeline();
     let quarantined = crate::intel::render::shingle_async_is_quarantined();
     let physical = physical_device().filter(|device| device.ready());
     let mut detached: Vec<(usize, u32, VirtualDevice)> = Vec::new();
@@ -5755,35 +5769,55 @@ pub(crate) fn reconcile_shingle_completions() {
                 GpuVmBinding::Owned(vm) => Some(vm),
                 GpuVmBinding::Borrowed { .. } => None,
             };
+            let mut pixel_done: Vec<PendingShingleSubmission> = Vec::new();
             let mut drained: Vec<PendingShingleSubmission> = Vec::new();
             for q_slot in &mut device.queues {
                 let Some(queue) = q_slot.record.as_mut() else {
                     continue;
                 };
+                // Phase 1: per-slot pixel retirement (fast path, avoids HOL
+                // blocking fast windows behind a slower draw in the same wave).
+                for pending in &mut queue.shingle_pending {
+                    if !pending.pixel_completed && pending.render_timeline <= pixel_retired {
+                        pending.pixel_completed = true;
+                        queue.timeline.completed =
+                            queue.timeline.completed.max(pending.queue_timeline);
+                        queue.timeline.last_physical_serial = pending.release_sequence;
+                        pixel_done.push(*pending);
+                    }
+                }
+                // Phase 2: full wave retirement (exact GuC saved-HEAD proved;
+                // safe to unmap surface GPUVM and finalize teardown).
                 while let Some(front) = queue.shingle_pending.first().copied() {
-                    if front.render_timeline > retired {
+                    if front.render_timeline > wave_retired {
                         break;
                     }
                     queue.shingle_pending.remove(0);
-                    queue.timeline.completed = queue.timeline.completed.max(front.queue_timeline);
-                    queue.timeline.last_physical_serial = front.release_sequence;
+                    if !front.pixel_completed {
+                        queue.timeline.completed =
+                            queue.timeline.completed.max(front.queue_timeline);
+                        queue.timeline.last_physical_serial = front.release_sequence;
+                        pixel_done.push(front);
+                    }
                     drained.push(front);
+                }
+            }
+            for done in pixel_done {
+                if let Ok(record) = lookup_buffer_mut(device, done.slab_buffer) {
+                    let slab_gen = usize::from(done.slab_generation);
+                    if slab_gen < 2 && record.shingle_gen_timeline[slab_gen] <= pixel_retired {
+                        record.shingle_gen_timeline[slab_gen] = 0;
+                    }
                 }
             }
             for done in drained {
                 completed_count += 1;
-                if let Ok(record) = lookup_buffer_mut(device, done.slab_buffer) {
-                    let slab_gen = usize::from(done.slab_generation);
-                    if slab_gen < 2 && record.shingle_gen_timeline[slab_gen] <= retired {
-                        record.shingle_gen_timeline[slab_gen] = 0;
-                    }
-                }
                 if let Ok((s_slot, s_gen)) = decode_handle(done.surface.raw())
                     && let Some(surface_slot) = device.surfaces.get_mut(s_slot)
                     && surface_slot.generation == s_gen
                     && let Some(surface) = surface_slot.record.as_ref()
                     && surface.in_flight == 2
-                    && surface.shingle_retire_timeline <= retired
+                    && surface.shingle_retire_timeline <= wave_retired
                 {
                     let guest_gpu = surface.gpu;
                     let guest_bytes = surface.bytes;
@@ -6109,6 +6143,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             surface: surface_handle,
             slab_buffer,
             slab_generation: submit.slab_generation,
+            pixel_completed: false,
         });
         PENDING_SHINGLE_BROKER_COUNT.fetch_add(1, Ordering::AcqRel);
         TimelinePoint {
