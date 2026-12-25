@@ -153,7 +153,7 @@ python3 tools/rig-addr2line.py bld/baremetal-logs/LatestOfThree.logs
 
 The symbolizer selects the newest `tgt` kernel ELF by default. Pass
 `--profile debug` or `--profile release` when the log belongs to a different
-build.
+build. It requires `addr2line` from GNU binutils on `PATH`.
 
 The buildins belong to the kernel generation; they have no separate publishing
 step. The selected-set adapter in `tools/cloudbuild/buildins.py` reuses the

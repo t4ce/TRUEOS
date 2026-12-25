@@ -12,18 +12,28 @@ use x86_64::registers::control::{Cr0, Cr0Flags, Cr4, Cr4Flags};
 #[cfg(all(target_arch = "x86_64", target_os = "trueos"))]
 const _: () = assert!(
     cfg!(all(
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "bmi1",
+        target_feature = "bmi2",
+        target_feature = "cmpxchg16b",
+        target_feature = "f16c",
+        target_feature = "fma",
+        target_feature = "lahfsahf",
+        target_feature = "lzcnt",
+        target_feature = "movbe",
+        target_feature = "pclmulqdq",
+        target_feature = "popcnt",
         target_feature = "sha",
+        target_feature = "sse3",
         target_feature = "sse2",
         target_feature = "ssse3",
         target_feature = "sse4.1",
         target_feature = "sse4.2",
-        target_feature = "pclmulqdq",
-        target_feature = "avx",
-        target_feature = "avx2",
-        target_feature = "fma",
-        target_feature = "movbe",
+        target_feature = "xsave",
+        target_has_atomic = "128",
     )),
-    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, sha (SHA-NI), avx, avx2, fma, and movbe",
+    "TRUEOS x86_64 kernel target must statically enable x86-64-v3 plus sha and pclmulqdq, including 128-bit atomics",
 );
 
 core::arch::global_asm!(
@@ -505,33 +515,53 @@ pub fn pclmulqdq_hardware_supported() -> bool {
 pub fn verify_baseline_features() {
     let cpuid = CpuId::new();
     let features = cpuid.get_feature_info();
-    let ext = cpuid.get_extended_feature_info();
+    let extended = cpuid.get_extended_feature_info();
+    let extended_cpu = cpuid.get_extended_processor_and_feature_identifiers();
+    let sse2 = features.as_ref().is_some_and(|f| f.has_sse2());
+    let sse3 = features.as_ref().is_some_and(|f| f.has_sse3());
     let ssse3 = features.as_ref().is_some_and(|f| f.has_ssse3());
     let sse41 = features.as_ref().is_some_and(|f| f.has_sse41());
     let sse42 = features.as_ref().is_some_and(|f| f.has_sse42());
+    let popcnt = features.as_ref().is_some_and(|f| f.has_popcnt());
+    let cmpxchg16b = features.as_ref().is_some_and(|f| f.has_cmpxchg16b());
     let pclmulqdq = features.as_ref().is_some_and(|f| f.has_pclmulqdq());
     let xsave = features.as_ref().is_some_and(|f| f.has_xsave());
     let avx = features.as_ref().is_some_and(|f| f.has_avx());
+    let f16c = features.as_ref().is_some_and(|f| f.has_f16c());
     let fma = features.as_ref().is_some_and(|f| f.has_fma());
     let movbe = features.as_ref().is_some_and(|f| f.has_movbe());
-    let avx2 = ext.as_ref().is_some_and(|f| f.has_avx2());
-    let sha = ext.as_ref().is_some_and(|f| f.has_sha());
+    let bmi1 = extended.as_ref().is_some_and(|f| f.has_bmi1());
+    let bmi2 = extended.as_ref().is_some_and(|f| f.has_bmi2());
+    let avx2 = extended.as_ref().is_some_and(|f| f.has_avx2());
+    let sha = extended.as_ref().is_some_and(|f| f.has_sha());
+    let lahfsahf = extended_cpu.as_ref().is_some_and(|f| f.has_lahf_sahf());
+    let lzcnt = extended_cpu.as_ref().is_some_and(|f| f.has_lzcnt());
     let xcr0_ymm = XSAVE_AVX_ENABLED.load(Ordering::Acquire);
-    if !(ssse3
+    if !(sse2
+        && sse3
+        && ssse3
         && sse41
         && sse42
+        && popcnt
+        && cmpxchg16b
         && pclmulqdq
         && xsave
         && avx
+        && f16c
         && avx2
         && fma
         && movbe
+        && bmi1
+        && bmi2
+        && lzcnt
+        && lahfsahf
         && sha
         && xcr0_ymm)
     {
         panic!(
-            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} xsave={} avx={} avx2={} fma={} movbe={} sha={} xcr0_ymm={}",
-            ssse3, sse41, sse42, pclmulqdq, xsave, avx, avx2, fma, movbe, sha, xcr0_ymm
+            "CPU missing required x86-64-v3 baseline for TRUEOS kernel: sse2={} sse3={} ssse3={} sse4.1={} sse4.2={} popcnt={} cmpxchg16b={} pclmulqdq={} xsave={} avx={} f16c={} avx2={} fma={} movbe={} bmi1={} bmi2={} lzcnt={} lahf_sahf={} sha={} xcr0_ymm={}",
+            sse2, sse3, ssse3, sse41, sse42, popcnt, cmpxchg16b, pclmulqdq, xsave, avx,
+            f16c, avx2, fma, movbe, bmi1, bmi2, lzcnt, lahfsahf, sha, xcr0_ymm
         );
     }
 }
