@@ -2,8 +2,12 @@
 //! `release`) in dedicated guest PML4 slot 507.
 //!
 //! Modeled after `thread_stack.rs`:
-//! - Both intermediate page tables and committed data pages come from the
+//! - Both intermediate page tables and committed data chunks come from the
 //!   VM's private, already EPT-admitted heap.
+//! - Each `commit` requests one contiguous heap chunk first (1 `AllocTag` and
+//!   1 heap-lock acquisition per commit, avoiding the ~2x per-page `AllocTag`
+//!   alignment overhead) and falls back to 4 KiB chunks only if contiguous
+//!   allocation fails.
 //! - Table backing is tracked in physical-address order for checked O(log n)
 //!   walks, so a guest root never traverses host pages or another VM's memory.
 //! - Virtual address ranges are retired monotonically per VM incarnation.
@@ -68,9 +72,47 @@ impl Drop for OwnedPage {
     }
 }
 
-struct CommittedPage {
+struct OwnedChunk {
+    pointer: usize,
+    physical: u64,
+}
+
+impl OwnedChunk {
+    fn allocate(vm: u8, len: usize) -> Result<Self, &'static str> {
+        let layout = core::alloc::Layout::from_size_align(len, PAGE_SIZE_4K)
+            .map_err(|_| "guest vmem chunk layout")?;
+        let pointer = unsafe { crate::allocators::alloc_raw_hv_guest(vm, layout) };
+        if pointer.is_null() {
+            return Err("guest vmem chunk allocation");
+        }
+        let prepared = (|| {
+            let physical =
+                crate::phys::virt_to_phys_checked(pointer).ok_or("guest vmem chunk pa")?;
+            validate_heap_span(vm, physical, len)?;
+            unsafe { core::ptr::write_bytes(pointer, 0, len) };
+            Ok(Self {
+                pointer: pointer as usize,
+                physical,
+            })
+        })();
+        if prepared.is_err() {
+            unsafe { crate::allocators::dealloc_raw(pointer) };
+        }
+        prepared
+    }
+}
+
+impl Drop for OwnedChunk {
+    fn drop(&mut self) {
+        unsafe { crate::allocators::dealloc_raw(self.pointer as *mut u8) };
+    }
+}
+
+struct CommittedChunk {
     va: u64,
-    page: OwnedPage,
+    len: usize,
+    chunk: OwnedChunk,
+    live_pages: usize,
 }
 
 #[derive(Copy, Clone)]
@@ -85,7 +127,14 @@ struct GuestVmemState {
     root_entry: u64,
     table_pages: Vec<OwnedPage>,
     reservations: Vec<Reservation>,
-    data_pages: Vec<CommittedPage>,
+    data_chunks: Vec<CommittedChunk>,
+    reserve_ops: u64,
+    commit_ops: u64,
+    decommit_ops: u64,
+    release_ops: u64,
+    reserved_bytes: u64,
+    committed_pages: u64,
+    peak_committed_pages: u64,
 }
 
 impl GuestVmemState {
@@ -96,8 +145,25 @@ impl GuestVmemState {
             root_entry: 0,
             table_pages: Vec::new(),
             reservations: Vec::new(),
-            data_pages: Vec::new(),
+            data_chunks: Vec::new(),
+            reserve_ops: 0,
+            commit_ops: 0,
+            decommit_ops: 0,
+            release_ops: 0,
+            reserved_bytes: 0,
+            committed_pages: 0,
+            peak_committed_pages: 0,
         }
+    }
+
+    fn reset_counters(&mut self) {
+        self.reserve_ops = 0;
+        self.commit_ops = 0;
+        self.decommit_ops = 0;
+        self.release_ops = 0;
+        self.reserved_bytes = 0;
+        self.committed_pages = 0;
+        self.peak_committed_pages = 0;
     }
 
     fn for_generation(&mut self, generation: u64) -> Result<(), &'static str> {
@@ -273,6 +339,8 @@ pub(crate) fn reserve_for_vm(vm: u8, size: usize) -> Result<u64, &'static str> {
         let base = state.next_va;
         state.next_va = end;
         state.reservations.push(Reservation { base, len: aligned });
+        state.reserve_ops = state.reserve_ops.saturating_add(1);
+        state.reserved_bytes = state.reserved_bytes.saturating_add(aligned as u64);
         Ok(base)
     });
     if let Err(reason) = result {
@@ -282,8 +350,9 @@ pub(crate) fn reserve_for_vm(vm: u8, size: usize) -> Result<u64, &'static str> {
 }
 
 /// Back `[va, va + align_up(size))` inside an active reservation with zeroed
-/// 4 KiB pages from the VM's private heap. Fails cleanly on double-commit or
-/// allocation failure without leaving partial mappings behind.
+/// memory from the VM's private heap. Uses one contiguous heap chunk when
+/// possible (avoiding per-page `AllocTag` overhead) and falls back to 4 KiB
+/// chunks on fragmentation.
 pub(crate) fn commit_for_vm(vm: u8, va: u64, size: usize) -> Result<(), &'static str> {
     if size == 0 {
         return Ok(());
@@ -296,10 +365,7 @@ pub(crate) fn commit_for_vm(vm: u8, va: u64, size: usize) -> Result<(), &'static
         leaves
             .try_reserve_exact(page_count)
             .map_err(|_| "guest vmem leaf scratch allocation")?;
-        let mut pages = Vec::<CommittedPage>::new();
-        pages
-            .try_reserve_exact(page_count)
-            .map_err(|_| "guest vmem backing scratch allocation")?;
+        let mut new_chunks = Vec::<CommittedChunk>::new();
 
         crate::pci::mmio::with_page_table_lock(|| {
             let guest = guest_tables_ptr_for_vm(vm)?;
@@ -310,19 +376,17 @@ pub(crate) fn commit_for_vm(vm: u8, va: u64, size: usize) -> Result<(), &'static
                 return Err("guest vmem unreserved commit");
             }
             let end_va = va + aligned as u64;
-            let start_idx = state.data_pages.partition_point(|p| p.va < va);
-            if start_idx < state.data_pages.len() && state.data_pages[start_idx].va < end_va {
+            let insert_idx = state
+                .data_chunks
+                .partition_point(|c| c.va.saturating_add(c.len as u64) <= va);
+            if insert_idx < state.data_chunks.len() && state.data_chunks[insert_idx].va < end_va {
                 return Err("guest vmem already committed");
             }
-            state
-                .data_pages
-                .try_reserve(page_count)
-                .map_err(|_| "guest vmem page registry allocation")?;
             unsafe {
                 state.check_root(root)?;
             }
             // Provision intermediate tables and verify every leaf is absent
-            // before allocating or publishing any data frame.
+            // before allocating or publishing any data chunk.
             for i in 0..page_count {
                 let page_va = va + i as u64 * PAGE_SIZE_4K as u64;
                 let entry = unsafe { leaf(vm, root, page_va, &mut state, true)? }.unwrap();
@@ -331,24 +395,67 @@ pub(crate) fn commit_for_vm(vm: u8, va: u64, size: usize) -> Result<(), &'static
                 }
                 leaves.push(entry);
             }
-            for i in 0..page_count {
-                let page_va = va + i as u64 * PAGE_SIZE_4K as u64;
-                let page = OwnedPage::allocate(vm)?;
-                pages.push(CommittedPage { va: page_va, page });
-            }
-            // Publish all leaf PTEs now that every fallible step succeeded.
-            for (entry, committed) in leaves.into_iter().zip(pages.iter()) {
-                unsafe {
-                    core::ptr::write_volatile(
-                        entry,
-                        committed.page.physical
-                            | PT_ENTRY_PRESENT
-                            | PT_ENTRY_WRITABLE
-                            | PT_ENTRY_NO_EXECUTE,
-                    );
+
+            // Fast path: one contiguous heap chunk per commit (1 AllocTag).
+            if let Ok(chunk) = OwnedChunk::allocate(vm, aligned) {
+                state
+                    .data_chunks
+                    .try_reserve(1)
+                    .map_err(|_| "guest vmem chunk registry allocation")?;
+                let base_phys = chunk.physical;
+                for (i, entry) in leaves.into_iter().enumerate() {
+                    let phys = base_phys + i as u64 * PAGE_SIZE_4K as u64;
+                    unsafe {
+                        core::ptr::write_volatile(
+                            entry,
+                            phys | PT_ENTRY_PRESENT | PT_ENTRY_WRITABLE | PT_ENTRY_NO_EXECUTE,
+                        );
+                    }
+                }
+                new_chunks.push(CommittedChunk {
+                    va,
+                    len: aligned,
+                    chunk,
+                    live_pages: page_count,
+                });
+            } else {
+                // Fallback: page-by-page 4 KiB chunks under fragmentation.
+                new_chunks
+                    .try_reserve_exact(page_count)
+                    .map_err(|_| "guest vmem fallback scratch allocation")?;
+                state
+                    .data_chunks
+                    .try_reserve(page_count)
+                    .map_err(|_| "guest vmem chunk registry allocation")?;
+                for i in 0..page_count {
+                    let page_va = va + i as u64 * PAGE_SIZE_4K as u64;
+                    let chunk = OwnedChunk::allocate(vm, PAGE_SIZE_4K)?;
+                    new_chunks.push(CommittedChunk {
+                        va: page_va,
+                        len: PAGE_SIZE_4K,
+                        chunk,
+                        live_pages: 1,
+                    });
+                }
+                for (entry, committed) in leaves.into_iter().zip(new_chunks.iter()) {
+                    unsafe {
+                        core::ptr::write_volatile(
+                            entry,
+                            committed.chunk.physical
+                                | PT_ENTRY_PRESENT
+                                | PT_ENTRY_WRITABLE
+                                | PT_ENTRY_NO_EXECUTE,
+                        );
+                    }
                 }
             }
-            state.data_pages.splice(start_idx..start_idx, pages);
+
+            state.data_chunks.splice(insert_idx..insert_idx, new_chunks);
+            state.commit_ops = state.commit_ops.saturating_add(1);
+            state.committed_pages = state.committed_pages.saturating_add(page_count as u64);
+            if state.committed_pages > state.peak_committed_pages {
+                state.peak_committed_pages = state.committed_pages;
+            }
             Ok(())
         })
     });
@@ -360,7 +467,7 @@ pub(crate) fn commit_for_vm(vm: u8, va: u64, size: usize) -> Result<(), &'static
 
 /// Unmap committed pages in `[va, va + aligned)`, invoke `on_unmapped` before
 /// freeing any backing (for VPID invalidation when called from `vmcall`), and
-/// return the number of released pages.
+/// return the number of unmapped pages.
 fn unmap_range_for_vm(
     vm: u8,
     va: u64,
@@ -369,7 +476,7 @@ fn unmap_range_for_vm(
     on_unmapped: impl FnOnce() -> Result<(), &'static str>,
 ) -> Result<usize, &'static str> {
     let generation = crate::hv::vm_run_generation(vm).ok_or("guest vmem VM")?;
-    let retired = crate::pci::mmio::with_page_table_lock(|| {
+    let (freed_pages, retired) = crate::pci::mmio::with_page_table_lock(|| {
         let guest = guest_tables_ptr_for_vm(vm)?;
         let root = unsafe { core::ptr::addr_of_mut!((*guest).pml4.0) };
         let mut state = STATES.get(vm as usize).ok_or("guest vmem VM")?.lock();
@@ -391,44 +498,85 @@ fn unmap_range_for_vm(
         unsafe {
             state.check_root(root)?;
         }
+
         let end_va = va + aligned as u64;
-        let lo = state.data_pages.partition_point(|p| p.va < va);
-        let hi = state.data_pages.partition_point(|p| p.va < end_va);
+        let lo = state
+            .data_chunks
+            .partition_point(|c| c.va.saturating_add(c.len as u64) <= va);
+        let hi = state.data_chunks.partition_point(|c| c.va < end_va);
+
+        // Verify ownership of every present leaf before clearing anything.
         for idx in lo..hi {
-            let (page_va, page_phys) = {
-                let committed = &state.data_pages[idx];
-                (committed.va, committed.page.physical)
+            let (c_va, c_len, c_phys) = {
+                let c = &state.data_chunks[idx];
+                (c.va, c.len, c.chunk.physical)
             };
-            let entry = unsafe { leaf(vm, root, page_va, &mut state, false)? }
-                .ok_or("guest vmem leaf absent")?;
-            let value = unsafe { core::ptr::read_volatile(entry) };
-            if value & PT_ENTRY_PRESENT == 0 || value & ADDRESS != page_phys {
-                return Err("guest vmem leaf ownership");
+            let ov_lo = va.max(c_va);
+            let ov_hi = end_va.min(c_va + c_len as u64);
+            let mut page_va = ov_lo;
+            while page_va < ov_hi {
+                let expected = c_phys + (page_va - c_va);
+                if let Some(entry) = unsafe { leaf(vm, root, page_va, &mut state, false)? } {
+                    let value = unsafe { core::ptr::read_volatile(entry) };
+                    if value & PT_ENTRY_PRESENT != 0 && value & ADDRESS != expected {
+                        return Err("guest vmem leaf ownership");
+                    }
+                }
+                page_va += PAGE_SIZE_4K as u64;
             }
         }
-        for idx in lo..hi {
-            let page_va = state.data_pages[idx].va;
-            let entry = unsafe { leaf(vm, root, page_va, &mut state, false)? }.unwrap();
-            unsafe { core::ptr::write_volatile(entry, 0) };
+
+        // Clear all present leaves in the overlap and track remaining live pages.
+        let mut cleared_total = 0usize;
+        let mut retired = Vec::<OwnedChunk>::new();
+        for idx in (lo..hi).rev() {
+            let (c_va, c_len) = {
+                let c = &state.data_chunks[idx];
+                (c.va, c.len)
+            };
+            let ov_lo = va.max(c_va);
+            let ov_hi = end_va.min(c_va + c_len as u64);
+            let mut cleared_here = 0usize;
+            let mut page_va = ov_lo;
+            while page_va < ov_hi {
+                if let Some(entry) = unsafe { leaf(vm, root, page_va, &mut state, false)? } {
+                    let value = unsafe { core::ptr::read_volatile(entry) };
+                    if value & PT_ENTRY_PRESENT != 0 {
+                        unsafe { core::ptr::write_volatile(entry, 0) };
+                        cleared_here += 1;
+                    }
+                }
+                page_va += PAGE_SIZE_4K as u64;
+            }
+            cleared_total += cleared_here;
+            let c = &mut state.data_chunks[idx];
+            c.live_pages = c.live_pages.saturating_sub(cleared_here);
+            if c.live_pages == 0 {
+                let removed = state.data_chunks.remove(idx);
+                retired.push(removed.chunk);
+            }
         }
-        let drained: Vec<CommittedPage> = state.data_pages.drain(lo..hi).collect();
+
         if let Some(idx) = exact_idx {
             state.reservations.swap_remove(idx);
+            state.release_ops = state.release_ops.saturating_add(1);
+        } else {
+            state.decommit_ops = state.decommit_ops.saturating_add(1);
         }
-        Ok(drained)
+        state.committed_pages = state.committed_pages.saturating_sub(cleared_total as u64);
+        Ok((cleared_total, retired))
     })?;
 
-    let freed = retired.len();
-    if freed != 0 {
+    if freed_pages != 0 {
         if let Err(err) = on_unmapped() {
-            // Never recycle backing frames if guest TLB/VPID invalidation
-            // failed and a stale translation could still reference them.
+            // Never recycle backing memory if guest TLB/VPID invalidation
+            // failed and a stale translation could still reference it.
             core::mem::forget(retired);
             return Err(err);
         }
     }
     drop(retired);
-    Ok(freed)
+    Ok(freed_pages)
 }
 
 /// Decommit committed pages in `[va, va + align_up(size))` inside an active
@@ -503,17 +651,27 @@ pub(super) unsafe fn restore_root_for_vm(
 /// The VM must be offline, admission closed, and all execution owners retired.
 pub(crate) unsafe fn release_guest_vmem_for_vm(vm: u8) -> Result<(), &'static str> {
     crate::allocators::with_host_alloc_domain_strong(|| {
-        let (retired_data, retired_tables, retired_reservations) =
+        let (summary, retired_data, retired_tables, retired_reservations) =
             crate::pci::mmio::with_page_table_lock(|| {
                 let mut state = STATES.get(vm as usize).ok_or("guest vmem VM")?.lock();
+                let summary = (
+                    state.reserve_ops,
+                    state.commit_ops,
+                    state.decommit_ops,
+                    state.release_ops,
+                    state.reserved_bytes,
+                    state.peak_committed_pages,
+                    state.table_pages.len(),
+                );
                 if state.table_pages.is_empty()
-                    && state.data_pages.is_empty()
+                    && state.data_chunks.is_empty()
                     && state.reservations.is_empty()
                 {
                     state.root_entry = 0;
                     state.generation = 0;
                     state.next_va = GUEST_VMEM_BASE;
-                    return Ok((Vec::new(), Vec::new(), Vec::new()));
+                    state.reset_counters();
+                    return Ok((summary, Vec::new(), Vec::new(), Vec::new()));
                 }
                 if !state.table_pages.is_empty() {
                     state.table_page(state.root_entry & ADDRESS)?;
@@ -530,12 +688,30 @@ pub(crate) unsafe fn release_guest_vmem_for_vm(vm: u8) -> Result<(), &'static st
                 state.root_entry = 0;
                 state.generation = 0;
                 state.next_va = GUEST_VMEM_BASE;
+                state.reset_counters();
                 Ok((
-                    core::mem::take(&mut state.data_pages),
+                    summary,
+                    core::mem::take(&mut state.data_chunks),
                     core::mem::take(&mut state.table_pages),
                     core::mem::take(&mut state.reservations),
                 ))
             })?;
+        let (reserve_ops, commit_ops, decommit_ops, release_ops, reserved_bytes, peak_pages, table_pages) =
+            summary;
+        if reserve_ops > 0 {
+            crate::log_info!(
+                target: "blueprint";
+                "guest-vmem-summary vm={} reserve={} commit={} decommit={} release={} reserved_mib={} peak_committed_mib={} table_pages={}\n",
+                vm,
+                reserve_ops,
+                commit_ops,
+                decommit_ops,
+                release_ops,
+                reserved_bytes / (1024 * 1024),
+                (peak_pages * PAGE_SIZE_4K as u64) / (1024 * 1024),
+                table_pages
+            );
+        }
         drop(retired_data);
         drop(retired_tables);
         drop(retired_reservations);

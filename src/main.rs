@@ -169,6 +169,7 @@ pub extern "C" fn kmain() -> ! {
         crate::log_os::flags::SHELL2_RENDER_DIAG_PROFILE_ENABLED as u8,
     );
     exceptions::init();
+    cpu::verify_baseline_features();
     if crate::log_os::flags::BOOT_INFO_LOGS {
         crate::log!("long_mode_active: {}\n", cpu::long_mode_active());
     }
@@ -269,12 +270,16 @@ pub extern "C" fn kmain() -> ! {
         if simd.avx2_fma_ready { "yes" } else { "no" },
         simd.avx2_fma_reason.as_str()
     );
-    let sse42 = crate::r::pat::sse42_available();
     crate::log_info!(
         target: "boot";
-        "cpu-string-search: sse4.2={} pcmpestri={} fallback=memmem\n",
-        if sse42 { "yes" } else { "no" },
-        if sse42 { "enabled" } else { "disabled" }
+        "cpu-string-search: sse4.2=static-required pcmpestri={} hw-cpuid={} dispatch=eliminated\n",
+        if crate::r::pat::sse42_available() { "direct" } else { "disabled" },
+        if cpu::sse42_hardware_supported() { "yes" } else { "no" }
+    );
+    crate::log_info!(
+        target: "boot";
+        "cpu-sha: sha-ni=static-required hw-cpuid={} fallback=eliminated\n",
+        if cpu::sha_ni_hardware_supported() { "yes" } else { "no" }
     );
     if live_update::warm_boot_active() {
         live_update::release_warm_aps();

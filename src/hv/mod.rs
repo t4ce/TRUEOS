@@ -3163,6 +3163,10 @@ fn blueprint_memory_profile_for_image(
         profile.heap_recommended_mib = profile.heap_recommended_mib.max(image.heap_recommended_mib);
         profile.heap_upper_mib = profile.heap_upper_mib.max(image.heap_upper_mib);
     }
+    if import_name_has(imports, "sys_vmem_reserve") {
+        profile.heap_recommended_mib = profile.heap_recommended_mib.max(512);
+        profile.heap_upper_mib = profile.heap_upper_mib.max(512);
+    }
     profile
 }
 

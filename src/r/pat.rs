@@ -1,7 +1,10 @@
+#[cfg(not(target_feature = "sse4.2"))]
 use core::sync::atomic::{AtomicU8, Ordering};
 use memchr::{memchr, memmem};
+#[cfg(not(target_feature = "sse4.2"))]
 use raw_cpuid::CpuId;
 
+#[cfg(not(target_feature = "sse4.2"))]
 static SSE42_SUPPORTED: AtomicU8 = AtomicU8::new(0);
 
 /// Lightweight string search primitive mirroring a subset of `std::str::pattern`.
@@ -27,11 +30,17 @@ pub fn find_str(haystack: &str, needle: &str) -> Option<usize> {
         return Some(0);
     }
 
-    if let Some(idx) = find_str_sse42(haystack, needle) {
-        return Some(idx);
+    let hay = haystack.as_bytes();
+    let ndl = needle.as_bytes();
+    if hay.len() < ndl.len() {
+        return None;
     }
 
-    memmem::find(haystack.as_bytes(), needle.as_bytes())
+    if (2..=8).contains(&ndl.len()) && sse42_supported() {
+        return unsafe { find_bytes_sse42(hay, ndl) };
+    }
+
+    memmem::find(hay, ndl)
 }
 
 #[inline]
@@ -39,17 +48,13 @@ pub fn sse42_available() -> bool {
     sse42_supported()
 }
 
-#[inline]
-fn find_str_sse42(haystack: &str, needle: &str) -> Option<usize> {
-    let haystack = haystack.as_bytes();
-    let needle = needle.as_bytes();
-    if !(2..=8).contains(&needle.len()) || haystack.len() < needle.len() || !sse42_supported() {
-        return None;
-    }
-
-    unsafe { find_bytes_sse42(haystack, needle) }
+#[cfg(target_feature = "sse4.2")]
+#[inline(always)]
+fn sse42_supported() -> bool {
+    true
 }
 
+#[cfg(not(target_feature = "sse4.2"))]
 #[inline]
 fn sse42_supported() -> bool {
     match SSE42_SUPPORTED.load(Ordering::Acquire) {
@@ -66,7 +71,7 @@ fn sse42_supported() -> bool {
     }
 }
 
-#[target_feature(enable = "sse4.2")]
+#[cfg_attr(not(target_feature = "sse4.2"), target_feature(enable = "sse4.2"))]
 unsafe fn find_bytes_sse42(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     use core::arch::x86_64::{
         __m128i, _SIDD_CMP_EQUAL_ORDERED, _mm_cmpestri, _mm_loadu_si128, _mm_setzero_si128,

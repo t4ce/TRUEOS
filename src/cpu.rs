@@ -9,6 +9,18 @@ use raw_cpuid::CpuId;
 use trueos_executor::Spawner;
 use x86_64::registers::control::{Cr0, Cr0Flags, Cr4, Cr4Flags};
 
+#[cfg(all(target_arch = "x86_64", target_os = "trueos"))]
+const _: () = assert!(
+    cfg!(all(
+        target_feature = "sha",
+        target_feature = "sse2",
+        target_feature = "ssse3",
+        target_feature = "sse4.1",
+        target_feature = "sse4.2",
+    )),
+    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, and sha (SHA-NI)",
+);
+
 
 #[repr(C, align(64))]
 struct CpuProfileRecord {
@@ -415,6 +427,39 @@ pub unsafe fn enable_sse() {
         mxcsr_ptr = in(reg) &mxcsr,
         options(nostack, preserves_flags, readonly),
     );
+}
+
+pub fn sha_ni_hardware_supported() -> bool {
+    let cpuid = CpuId::new();
+    let Some(features) = cpuid.get_feature_info() else {
+        return false;
+    };
+    let Some(ext) = cpuid.get_extended_feature_info() else {
+        return false;
+    };
+    features.has_ssse3() && features.has_sse41() && ext.has_sha()
+}
+
+pub fn sse42_hardware_supported() -> bool {
+    CpuId::new()
+        .get_feature_info()
+        .is_some_and(|features| features.has_sse42())
+}
+
+pub fn verify_baseline_features() {
+    let cpuid = CpuId::new();
+    let features = cpuid.get_feature_info();
+    let ext = cpuid.get_extended_feature_info();
+    let ssse3 = features.as_ref().is_some_and(|f| f.has_ssse3());
+    let sse41 = features.as_ref().is_some_and(|f| f.has_sse41());
+    let sse42 = features.as_ref().is_some_and(|f| f.has_sse42());
+    let sha = ext.is_some_and(|f| f.has_sha());
+    if !(ssse3 && sse41 && sse42 && sha) {
+        panic!(
+            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} sha={}",
+            ssse3, sse41, sse42, sha
+        );
+    }
 }
 
 pub fn simd_status() -> SimdStatus {
