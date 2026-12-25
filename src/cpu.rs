@@ -17,8 +17,9 @@ const _: () = assert!(
         target_feature = "ssse3",
         target_feature = "sse4.1",
         target_feature = "sse4.2",
+        target_feature = "pclmulqdq",
     )),
-    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, and sha (SHA-NI)",
+    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, and sha (SHA-NI)",
 );
 
 
@@ -446,6 +447,12 @@ pub fn sse42_hardware_supported() -> bool {
         .is_some_and(|features| features.has_sse42())
 }
 
+pub fn pclmulqdq_hardware_supported() -> bool {
+    CpuId::new()
+        .get_feature_info()
+        .is_some_and(|features| features.has_pclmulqdq())
+}
+
 pub fn verify_baseline_features() {
     let cpuid = CpuId::new();
     let features = cpuid.get_feature_info();
@@ -453,11 +460,12 @@ pub fn verify_baseline_features() {
     let ssse3 = features.as_ref().is_some_and(|f| f.has_ssse3());
     let sse41 = features.as_ref().is_some_and(|f| f.has_sse41());
     let sse42 = features.as_ref().is_some_and(|f| f.has_sse42());
+    let pclmulqdq = features.as_ref().is_some_and(|f| f.has_pclmulqdq());
     let sha = ext.is_some_and(|f| f.has_sha());
-    if !(ssse3 && sse41 && sse42 && sha) {
+    if !(ssse3 && sse41 && sse42 && pclmulqdq && sha) {
         panic!(
-            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} sha={}",
-            ssse3, sse41, sse42, sha
+            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} sha={}",
+            ssse3, sse41, sse42, pclmulqdq, sha
         );
     }
 }

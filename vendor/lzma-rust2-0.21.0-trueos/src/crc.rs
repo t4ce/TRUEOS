@@ -1,54 +1,26 @@
-const CRC32_POLY: u32 = 0xEDB88320;
-
-const fn make_crc32_table() -> [u32; 256] {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = i as u32;
-        let mut j = 0;
-        while j < 8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ CRC32_POLY;
-            } else {
-                crc >>= 1;
-            }
-            j += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-}
-
-const CRC32_TABLE: [u32; 256] = make_crc32_table();
-
-/// CRC_32_ISO_HDLC
-#[derive(Clone, Copy)]
-#[repr(transparent)]
+/// CRC_32_ISO_HDLC backed by the shared hardware-accelerated `crc32fast`.
+#[derive(Clone)]
 pub(crate) struct Crc32 {
-    state: u32,
+    hasher: crc32fast::Hasher,
 }
 
 impl Crc32 {
     pub(crate) fn new() -> Self {
-        Self { state: 0xFFFFFFFF }
-    }
-
-    pub(crate) fn update(&mut self, data: &[u8]) {
-        for &byte in data {
-            let index = ((self.state ^ (byte as u32)) & 0xFF) as usize;
-            self.state = (self.state >> 8) ^ CRC32_TABLE[index];
+        Self {
+            hasher: crc32fast::Hasher::new(),
         }
     }
 
+    pub(crate) fn update(&mut self, data: &[u8]) {
+        self.hasher.update(data);
+    }
+
     pub(crate) fn finalize(self) -> u32 {
-        self.state ^ 0xFFFFFFFF
+        self.hasher.finalize()
     }
 
     pub(crate) fn checksum(data: &[u8]) -> u32 {
-        let mut crc = Self::new();
-        crc.update(data);
-        crc.finalize()
+        crc32fast::hash(data)
     }
 }
 

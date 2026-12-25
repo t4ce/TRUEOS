@@ -361,17 +361,10 @@ fn validate_replay_plan(
     Ok(DrawIndexedIndirectArgs::from_render_ir(replay_draw))
 }
 
-/// Table-free IEEE CRC32 keeps the no-std replay/IR binding self-contained.
+/// IEEE CRC-32 via the shared hardware-accelerated `crc32fast` crate.
+#[inline]
 fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            let mask = 0u32.wrapping_sub(crc & 1);
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
+    crc32fast::hash(bytes)
 }
 
 fn validate_contract(program: &Program<'_>) -> Result<(), Error> {

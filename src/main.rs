@@ -281,6 +281,11 @@ pub extern "C" fn kmain() -> ! {
         "cpu-sha: sha-ni=static-required hw-cpuid={} fallback=eliminated\n",
         if cpu::sha_ni_hardware_supported() { "yes" } else { "no" }
     );
+    crate::log_info!(
+        target: "boot";
+        "cpu-crc-ghash: pclmulqdq=static-required hw-cpuid={} crc32fast=direct polyval=direct\n",
+        if cpu::pclmulqdq_hardware_supported() { "yes" } else { "no" }
+    );
     if live_update::warm_boot_active() {
         live_update::release_warm_aps();
     } else {

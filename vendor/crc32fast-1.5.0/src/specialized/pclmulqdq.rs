@@ -11,7 +11,14 @@
 use core::arch::x86 as arch;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64 as arch;
-#[cfg(feature = "std")]
+#[cfg(all(
+    feature = "std",
+    not(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    ))
+))]
 use std::is_x86_feature_detected;
 
 #[derive(Clone)]
@@ -20,7 +27,24 @@ pub struct State {
 }
 
 impl State {
-    #[cfg(not(feature = "std"))]
+    #[cfg(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    ))]
+    #[inline(always)]
+    pub fn new(state: u32) -> Option<Self> {
+        Some(Self { state })
+    }
+
+    #[cfg(not(any(
+        feature = "std",
+        all(
+            target_feature = "pclmulqdq",
+            target_feature = "sse2",
+            target_feature = "sse4.1"
+        )
+    )))]
     pub fn new(state: u32) -> Option<Self> {
         if current_cpu_supports_pclmulqdq() {
             Some(Self { state })
@@ -29,7 +53,14 @@ impl State {
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(all(
+        feature = "std",
+        not(all(
+            target_feature = "pclmulqdq",
+            target_feature = "sse2",
+            target_feature = "sse4.1"
+        ))
+    ))]
     pub fn new(state: u32) -> Option<Self> {
         if is_x86_feature_detected!("pclmulqdq")
             && is_x86_feature_detected!("sse2")
@@ -43,6 +74,22 @@ impl State {
         }
     }
 
+    #[cfg(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    ))]
+    #[inline(always)]
+    pub fn update(&mut self, buf: &[u8]) {
+        // SAFETY: All required target features are statically enabled at compile time.
+        self.state = unsafe { calculate(self.state, buf) }
+    }
+
+    #[cfg(not(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )))]
     pub fn update(&mut self, buf: &[u8]) {
         #[cfg(not(feature = "std"))]
         if !current_cpu_supports_pclmulqdq() {
@@ -72,7 +119,14 @@ impl State {
     }
 }
 
-#[cfg(not(feature = "std"))]
+#[cfg(not(any(
+    feature = "std",
+    all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )
+)))]
 fn current_cpu_supports_pclmulqdq() -> bool {
     // CPUID is architectural on x86_64 and is the least-privileged feature
     // query available to the kernel. Query leaf 0 first so the x86 build also
@@ -86,7 +140,14 @@ fn current_cpu_supports_pclmulqdq() -> bool {
     pclmulqdq_supported(maximum_leaf, leaf_1.edx, leaf_1.ecx)
 }
 
-#[cfg(not(feature = "std"))]
+#[cfg(not(any(
+    feature = "std",
+    all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )
+)))]
 const fn pclmulqdq_supported(maximum_leaf: u32, leaf_1_edx: u32, leaf_1_ecx: u32) -> bool {
     const PCLMULQDQ: u32 = 1 << 1;
     const SSE2: u32 = 1 << 26;
@@ -106,7 +167,14 @@ const K5: i64 = 0x163cd6124;
 const P_X: i64 = 0x1DB710641;
 const U_PRIME: i64 = 0x1F7011641;
 
-#[target_feature(enable = "pclmulqdq", enable = "sse2", enable = "sse4.1")]
+#[cfg_attr(
+    not(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )),
+    target_feature(enable = "pclmulqdq", enable = "sse2", enable = "sse4.1")
+)]
 unsafe fn calculate(crc: u32, mut data: &[u8]) -> u32 { unsafe {
     // In theory we can accelerate smaller chunks too, but for now just rely on
     // the fallback implementation as it's too much hassle and doesn't seem too
@@ -218,14 +286,25 @@ unsafe fn get(a: &mut &[u8]) -> arch::__m128i { unsafe {
 
 #[cfg(all(test, not(feature = "std")))]
 mod tests {
-    use super::{State, pclmulqdq_supported};
+    use super::State;
+    #[cfg(not(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )))]
+    use super::pclmulqdq_supported;
 
-    const SSE2: u32 = 1 << 26;
-    const PCLMULQDQ: u32 = 1 << 1;
-    const SSE4_1: u32 = 1 << 19;
-
+    #[cfg(not(all(
+        target_feature = "pclmulqdq",
+        target_feature = "sse2",
+        target_feature = "sse4.1"
+    )))]
     #[test]
     fn cpuid_gate_requires_leaf_one_and_all_instruction_features() {
+        const SSE2: u32 = 1 << 26;
+        const PCLMULQDQ: u32 = 1 << 1;
+        const SSE4_1: u32 = 1 << 19;
+
         assert!(!pclmulqdq_supported(0, SSE2, PCLMULQDQ | SSE4_1));
         assert!(!pclmulqdq_supported(1, 0, PCLMULQDQ | SSE4_1));
         assert!(!pclmulqdq_supported(1, SSE2, PCLMULQDQ));

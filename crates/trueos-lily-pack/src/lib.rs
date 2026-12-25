@@ -86,32 +86,9 @@ impl DecodedPack {
     }
 }
 
-const fn crc_table() -> [u32; 256] {
-    let mut table = [0; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut j = 0;
-        while j < 8 {
-            c = if c & 1 != 0 {
-                0xedb88320 ^ (c >> 1)
-            } else {
-                c >> 1
-            };
-            j += 1;
-        }
-        table[i] = c;
-        i += 1;
-    }
-    table
-}
-const CRC_TABLE: [u32; 256] = crc_table();
+#[inline]
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &v in data {
-        crc = (crc >> 8) ^ CRC_TABLE[((crc ^ (v as u32)) & 255) as usize];
-    }
-    !crc
+    crc32fast::hash(data)
 }
 struct Reader<'a> {
     data: &'a [u8],
