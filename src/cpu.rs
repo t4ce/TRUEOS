@@ -21,8 +21,9 @@ const _: () = assert!(
         target_feature = "avx",
         target_feature = "avx2",
         target_feature = "fma",
+        target_feature = "movbe",
     )),
-    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, sha (SHA-NI), avx, avx2, and fma",
+    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, sha (SHA-NI), avx, avx2, fma, and movbe",
 );
 
 core::arch::global_asm!(
@@ -512,13 +513,25 @@ pub fn verify_baseline_features() {
     let xsave = features.as_ref().is_some_and(|f| f.has_xsave());
     let avx = features.as_ref().is_some_and(|f| f.has_avx());
     let fma = features.as_ref().is_some_and(|f| f.has_fma());
+    let movbe = features.as_ref().is_some_and(|f| f.has_movbe());
     let avx2 = ext.as_ref().is_some_and(|f| f.has_avx2());
     let sha = ext.as_ref().is_some_and(|f| f.has_sha());
     let xcr0_ymm = XSAVE_AVX_ENABLED.load(Ordering::Acquire);
-    if !(ssse3 && sse41 && sse42 && pclmulqdq && xsave && avx && avx2 && fma && sha && xcr0_ymm) {
+    if !(ssse3
+        && sse41
+        && sse42
+        && pclmulqdq
+        && xsave
+        && avx
+        && avx2
+        && fma
+        && movbe
+        && sha
+        && xcr0_ymm)
+    {
         panic!(
-            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} xsave={} avx={} avx2={} fma={} sha={} xcr0_ymm={}",
-            ssse3, sse41, sse42, pclmulqdq, xsave, avx, avx2, fma, sha, xcr0_ymm
+            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} xsave={} avx={} avx2={} fma={} movbe={} sha={} xcr0_ymm={}",
+            ssse3, sse41, sse42, pclmulqdq, xsave, avx, avx2, fma, movbe, sha, xcr0_ymm
         );
     }
 }
