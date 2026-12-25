@@ -337,7 +337,7 @@ echo runtime > "$3"
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build --release',
+                         [RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked',
                           'cargo boot', 'strip-debug', 'bundle'])
 
     def test_failed_api_generation_stops_before_apps_and_preserves_publication(self):
@@ -397,7 +397,7 @@ echo runtime > "$3"
         self.assertEqual((self.root / 'tgt/pxe-current/TRUEOS.elf').read_text(), 'runtime\n')
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
                          [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-debug', 'bundle',
-                          RESOLVE, 'api-reference', 'buildins', 'cargo build --release', 'cargo boot', 'strip-debug', 'bundle'])
+                          RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked', 'cargo boot', 'strip-debug', 'bundle'])
 
     def test_failed_app_build_leaves_the_previous_publication_intact(self):
         script = self.prepare_fixture()

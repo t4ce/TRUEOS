@@ -167,8 +167,8 @@ and std sources, explicitly strips debug information from the packaged module
 with `objcopy`, and creates the existing Blueprint package and AppDB image from it.
 
 `cargo rigreal` applies `TRUEOS-Buildins/tools/release-profile.toml` to every
-builtin: full LTO, one codegen unit, aborting panics, full host debug information,
-and incremental compilation. Optimization levels follow each app's release
+builtin: full LTO, one codegen unit, aborting panics, and full host debug
+information. Optimization levels follow each app's release
 manifest: Cargo defaults to level 3, while Hull and Edit retain `"s"`.
 This shared file is the
 release configuration location; it does not change the fast dev profile or the

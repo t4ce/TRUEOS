@@ -82,10 +82,10 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         defaults = set(tomllib.loads((build_plan.ROOT / "Cargo.toml").read_text())["features"]["default"])
         expected = sorted(defaults - {"buildin-apps"})
         for arguments, profile_arguments in (
-            (("--no-buildins",), ["--release"]),
-            (("--release", "--no-buildins"), ["--release"]),
+            (("--no-buildins",), ["--release", "--locked"]),
+            (("--release", "--no-buildins"), ["--release", "--locked"]),
             (("--no-buildins", "--dev"), []),
-            (("--buildins", "none"), ["--release"]),
+            (("--buildins", "none"), ["--release", "--locked"]),
         ):
             with self.subTest(arguments=arguments):
                 result, calls = self.run_prepare(*arguments)
@@ -100,7 +100,7 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         manifest = build_plan.resolve_request({"preset": "qemu-virgl", "features": {"buildins": False, "usb": False}}, self.COMMIT)
         result, calls = self.run_prepare("--release", manifest=manifest)
         self.assertEqual(result.returncode, 81, result.stderr)
-        self.assertEqual(calls, [["cargo", "build", "--release", *build_plan.cargo_args(manifest)]])
+        self.assertEqual(calls, [["cargo", "build", "--release", "--locked", *build_plan.cargo_args(manifest)]])
         self.assertNotIn("buildin-apps", ",".join(calls[0]))
 
     def test_no_buildins_flag_cannot_override_a_manifest_that_includes_apps(self):
@@ -117,14 +117,14 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         result, calls = self.run_prepare()
         self.assertEqual(result.returncode, 81, result.stderr)
         self.assertEqual([call[0] for call in calls], ["buildins", "cargo"])
-        self.assertEqual(calls[-1], ["cargo", "build", "--release"])
+        self.assertEqual(calls[-1], ["cargo", "build", "--release", "--locked"])
 
     def test_all_features_disabled_has_no_empty_cargo_feature_argument(self):
         selections = dict.fromkeys((item["id"] for item in build_plan.catalog()["features"]), False)
         manifest = build_plan.resolve_request({"features": selections}, self.COMMIT)
         result, calls = self.run_prepare("--no-buildins", manifest=manifest)
         self.assertEqual(result.returncode, 81, result.stderr)
-        self.assertEqual(calls, [["cargo", "build", "--release", "--no-default-features"]])
+        self.assertEqual(calls, [["cargo", "build", "--release", "--locked", "--no-default-features"]])
 
     def test_stale_buildin_cache_is_not_read_or_checked(self):
         stale = self.root / "tgt/buildins/release"
@@ -153,7 +153,7 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         manifest = build_plan.resolve_request({"preset": "qemu-virgl", "buildins": ["apps", "edit"]}, self.COMMIT)
         result, calls = self.run_prepare("--buildins", "edit,apps", manifest=manifest)
         self.assertEqual(result.returncode, 81, result.stderr)
-        self.assertEqual(calls[-1], ["cargo", "build", "--release", *build_plan.cargo_args(manifest)])
+        self.assertEqual(calls[-1], ["cargo", "build", "--release", "--locked", *build_plan.cargo_args(manifest)])
         invocation = next(call for call in calls if call[0] == "buildins")
         self.assertEqual(invocation[invocation.index("--selection") + 1], "apps,edit")
         for selection in ("all", "none", "edit"):
@@ -180,7 +180,7 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         self.assertEqual(invocation[0], "buildins")
         self.assertEqual(invocation[invocation.index("--selection") + 1], "ssh")
         self.assertEqual(invocation[-1], "--native-only")
-        self.assertEqual(calls[-1][:-3], ["cargo", "rustc", "--bin", "TRUEOS", "--release", *build_plan.cargo_args(manifest)])
+        self.assertEqual(calls[-1][:-3], ["cargo", "rustc", "--bin", "TRUEOS", "--release", "--locked", *build_plan.cargo_args(manifest)])
         self.assertEqual(calls[-1][-3:-1], ["--", "-C"])
         self.assertRegex(calls[-1][-1], r"link-arg=-Map=.*/tgt/native-only\.[^/]+/kernel\.map$")
 
@@ -188,7 +188,7 @@ class KernelOnlyPreparationTests(unittest.TestCase):
         result, calls = self.run_prepare("--native-only", "--no-buildins")
         self.assertEqual(result.returncode, 81, result.stderr)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][:5], ["cargo", "rustc", "--bin", "TRUEOS", "--release"])
+        self.assertEqual(calls[0][:6], ["cargo", "rustc", "--bin", "TRUEOS", "--release", "--locked"])
         self.assertNotIn("buildin-apps", ",".join(calls[0]))
         self.assertFalse((self.directory / "TRUEOS-Buildins").exists())
 

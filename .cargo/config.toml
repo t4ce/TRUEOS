@@ -1,7 +1,7 @@
 # Shared CPU baseline for the rig (i5-14500T) and Tiger Lake laptop: the custom
 # target intentionally omits cpu because global "cpu": "raptorlake" emits
-# AVX-VNNI instructions unavailable on the laptop. The kernel target specs do
-# permanently enable +ssse3,+sse4.1,+sse4.2,+pclmulqdq,+sha,+avx,+avx2,+fma,
+# AVX-VNNI instructions unavailable on the laptop. The kernel target spec
+# permanently enables +ssse3,+sse4.1,+sse4.2,+pclmulqdq,+sha,+avx,+avx2,+fma,
 # +movbe (SSE4.2 + PCLMULQDQ + SHA-NI + AVX2 + FMA + MOVBE). _start, ap_start,
 # and trueos_live_update_ap_entry enable CR4.OSXSAVE + XCR0.YMM in pure legacy
 # assembly before any Rust code executes.
@@ -23,16 +23,6 @@ json-target-spec = true
 [target.x86_64-unknown-linux-gnu]
 # Host build scripts and proc macros need glibc, but no C compiler driver.
 linker = "tools/rust-host-ld"
-
-[target.'.cargo/x86_64-unknown-trueos.json']
-linker = "rust-lld"
-rustflags = [
-	"--cfg", "getrandom_backend=\"custom\"",
-	"--cfg", "kmod",
-	"-C", "link-arg=-Tlinker.ld",
-	"-C", "force-frame-pointers=yes",
-	"-Z", "threads=8"
-]
 
 [target.'cfg(target_os = "none")']
 rustflags = [

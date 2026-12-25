@@ -42,15 +42,8 @@ exclude = [
     "tools/remoteai",
     "tools/wgpu-video-mesh",
     "tools/trueos-boot",
-    "vendor/*",
-    "vendor/image-webp-0.2.4-trueos",
-    "vendor/lzma-rust2-0.21.0-trueos",
-    "vendor/getrandom-0.4.3",
-    "vendor/rand_core-0.6.4",
-    "vendor/log-os",
-    # Cargo matches workspace exclusions against package directories, so this
-    # nested package needs its own entry.
-    "vendor/CrabUSB/usb-host",
+    # Explicit members (vendor/microemoji) still override this exclusion.
+    "vendor",
 ]
 
 # Keep the common no_std dependency policy in one place.  Features stay at

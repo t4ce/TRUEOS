@@ -2,7 +2,7 @@
 set -eu
 
 profile=release
-args=(--release)
+args=(--release --locked)
 buildins_option=
 selection_selected=0
 profile_selected=0

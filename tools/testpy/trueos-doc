@@ -395,7 +395,7 @@ TOPICS: dict[str, dict[str, Any]] = {
      'release_profile': {
          'config': '../TRUEOS-Buildins/tools/release-profile.toml',
          'settings': {'codegen-units': 1, 'debug': 'full', 'lto': 'fat',
-                      'panic': 'abort', 'split-debuginfo': 'off', 'strip': 'none', 'incremental': True},
+                      'panic': 'abort', 'split-debuginfo': 'off', 'strip': 'none', 'incremental': False},
          'scope': 'cargo rigreal applies this shared profile to every builtin; fast dev compilation and the host AppDB helper are unchanged.',
          'optimization': 'Keep each app release manifest optimization level: Cargo defaults to 3; Hull and Edit retain s.',
          'packaging': 'Strip debug information and remove the compiler-only .llvmbc and .llvmcmd sections after linking; retain symbols and relocations required by the TRUEOS loader. Do not use strip=symbols.',
