@@ -3986,6 +3986,7 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             };
             let out = unsafe { &mut (&mut (*p).payload)[..want] };
             if crate::tyche::fill_bytes(out) {
+                crate::tyche::record_vmcall_fill(vm_id, want);
                 write_response(vm_id, seq, STATUS_OK, want as u64, want as u32);
             } else {
                 write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);

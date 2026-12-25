@@ -2,6 +2,7 @@
 //! The kernel CSPRNG is ChaCha20 seeded from hardware entropy and virtio-rng.
 //! `SoftRng` is for UI variation, games, randomized retries, and demos. It is
 //! not a cryptographic RNG.
+use core::sync::atomic::{AtomicU64, Ordering};
 use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
 use spin::Mutex;
@@ -10,8 +11,23 @@ use zeroize::Zeroize;
 use rdrand::{RdRand, RdSeed};
 
 const SPLITMIX_GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+const TYCHE_SLOTS: usize = 64;
+const RESEED_INTERVAL_BYTES: u64 = 1024 * 1024;
 
-static CSPRNG: Mutex<Option<ChaCha20Rng>> = Mutex::new(None);
+struct CpuCsprng {
+    rng: ChaCha20Rng,
+    bytes_since_reseed: u64,
+}
+
+static PER_CPU_CSPRNG: [Mutex<Option<CpuCsprng>>; TYCHE_SLOTS] =
+    [const { Mutex::new(None) }; TYCHE_SLOTS];
+static TYCHE_HOST_CALLS: AtomicU64 = AtomicU64::new(0);
+static TYCHE_HOST_BYTES: AtomicU64 = AtomicU64::new(0);
+static TYCHE_RESEEDS: AtomicU64 = AtomicU64::new(0);
+static VM_RAND_REFILLS: [AtomicU64; crate::allcaps::hv::VM_ID_LIMIT] =
+    [const { AtomicU64::new(0) }; crate::allcaps::hv::VM_ID_LIMIT];
+static VM_RAND_BYTES: [AtomicU64; crate::allcaps::hv::VM_ID_LIMIT] =
+    [const { AtomicU64::new(0) }; crate::allcaps::hv::VM_ID_LIMIT];
 static TYCHE_SEED_SALT: u8 = 0xA7;
 
 #[derive(Clone, Copy, Debug)]
@@ -120,9 +136,14 @@ fn seed_32() -> Option<[u8; 32]> {
     hw_seed_32().or_else(virtio_seed_32)
 }
 
-fn ensure_csprng() -> bool {
+#[inline]
+fn current_tyche_slot() -> usize {
+    crate::percpu::current_slot() % TYCHE_SLOTS
+}
+
+fn ensure_slot_csprng(slot: usize) -> bool {
     {
-        let guard = CSPRNG.lock();
+        let guard = PER_CPU_CSPRNG[slot].lock();
         if guard.is_some() {
             return true;
         }
@@ -135,33 +156,92 @@ fn ensure_csprng() -> bool {
     let rng = ChaCha20Rng::from_seed(seed);
     seed.zeroize();
 
-    let mut guard = CSPRNG.lock();
+    let mut guard = PER_CPU_CSPRNG[slot].lock();
     if guard.is_none() {
-        *guard = Some(rng);
+        *guard = Some(CpuCsprng {
+            rng,
+            bytes_since_reseed: 0,
+        });
     }
     true
 }
 
-/// Initialize the kernel CSPRNG state.
+/// Initialize the current CPU's CSPRNG slot.
 ///
 /// Safe to call multiple times; later calls are no-ops after successful init.
 pub fn init() -> bool {
-    ensure_csprng()
+    ensure_slot_csprng(current_tyche_slot())
 }
 
 /// Fill `dest` with cryptographically-strong random bytes.
 ///
-/// Backed by a kernel CSPRNG (ChaCha20) seeded from hardware and/or virtio entropy.
+/// Backed by a per-CPU ChaCha20 CSPRNG seeded from hardware and/or virtio
+/// entropy and periodically reseeded every `RESEED_INTERVAL_BYTES`.
 pub fn fill_bytes(dest: &mut [u8]) -> bool {
-    if !ensure_csprng() {
+    let slot = current_tyche_slot();
+    if !ensure_slot_csprng(slot) {
         return false;
     }
-    let mut guard = CSPRNG.lock();
-    let Some(rng) = guard.as_mut() else {
-        return false;
+    let needs_reseed = {
+        let mut guard = PER_CPU_CSPRNG[slot].lock();
+        let Some(state) = guard.as_mut() else {
+            return false;
+        };
+        state.rng.fill_bytes(dest);
+        state.bytes_since_reseed = state.bytes_since_reseed.saturating_add(dest.len() as u64);
+        state.bytes_since_reseed >= RESEED_INTERVAL_BYTES
     };
-    rng.fill_bytes(dest);
+    TYCHE_HOST_CALLS.fetch_add(1, Ordering::Relaxed);
+    TYCHE_HOST_BYTES.fetch_add(dest.len() as u64, Ordering::Relaxed);
+
+    if needs_reseed {
+        let fresh = seed_32();
+        let mut guard = PER_CPU_CSPRNG[slot].lock();
+        if let Some(state) = guard.as_mut() {
+            if let Some(mut fresh_seed) = fresh {
+                let mut current_key = [0u8; 32];
+                state.rng.fill_bytes(&mut current_key);
+                for (a, b) in current_key.iter_mut().zip(fresh_seed.iter()) {
+                    *a ^= *b;
+                }
+                state.rng = ChaCha20Rng::from_seed(current_key);
+                current_key.zeroize();
+                fresh_seed.zeroize();
+                TYCHE_RESEEDS.fetch_add(1, Ordering::Relaxed);
+            }
+            state.bytes_since_reseed = 0;
+        }
+    }
     true
+}
+
+pub fn record_vmcall_fill(vm_id: u8, bytes: usize) {
+    let idx = vm_id as usize;
+    if idx < crate::allcaps::hv::VM_ID_LIMIT {
+        VM_RAND_REFILLS[idx].fetch_add(1, Ordering::Relaxed);
+        VM_RAND_BYTES[idx].fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
+pub fn log_and_reset_vm_stats(vm_id: u8) {
+    let idx = vm_id as usize;
+    if idx >= crate::allcaps::hv::VM_ID_LIMIT {
+        return;
+    }
+    let refills = VM_RAND_REFILLS[idx].swap(0, Ordering::Relaxed);
+    let vmcall_bytes = VM_RAND_BYTES[idx].swap(0, Ordering::Relaxed);
+    if refills > 0 {
+        crate::log_info!(
+            target: "blueprint";
+            "tyche-rng vm={} refills={} vmcall_bytes={} host_calls={} host_bytes={} reseeds={}\n",
+            vm_id,
+            refills,
+            vmcall_bytes,
+            TYCHE_HOST_CALLS.load(Ordering::Relaxed),
+            TYCHE_HOST_BYTES.load(Ordering::Relaxed),
+            TYCHE_RESEEDS.load(Ordering::Relaxed),
+        );
+    }
 }
 
 pub fn random_u64() -> Option<u64> {

@@ -4,6 +4,7 @@
 //! Guest writes request fields, issues vmcall (synchronous — host handles
 //! and vmresumes before this call returns), then reads back the response.
 
+use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 // ── op codes ─────────────────────────────────────────────────────────────────
@@ -493,7 +494,57 @@ struct CommPage {
     payload: [u8; PAYLOAD_CAP],
 }
 
-static SEQ: AtomicU32 = AtomicU32::new(1);
+const GUEST_RAND_BUF_BYTES: usize = 4096;
+
+#[repr(C)]
+struct GuestRandState {
+    pos: usize,
+    len: usize,
+    buf: [u8; GUEST_RAND_BUF_BYTES],
+}
+
+#[repr(C)]
+struct HullVmcallBss {
+    seq: AtomicU32,
+    rand_lock: AtomicU32,
+    rand_state: UnsafeCell<GuestRandState>,
+}
+
+// SAFETY: `rand_state` is only accessed while holding `rand_lock`.
+unsafe impl Sync for HullVmcallBss {}
+
+static HULL_VMCALL_BSS: HullVmcallBss = HullVmcallBss {
+    seq: AtomicU32::new(1),
+    rand_lock: AtomicU32::new(0),
+    rand_state: UnsafeCell::new(GuestRandState {
+        pos: 0,
+        len: 0,
+        buf: [0; GUEST_RAND_BUF_BYTES],
+    }),
+};
+
+struct RandBufGuard;
+
+impl RandBufGuard {
+    #[inline]
+    fn acquire() -> Self {
+        while HULL_VMCALL_BSS
+            .rand_lock
+            .compare_exchange_weak(0, 1, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
+        }
+        Self
+    }
+}
+
+impl Drop for RandBufGuard {
+    #[inline]
+    fn drop(&mut self) {
+        HULL_VMCALL_BSS.rand_lock.store(0, Ordering::Release);
+    }
+}
 
 #[inline(always)]
 fn page() -> *mut CommPage {
@@ -531,12 +582,12 @@ impl Drop for CommPageGuard {
 }
 
 pub fn hull_bss_anchor() -> u64 {
-    core::ptr::addr_of!(SEQ) as u64
+    core::ptr::addr_of!(HULL_VMCALL_BSS) as u64
 }
 
 pub fn hull_bss_anchor_range() -> (u64, u64) {
     let start = hull_bss_anchor();
-    let end = start.saturating_add(core::mem::size_of::<AtomicU32>() as u64);
+    let end = start.saturating_add(core::mem::size_of::<HullVmcallBss>() as u64);
     (start, end)
 }
 
@@ -546,7 +597,7 @@ pub fn hull_bss_anchor_range() -> (u64, u64) {
 pub fn call(op: u32, arg0: u64, arg1: u64) -> (u32, u64) {
     let p = page();
     let guard = CommPageGuard::acquire(p);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let seq = HULL_VMCALL_BSS.seq.fetch_add(1, Ordering::Relaxed);
     unsafe {
         core::ptr::write_volatile(&mut (*p).request_arg0, arg0);
         core::ptr::write_volatile(&mut (*p).request_arg1, arg1);
@@ -588,7 +639,7 @@ pub fn call_with_payload_reported_len(
 ) -> (u32, u64, usize) {
     let p = page();
     let _guard = CommPageGuard::acquire(p);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let seq = HULL_VMCALL_BSS.seq.fetch_add(1, Ordering::Relaxed);
     unsafe {
         let req_n = core::cmp::min(req.len(), PAYLOAD_CAP);
         if req_n != 0 {
@@ -620,6 +671,71 @@ pub fn call_with_payload_reported_len(
         }
         (status, data, reported_len)
     }
+}
+
+#[inline]
+fn wipe_bytes_volatile(bytes: &mut [u8]) {
+    let ptr = bytes.as_mut_ptr();
+    for i in 0..bytes.len() {
+        unsafe { core::ptr::write_volatile(ptr.add(i), 0) };
+    }
+}
+
+/// Fill `out` with CSPRNG bytes inside a Hull guest.
+///
+/// Requests `<= 4 KiB` draw from a private per-VM consume-and-wipe buffer so
+/// bursts of small nonce/key reads avoid repeated `OP_RAND_BYTES` VMEXITs.
+/// Larger requests stream directly from the host in `PAYLOAD_CAP` chunks.
+pub fn fill_random_bytes(out: &mut [u8]) -> bool {
+    if out.is_empty() {
+        return true;
+    }
+    if out.len() > GUEST_RAND_BUF_BYTES {
+        for chunk in out.chunks_mut(PAYLOAD_CAP) {
+            let want = chunk.len();
+            let (status, got, reported) =
+                call_with_payload_reported_len(OP_RAND_BYTES, want as u64, 0, &[], chunk);
+            if status != STATUS_OK || got != want as u64 || reported != want {
+                wipe_bytes_volatile(out);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    let _guard = RandBufGuard::acquire();
+    // SAFETY: `rand_lock` exclusively serializes access to `rand_state`.
+    let state = unsafe { &mut *HULL_VMCALL_BSS.rand_state.get() };
+    let mut offset = 0usize;
+    while offset < out.len() {
+        if state.pos == state.len {
+            let (status, got, reported) = call_with_payload_reported_len(
+                OP_RAND_BYTES,
+                GUEST_RAND_BUF_BYTES as u64,
+                0,
+                &[],
+                &mut state.buf,
+            );
+            if status != STATUS_OK
+                || got != GUEST_RAND_BUF_BYTES as u64
+                || reported != GUEST_RAND_BUF_BYTES
+            {
+                wipe_bytes_volatile(&mut state.buf);
+                state.pos = 0;
+                state.len = 0;
+                wipe_bytes_volatile(out);
+                return false;
+            }
+            state.pos = 0;
+            state.len = GUEST_RAND_BUF_BYTES;
+        }
+        let take = core::cmp::min(out.len() - offset, state.len - state.pos);
+        out[offset..offset + take].copy_from_slice(&state.buf[state.pos..state.pos + take]);
+        wipe_bytes_volatile(&mut state.buf[state.pos..state.pos + take]);
+        state.pos += take;
+        offset += take;
+    }
+    true
 }
 
 pub fn ping() -> bool {

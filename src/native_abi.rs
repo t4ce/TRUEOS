@@ -339,23 +339,8 @@ pub unsafe extern "C" fn sys_rand(recv_buf: *mut u32, words: usize) {
     let byte_len = words.saturating_mul(core::mem::size_of::<u32>());
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
         let bytes = unsafe { slice::from_raw_parts_mut(recv_buf.cast::<u8>(), byte_len) };
-        let mut offset = 0usize;
-        let mut chunk = [0u8; trueos_vm::vmcall::PAYLOAD_CAP];
-        while offset < bytes.len() {
-            let want = core::cmp::min(chunk.len(), bytes.len() - offset);
-            let (status, got) = trueos_vm::vmcall::call_with_payload(
-                trueos_vm::vmcall::OP_RAND_BYTES,
-                want as u64,
-                0,
-                &[],
-                &mut chunk[..want],
-            );
-            if status != trueos_vm::vmcall::STATUS_OK || got as usize != want {
-                bytes[offset..].fill(0);
-                return;
-            }
-            bytes[offset..offset + want].copy_from_slice(&chunk[..want]);
-            offset += want;
+        if !trueos_vm::vmcall::fill_random_bytes(bytes) {
+            bytes.fill(0);
         }
         return;
     }
@@ -393,25 +378,12 @@ pub unsafe extern "C" fn trueos_cabi_random_bytes_v1(out: *mut u8, len: usize) -
     unsafe { ptr::write_bytes(host, 0, len) };
     let bytes = unsafe { slice::from_raw_parts_mut(host, len) };
     if guest {
-        let mut chunk = [0u8; trueos_vm::vmcall::PAYLOAD_CAP];
-        for destination in bytes.chunks_mut(chunk.len()) {
-            let want = destination.len();
-            let (status, got, reported) = trueos_vm::vmcall::call_with_payload_reported_len(
-                trueos_vm::vmcall::OP_RAND_BYTES,
-                want as u64,
-                0,
-                &[],
-                &mut chunk[..want],
-            );
-            if status != trueos_vm::vmcall::STATUS_OK || got != want as u64 || reported != want {
-                bytes.fill(0);
-                chunk.fill(0);
-                return -TRUEOS_EIO;
-            }
-            destination.copy_from_slice(&chunk[..want]);
-        }
-        chunk.fill(0);
-        return 0;
+        return if trueos_vm::vmcall::fill_random_bytes(bytes) {
+            0
+        } else {
+            bytes.fill(0);
+            -TRUEOS_EIO
+        };
     }
     if crate::tyche::fill_bytes(bytes) {
         0
