@@ -69,6 +69,9 @@ struct Runtime {
     /// Exact producer buffers currently owned by overlay scanout. A lease is
     /// replaced only after the corresponding new SURFLIVE value is observed.
     live_direct: [Option<FrameReadLease>; super::MAX_APPLICATION_PLANE_SLOTS],
+    /// True when at least one plane plan was deferred because its published
+    /// async Render0 release fence has not yet retired.
+    waiting_render_release: bool,
 }
 
 #[derive(Default)]
@@ -257,6 +260,7 @@ struct PendingFrame {
     direct_leases: [Option<FrameReadLease>; super::MAX_APPLICATION_PLANE_SLOTS],
     direct_windows: [Option<WindowId>; super::MAX_APPLICATION_PLANE_SLOTS],
     flip_submitted: bool,
+    defer_broker_revision_commit: bool,
     broker_revision: u64,
     started_ns: u64,
 }
@@ -349,7 +353,11 @@ pub(crate) async fn ui4_compositor_service_task() {
             // finite plane count and yields on actual hardware dependencies.
             continue;
         }
-        let timed_wait_ms = if runtime.pending.is_some() || immediate_rescan {
+        let timed_wait_ms = if runtime.pending.is_some()
+            || immediate_rescan
+            || runtime.waiting_render_release
+            || crate::intel::render::shingle_async_has_pending()
+        {
             Some(PENDING_POLL_PERIOD_MS)
         } else if consecutive_failures != 0 || super::window_transitions_active() {
             Some(CLOSE_TRANSITION_PERIOD_MS)
@@ -384,6 +392,7 @@ fn initialize() -> Runtime {
         next_wake_deadline_ns: None,
         profile: CompositorCpuProfile::default(),
         live_direct: [None; super::MAX_APPLICATION_PLANE_SLOTS],
+        waiting_render_release: false,
     }
 }
 
@@ -405,6 +414,15 @@ fn advance_async_composition(runtime: &mut Runtime) -> Result<AdvanceResult, Ui4
 fn advance_async_composition_inner(
     runtime: &mut Runtime,
 ) -> Result<AdvanceResult, Ui4CompositorError> {
+    let was_waiting_render = runtime.waiting_render_release;
+    let had_shingle_pending = crate::intel::render::shingle_async_has_pending();
+    crate::gpu::vgpu::reconcile_shingle_completions();
+    runtime.waiting_render_release = false;
+    if (was_waiting_render || had_shingle_pending)
+        && !crate::intel::render::shingle_async_has_pending()
+    {
+        super::blueprint_ui4::reap_retired_frames();
+    }
     if runtime.pending.is_none() {
         runtime.pending = prepare_async_frame(runtime)?;
     }
@@ -501,15 +519,33 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         crate::log_once!(target: "render";
             "ui4 close-transition scaler contention resolved scope=output slots=1+3 shared_scaler=0 fallback=fade-at-source-size retirement=zero-alpha-surflive log=once\n");
     }
+    let mut deferred_unretired = false;
     let plans: Vec<_> = composition_targets(super::application_plane_mask(output))
-        .map(|target| build_plane_plan(
-            &runtime.composition.planes[target_plane_slot(target)],
-            &windows,
-            &views,
-            target,
-            output_width,
-            output_height,
-        ))
+        .map(|target| {
+            let slot = target_plane_slot(target);
+            let mut plan = build_plane_plan(
+                &runtime.composition.planes[slot],
+                &windows,
+                &views,
+                target,
+                output_width,
+                output_height,
+            );
+            let plane_unretired = windows
+                .iter()
+                .zip(views.iter())
+                .any(|(window, view)| {
+                    window.plane.slot() == slot
+                        && view
+                            .gpu_release
+                            .is_some_and(|release| !release.is_retired())
+                });
+            if plane_unretired {
+                plan.changed = false;
+                deferred_unretired = true;
+            }
+            plan
+        })
         .collect();
     runtime.profile.plan_ns = runtime
         .profile
@@ -517,6 +553,11 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         .saturating_add(crate::chronos::monotonic_nanos().saturating_sub(phase_started_ns));
     if !plans.iter().any(|plan| plan.changed) {
         runtime.profile.no_change_turns = runtime.profile.no_change_turns.saturating_add(1);
+        if deferred_unretired {
+            runtime.waiting_render_release = true;
+            release_leases(&leases);
+            return Ok(None);
+        }
         runtime.observed_broker_revision = Some(broker_revision);
         // No plane update is required because the currently presented state
         // already matches this broker snapshot. Publish the revision so a
@@ -537,6 +578,7 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         direct_leases: [None; super::MAX_APPLICATION_PLANE_SLOTS],
         direct_windows: [None; super::MAX_APPLICATION_PLANE_SLOTS],
         flip_submitted: false,
+        defer_broker_revision_commit: deferred_unretired,
         broker_revision,
         started_ns: crate::chronos::monotonic_nanos(),
     }))
@@ -1134,7 +1176,7 @@ fn direct_overlay_eligible(window: WindowSnapshot, view: FrameRgbaView) -> bool 
     let Some(release) = view.gpu_release else {
         return false;
     };
-    if !release.matches(view.phys, view.byte_len) {
+    if !release.matches(view.phys, view.byte_len) || !release.is_retired() {
         return false;
     }
     // Each producer's final PIPE_CONTROL release covers this exact allocation.
@@ -1466,8 +1508,12 @@ fn commit_async_frame(runtime: &mut Runtime, pending: &mut PendingFrame) {
     // Compositor-rewire has no screenshot consumer. Keeping capture entirely
     // out of the only supported present path also makes the no-CPU-pixel-read
     // contract structural rather than dependent on an empty request queue.
-    runtime.observed_broker_revision = Some(pending.broker_revision);
-    PRESENTED_BROKER_REVISION.store(pending.broker_revision, Ordering::Release);
+    if pending.defer_broker_revision_commit {
+        runtime.waiting_render_release = true;
+    } else {
+        runtime.observed_broker_revision = Some(pending.broker_revision);
+        PRESENTED_BROKER_REVISION.store(pending.broker_revision, Ordering::Release);
+    }
     commit_direct_leases(runtime, pending);
     for (window, lease) in pending.windows.iter().zip(&pending.leases) {
         if window.owner == WindowOwner::VIDEO_PLAYER

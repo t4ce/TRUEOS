@@ -263,6 +263,7 @@ pub(crate) fn render_resident_coverage_mask(
                 sequence: RESIDENT_SCENE_RELEASE_SEQUENCE
                     .fetch_add(1, Ordering::AcqRel)
                     .saturating_add(1),
+                async_timeline: 0,
             }),
         })
     })();

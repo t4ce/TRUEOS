@@ -199,4 +199,5 @@ include!("picasso_vue_compare.rs");
 include!("pipeline.rs");
 include!("resources.rs");
 include!("submit.rs");
+include!("shingle_async.rs");
 include!("lrc.rs");

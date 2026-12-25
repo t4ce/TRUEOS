@@ -75,6 +75,13 @@ impl FrameGpuRelease {
             Self::Compute(_) => "gpgpu-compute",
         }
     }
+
+    pub(crate) fn is_retired(self) -> bool {
+        match self {
+            Self::ResidentScene(release) => release.is_retired(),
+            Self::Compute(_) => true,
+        }
+    }
 }
 
 #[derive(Copy, Clone)]
@@ -374,6 +381,11 @@ const _: () = {
 
 fn frame_has_live_buffer_owners(frame: &FrameRecord) -> bool {
     buffer_owners_live(&frame.acquired, &frame.readers)
+        || frame
+            .gpu_release
+            .iter()
+            .flatten()
+            .any(|release| !release.is_retired())
 }
 
 fn buffer_owners_live(
@@ -434,6 +446,19 @@ mod resident_scene_frame_destroy_tests {
         assert!(frame_may_have_resident_scene_direct_imports(FrameContent::BlueprintScene,));
         assert!(!frame_may_have_resident_scene_direct_imports(FrameContent::Image,));
     }
+
+    #[test]
+    fn async_release_fence_blocks_destroy_until_retired() {
+        let mut frame = FrameRecord::inactive(1);
+        frame.gpu_release[0] = Some(super::FrameGpuRelease::ResidentScene(
+            crate::intel::render::ResidentSceneReleaseFence::test_async(0x1000, 4096, u64::MAX),
+        ));
+        assert!(super::frame_has_live_buffer_owners(&frame));
+        frame.gpu_release[0] = Some(super::FrameGpuRelease::ResidentScene(
+            crate::intel::render::ResidentSceneReleaseFence::test_async(0x1000, 4096, 0),
+        ));
+        assert!(!super::frame_has_live_buffer_owners(&frame));
+    }
 }
 
 pub(crate) fn acquire_frame_buffer(handle: FrameHandle) -> Result<FrameWriteLease, FramePoolError> {
@@ -451,6 +476,7 @@ pub(crate) fn acquire_frame_buffer(handle: FrameHandle) -> Result<FrameWriteLeas
                 && frame.acquired[*index as usize].is_none()
                 && frame.readers[*index as usize] == 0
                 && frame.surfaces[*index as usize].is_some()
+                && frame.gpu_release[*index as usize].is_none_or(|release| release.is_retired())
         })
         .ok_or(FramePoolError::Busy)?;
 

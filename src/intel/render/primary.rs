@@ -728,6 +728,7 @@ pub(crate) struct ResidentSceneReleaseFence {
     phys: u64,
     byte_len: usize,
     sequence: u64,
+    async_timeline: u64,
 }
 
 impl ResidentSceneReleaseFence {
@@ -737,6 +738,25 @@ impl ResidentSceneReleaseFence {
 
     pub(crate) const fn sequence(self) -> u64 {
         self.sequence
+    }
+
+    pub(crate) const fn async_timeline(self) -> u64 {
+        self.async_timeline
+    }
+
+    pub(crate) fn is_retired(self) -> bool {
+        self.async_timeline == 0
+            || shingle_async_completed_timeline() >= self.async_timeline
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn test_async(phys: u64, byte_len: usize, async_timeline: u64) -> Self {
+        Self {
+            phys,
+            byte_len,
+            sequence: 1,
+            async_timeline,
+        }
     }
 }
 
@@ -752,6 +772,21 @@ fn resident_scene_release(
         sequence: RESIDENT_SCENE_RELEASE_SEQUENCE
             .fetch_add(1, Ordering::AcqRel)
             .saturating_add(1),
+        async_timeline: 0,
+    }
+}
+
+fn resident_scene_release_async(
+    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
+    async_timeline: u64,
+) -> ResidentSceneReleaseFence {
+    ResidentSceneReleaseFence {
+        phys: destination.phys,
+        byte_len: destination.bytes,
+        sequence: RESIDENT_SCENE_RELEASE_SEQUENCE
+            .fetch_add(1, Ordering::AcqRel)
+            .saturating_add(1),
+        async_timeline,
     }
 }
 

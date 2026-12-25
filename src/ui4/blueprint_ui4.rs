@@ -8247,7 +8247,7 @@ fn release_surface(mut surface: BlueprintSceneSurface, release: BlueprintSurface
     }
 }
 
-fn reap_retired_frames() {
+pub(super) fn reap_retired_frames() {
     let mut retired = RETIRED_FRAMES.lock();
     let before = retired.len();
     retired.retain(|frame| matches!(destroy_frame(*frame), Err(FramePoolError::Busy)));

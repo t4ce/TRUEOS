@@ -739,6 +739,10 @@ struct BufferRecord {
     /// Owner allocation imported into Render0 only for the dedicated shingle
     /// grant. Release requires a definitive unmap after in-flight work retires.
     render_import: Option<crate::intel::render::ResidentRenderBuffer>,
+    /// Per-generation Render0 async shingle timeline points (0 = idle).
+    shingle_gen_timeline: [u64; 2],
+    /// Byte length of each shingle generation when tracked by async submits.
+    shingle_gen_bytes: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -850,6 +854,7 @@ struct SurfaceRecord {
     pitch: u32,
     epoch: u64,
     in_flight: u32,
+    shingle_retire_timeline: u64,
 }
 
 struct SurfaceSlot {
@@ -1138,6 +1143,23 @@ mod retained_material_parameters_tests {
     }
 }
 
+const MAX_SHINGLE_QUEUE_INFLIGHT: usize = 4;
+
+static PENDING_SHINGLE_BROKER_COUNT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+static DEFERRED_SHINGLE_TEARDOWN_COUNT: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
+#[derive(Copy, Clone, Debug)]
+struct PendingShingleSubmission {
+    queue_timeline: u64,
+    render_timeline: u64,
+    release_sequence: u64,
+    surface: SurfaceHandle,
+    slab_buffer: BufferHandle,
+    slab_generation: u8,
+}
+
 struct QueueRecord {
     class: QueueClass,
     timeline: TimelineStatus,
@@ -1145,6 +1167,7 @@ struct QueueRecord {
     /// Broker-visible operation lease. Long synchronous physical calls release
     /// `BROKER`, so queue destruction must remain fenced independently.
     in_flight: u32,
+    shingle_pending: Vec<PendingShingleSubmission>,
 }
 
 struct QueueSlot {
@@ -1209,6 +1232,7 @@ struct VirtualDevice {
     /// We retain the carrier backing and refuse destructive teardown rather
     /// than releasing pages whose execution ownership is unknown.
     picasso_carrier_quarantined: bool,
+    pending_shingle_teardown: bool,
     queues: Vec<QueueSlot>,
     contexts: Vec<ContextBinding>,
 }
@@ -1421,6 +1445,7 @@ pub(crate) fn open(
         picasso_carrier: None,
         picasso_setup_in_flight: false,
         picasso_carrier_quarantined: false,
+        pending_shingle_teardown: false,
         queues: Vec::new(),
         contexts: Vec::new(),
     };
@@ -1428,10 +1453,20 @@ pub(crate) fn open(
 }
 
 pub(crate) fn close(principal: Principal, handle: DeviceHandle) -> Result<(), VgpuError> {
+    reconcile_shingle_completions();
     let physical = require_physical()?;
     let mut broker = BROKER.lock();
     let device = lookup_device(&broker, handle, principal)?;
     if device_has_operation_leases(device) {
+        if device_has_only_pending_shingle_leases(device)
+            && !device.lost
+            && !crate::intel::render::shingle_async_is_quarantined()
+        {
+            let device = lookup_device_mut(&mut broker, handle, principal)?;
+            device.pending_shingle_teardown = true;
+            DEFERRED_SHINGLE_TEARDOWN_COUNT.fetch_add(1, Ordering::AcqRel);
+            return Ok(());
+        }
         // A known in-flight operation owns its queue and pages. An
         // administrative close attempt is not device loss and must not poison
         // the operation's eventual exact lease release.
@@ -1492,6 +1527,32 @@ pub(crate) fn close(principal: Principal, handle: DeviceHandle) -> Result<(), Vg
 /// uncertain remain installed, lost, and pinned rather than being reused.
 pub(crate) fn release_hull_guest(vm_id: u8) -> (usize, usize, u64) {
     let principal = Principal::HullGuest(vm_id as u16);
+    reconcile_shingle_completions();
+    // Drain in-flight async shingle work for this VM boundedly before tearing
+    // down its devices so clean shutdown does not leave guest storage pinned.
+    const SHINGLE_TEARDOWN_TIMEOUT_NS: u64 = 200_000_000;
+    let wait_started = crate::chronos::monotonic_nanos();
+    while !crate::intel::render::shingle_async_is_quarantined() {
+        let has_pending_shingle = {
+            let broker = BROKER.lock();
+            broker
+                .devices
+                .iter()
+                .filter_map(|slot| slot.record.as_ref())
+                .filter(|device| device.principal == principal)
+                .any(device_has_pending_shingle_leases)
+        };
+        if !has_pending_shingle {
+            break;
+        }
+        if crate::chronos::monotonic_nanos().saturating_sub(wait_started)
+            >= SHINGLE_TEARDOWN_TIMEOUT_NS
+        {
+            break;
+        }
+        reconcile_shingle_completions();
+        core::hint::spin_loop();
+    }
     let Some(physical) = physical_device().filter(|device| device.ready()) else {
         let broker = BROKER.lock();
         let quarantined = broker
@@ -1522,6 +1583,14 @@ pub(crate) fn release_hull_guest(vm_id: u8) -> (usize, usize, u64) {
     let mut detached = Vec::new();
     for handle in handles {
         if lookup_device(&broker, handle, principal).is_ok_and(device_has_operation_leases) {
+            if let Ok(device) = lookup_device_mut(&mut broker, handle, principal)
+                && device_has_only_pending_shingle_leases(device)
+                && !device.pending_shingle_teardown
+                && !crate::intel::render::shingle_async_is_quarantined()
+            {
+                device.pending_shingle_teardown = true;
+                DEFERRED_SHINGLE_TEARDOWN_COUNT.fetch_add(1, Ordering::AcqRel);
+            }
             // The VM CPU is gone, but a physical operation still has an exact
             // completion owner. Keep the device live long enough for that
             // completion to release its leases; the VM slot/heap gate below
@@ -1747,6 +1816,8 @@ pub(crate) fn create_buffer(
             uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
             render_import: None,
+            shingle_gen_timeline: [0; 2],
+            shingle_gen_bytes: 0,
         },
     ))
 }
@@ -1892,6 +1963,8 @@ pub(crate) fn create_vvideo_mem(
             uploaded_prefix_bytes: 0,
             dirty_ranges: Vec::new(),
             render_import: None,
+            shingle_gen_timeline: [0; 2],
+            shingle_gen_bytes: 0,
         },
     ))
 }
@@ -2002,6 +2075,9 @@ pub(crate) fn write_buffer(
     offset: usize,
     bytes: &[u8],
 ) -> Result<usize, VgpuError> {
+    if PENDING_SHINGLE_BROKER_COUNT.load(Ordering::Acquire) != 0 {
+        reconcile_shingle_completions();
+    }
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
     ensure_live(device)?;
@@ -2018,6 +2094,18 @@ pub(crate) fn write_buffer(
             .ok_or(VgpuError::Unsupported)?;
         if end > record.bytes {
             return Err(VgpuError::Unsupported);
+        }
+        if record.shingle_gen_bytes != 0 && !bytes.is_empty() {
+            let retired = crate::intel::render::shingle_async_completed_timeline();
+            for generation in 0..2 {
+                if record.shingle_gen_timeline[generation] > retired {
+                    let gen_start = generation * record.shingle_gen_bytes;
+                    let gen_end = gen_start + record.shingle_gen_bytes;
+                    if offset < gen_end && end > gen_start {
+                        return Err(VgpuError::Busy);
+                    }
+                }
+            }
         }
         let virt = match &record.backing {
             BufferBacking::Dma { virt, .. } => *virt,
@@ -2465,6 +2553,7 @@ pub(crate) fn destroy_buffer(
     device_handle: DeviceHandle,
     buffer_handle: BufferHandle,
 ) -> Result<(), VgpuError> {
+    reconcile_shingle_completions();
     let physical = require_physical()?;
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
@@ -2477,8 +2566,11 @@ pub(crate) fn destroy_buffer(
     {
         return Err(VgpuError::Busy);
     }
-    if lookup_buffer(device, buffer_handle)?.in_flight != 0 {
-        return Err(VgpuError::Busy);
+    {
+        let record = lookup_buffer(device, buffer_handle)?;
+        if record.in_flight != 0 || record.shingle_gen_timeline.iter().any(|&t| t != 0) {
+            return Err(VgpuError::Busy);
+        }
     }
     if let Some(atlas) = lookup_buffer(device, buffer_handle)?.indexed_atlas.as_ref() {
         if Arc::strong_count(atlas) != 1 {
@@ -2529,9 +2621,12 @@ pub(crate) fn destroy_buffer(
     physical.unmap_gpuvm(vm, gpu, bytes)?;
     let mut record = buffer_slot.record.take().expect("validated vgpu buffer");
     device.memory_used = device.memory_used.saturating_sub(record.bytes);
-    if let Some(import) = record.render_import.take()
+    let render_import = record.render_import.take();
+    drop(broker);
+    if let Some(import) = render_import
         && !crate::intel::render::release_resident_render_buffer(&import)
     {
+        release_buffer_backing(&mut record);
         return Err(VgpuError::DeviceLost);
     }
     release_buffer_backing(&mut record);
@@ -3399,6 +3494,7 @@ pub(crate) fn import_ui4_surface(
     device_handle: DeviceHandle,
     descriptor: Ui4SurfaceDescriptor,
 ) -> Result<SurfaceInfo, VgpuError> {
+    reconcile_shingle_completions();
     if descriptor.width == 0
         || descriptor.height == 0
         || descriptor.phys & (PAGE_BYTES as u64 - 1) != 0
@@ -3472,6 +3568,7 @@ pub(crate) fn import_ui4_surface(
             pitch: descriptor.pitch,
             epoch: device.epoch,
             in_flight: 1,
+            shingle_retire_timeline: 0,
         },
     );
     Ok(SurfaceInfo {
@@ -5617,30 +5714,122 @@ pub(crate) fn submit_ui4_indexed_batch(
     })
 }
 
-static SHINGLE_DUMMY_MESH: spin::Mutex<Option<Arc<crate::intel::render::ResidentTriangleMesh>>> =
-    spin::Mutex::new(None);
-
-fn shingle_dummy_mesh() -> Result<Arc<crate::intel::render::ResidentTriangleMesh>, VgpuError> {
-    let mut resident = SHINGLE_DUMMY_MESH.lock();
-    if let Some(mesh) = resident.as_ref() {
-        return Ok(Arc::clone(mesh));
+/// Poll Render0's async shingle queue, advance broker timelines for every
+/// retired submission, unmap completed UI4 surface leases, and finish any
+/// deferred device teardowns outside `BROKER`.
+pub(crate) fn reconcile_shingle_completions() {
+    crate::intel::render::poll_and_pump_shingle_async();
+    if PENDING_SHINGLE_BROKER_COUNT.load(Ordering::Acquire) == 0
+        && DEFERRED_SHINGLE_TEARDOWN_COUNT.load(Ordering::Acquire) == 0
+    {
+        return;
     }
-    let mesh = crate::intel::render::create_resident_indexed_mesh(
-        // Native shingle draws synthesize VF state from storage and never bind
-        // these vertices. The scene API still requires one valid resident mesh,
-        // so retain the smallest topology it admits.
-        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        &[0, 1, 2],
-        crate::intel::render::ResidentScenePrimitiveTopology::TriangleList,
-    )
-    .map_err(|_| VgpuError::Unsupported)?;
-    let mesh = Arc::new(mesh);
-    *resident = Some(Arc::clone(&mesh));
-    Ok(mesh)
+    let retired = crate::intel::render::shingle_async_completed_timeline();
+    let quarantined = crate::intel::render::shingle_async_is_quarantined();
+    let physical = physical_device().filter(|device| device.ready());
+    let mut detached: Vec<(usize, u32, VirtualDevice)> = Vec::new();
+    let mut completed_count = 0usize;
+    let mut deferred_detached = 0usize;
+    {
+        let mut broker = BROKER.lock();
+        for (dev_slot, entry) in broker.devices.iter_mut().enumerate() {
+            let Some(device) = entry.record.as_mut() else {
+                continue;
+            };
+            if quarantined {
+                let mut poisoned = false;
+                for q_slot in &mut device.queues {
+                    if let Some(queue) = q_slot.record.as_mut()
+                        && !queue.shingle_pending.is_empty()
+                    {
+                        queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+                        poisoned = true;
+                    }
+                }
+                if poisoned {
+                    device.lost = true;
+                }
+                continue;
+            }
+            let vm = match device.gpuvm {
+                GpuVmBinding::Owned(vm) => Some(vm),
+                GpuVmBinding::Borrowed { .. } => None,
+            };
+            let mut drained: Vec<PendingShingleSubmission> = Vec::new();
+            for q_slot in &mut device.queues {
+                let Some(queue) = q_slot.record.as_mut() else {
+                    continue;
+                };
+                while let Some(front) = queue.shingle_pending.first().copied() {
+                    if front.render_timeline > retired {
+                        break;
+                    }
+                    queue.shingle_pending.remove(0);
+                    queue.timeline.completed = queue.timeline.completed.max(front.queue_timeline);
+                    queue.timeline.last_physical_serial = front.release_sequence;
+                    drained.push(front);
+                }
+            }
+            for done in drained {
+                completed_count += 1;
+                if let Ok(record) = lookup_buffer_mut(device, done.slab_buffer) {
+                    let slab_gen = usize::from(done.slab_generation);
+                    if slab_gen < 2 && record.shingle_gen_timeline[slab_gen] <= retired {
+                        record.shingle_gen_timeline[slab_gen] = 0;
+                    }
+                }
+                if let Ok((s_slot, s_gen)) = decode_handle(done.surface.raw())
+                    && let Some(surface_slot) = device.surfaces.get_mut(s_slot)
+                    && surface_slot.generation == s_gen
+                    && let Some(surface) = surface_slot.record.as_ref()
+                    && surface.in_flight == 2
+                    && surface.shingle_retire_timeline <= retired
+                {
+                    let guest_gpu = surface.gpu;
+                    let guest_bytes = surface.bytes;
+                    if let (Some(physical), Some(vm)) = (physical, vm) {
+                        let _ = physical.unmap_gpuvm(vm, guest_gpu, guest_bytes);
+                    }
+                    let removed = surface_slot.record.take().expect("checked surface");
+                    device.memory_used = device.memory_used.saturating_sub(removed.bytes);
+                }
+            }
+            if device.pending_shingle_teardown
+                && !device_has_operation_leases(device)
+                && !device.lost
+            {
+                let taken = entry.record.take().expect("checked device");
+                detached.push((dev_slot, entry.generation, taken));
+                deferred_detached += 1;
+            }
+        }
+    }
+    if completed_count != 0 {
+        PENDING_SHINGLE_BROKER_COUNT.fetch_sub(completed_count, Ordering::AcqRel);
+    }
+    if deferred_detached != 0 {
+        DEFERRED_SHINGLE_TEARDOWN_COUNT.fetch_sub(deferred_detached, Ordering::AcqRel);
+    }
+    if let Some(physical) = physical {
+        for (slot, generation, mut device) in detached {
+            if destroy_device_resources(physical, &mut device).is_err() {
+                device.lost = true;
+                let mut broker = BROKER.lock();
+                if let Some(entry) = broker
+                    .devices
+                    .get_mut(slot)
+                    .filter(|e| e.generation == generation && e.record.is_none())
+                {
+                    entry.record = Some(device);
+                }
+            }
+        }
+    }
 }
 
 /// Dedicated owner-scoped O1UI5 hardware grant. The app owns geometry and
-/// frame state; the kernel validates one small descriptor and emits one draw.
+/// frame state; the kernel validates one small descriptor and enqueues onto
+/// Render0's async 16-slot ring without blocking on GPU retirement.
 pub(crate) fn submit_ui4_shingle_floor_v1(
     principal: Principal,
     device_handle: DeviceHandle,
@@ -5649,6 +5838,8 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
     slab_buffer: BufferHandle,
     submit: o1ui5::ShingleFloorSubmitV1,
 ) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
+    let enqueue_started = crate::chronos::monotonic_nanos();
+    // Validate descriptor and bounds before acquiring any lock.
     submit
         .validate(o1ui5::SHINGLE_WGSL_FNV1A64)
         .map_err(|_| VgpuError::Unsupported)?;
@@ -5665,7 +5856,80 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
     {
         return Err(VgpuError::Unsupported);
     }
-    let mesh = shingle_dummy_mesh()?;
+    let mut frame_push_bytes = [0u8; 80];
+    frame_push_bytes.copy_from_slice(submit.push.as_bytes());
+    let slab_gen = usize::from(submit.slab_generation);
+
+    reconcile_shingle_completions();
+
+    // First-frame cold path: import owner DMA slab into Render0 PPGTT outside BROKER.
+    let need_import = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        if !device.capabilities.contains(Capabilities::RENDER)
+            || !device.capabilities.contains(Capabilities::PRESENT)
+            || device.picasso_setup_in_flight
+            || device.voxy_stream_in_flight
+        {
+            return Err(VgpuError::Busy);
+        }
+        let surface_epoch = device.epoch;
+        let record = lookup_buffer_mut(device, slab_buffer)?;
+        let required_usage = BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE;
+        if record.usage & required_usage != required_usage
+            || record.epoch != surface_epoch
+            || record.in_flight != 0
+            || record.requested_bytes < required
+        {
+            return Err(VgpuError::PermissionDenied);
+        }
+        if record.render_import.is_none() {
+            let BufferBacking::Dma { phys: source_phys, .. } = &record.backing else {
+                return Err(VgpuError::Unsupported);
+            };
+            let source_phys = *source_phys;
+            let record_bytes = record.bytes;
+            record.in_flight = 1;
+            Some((source_phys, record_bytes))
+        } else {
+            None
+        }
+    };
+    if let Some((source_phys, record_bytes)) = need_import {
+        let imported =
+            crate::intel::render::import_resident_render_buffer(source_phys, record_bytes);
+        let duplicate = {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
+                && let Ok(record) = lookup_buffer_mut(device, slab_buffer)
+            {
+                if record.in_flight == 1 {
+                    record.in_flight = 0;
+                }
+                match imported {
+                    Ok(imp) => {
+                        if record.render_import.is_none() {
+                            record.render_import = Some(imp);
+                            None
+                        } else {
+                            Some(imp)
+                        }
+                    }
+                    Err(_) => {
+                        return Err(VgpuError::OutOfMemory);
+                    }
+                }
+            } else {
+                imported.ok()
+            }
+        };
+        if let Some(dup) = duplicate {
+            let _ = crate::intel::render::release_resident_render_buffer(&dup);
+        }
+    }
+
+    let retired = crate::intel::render::shingle_async_completed_timeline();
     let (
         window_id,
         phys,
@@ -5675,7 +5939,6 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         height,
         pitch,
         slab_gpu,
-        frame_gpu,
     ) = {
         let mut broker = BROKER.lock();
         let device = lookup_device_mut(&mut broker, device_handle, principal)?;
@@ -5690,10 +5953,12 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             }
             {
                 let queue = lookup_queue_mut(device, queue_handle)?;
-                if queue.class != QueueClass::Render || queue.in_flight != 0 {
+                if queue.class != QueueClass::Render
+                    || queue.in_flight != 0
+                    || queue.shingle_pending.len() >= MAX_SHINGLE_QUEUE_INFLIGHT
+                {
                     return Err(VgpuError::Busy);
                 }
-                queue.in_flight = 1;
             }
             let surface_epoch = device.epoch;
             let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
@@ -5722,39 +5987,28 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             {
                 return Err(VgpuError::PermissionDenied);
             }
-            let BufferBacking::Dma { phys: source_phys, virt } = &record.backing else {
+            if record.shingle_gen_timeline[slab_gen] > retired {
+                return Err(VgpuError::Busy);
+            }
+            let BufferBacking::Dma { virt, .. } = &record.backing else {
                 return Err(VgpuError::Unsupported);
             };
             crate::intel::dma_flush(unsafe { virt.add(frame_offset) }, 80);
             let frame_bytes =
                 unsafe { core::slice::from_raw_parts(virt.add(frame_offset), 80) };
-            if frame_bytes != submit.push.as_bytes() {
+            if frame_bytes != &frame_push_bytes {
                 return Err(VgpuError::Unsupported);
-            }
-            let source_phys = *source_phys;
-            let record_bytes = record.bytes;
-            if record.render_import.is_none() {
-                let imported = crate::intel::render::import_resident_render_buffer(
-                    source_phys,
-                    record_bytes,
-                )
-                .map_err(|_| VgpuError::OutOfMemory)?;
-                record.render_import = Some(imported);
             }
             let base = record
                 .render_import
                 .as_ref()
-                .expect("imported shingle slab")
+                .ok_or(VgpuError::OutOfMemory)?
                 .gpu_base();
             let slab_gpu = base
                 .checked_add(submit.slab_byte_offset)
                 .ok_or(VgpuError::Unsupported)?;
-            let frame_gpu = base
-                .checked_add(frame_offset as u64)
-                .ok_or(VgpuError::Unsupported)?;
-            record.in_flight = 1;
             Ok((
-                window_id, phys, producer_gpu, bytes, width, height, pitch, slab_gpu, frame_gpu,
+                window_id, phys, producer_gpu, bytes, width, height, pitch, slab_gpu,
             ))
         })();
         if prepared.is_err() {
@@ -5781,44 +6035,16 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         );
         VgpuError::Unsupported
     })?;
-    let draw = crate::intel::render::ResidentSceneDraw {
-        mesh: mesh.as_ref(),
-        depth_flags: None,
-        rgba: [10, 11, 14, 255],
-        sampled_texture: None,
-        fragment_contract: crate::intel::render::ResidentSceneFragmentContract::ShingleFloor {
-            slab_gpu_addr: slab_gpu,
-            frame_gpu_addr: frame_gpu,
-            active_count: submit.active_count,
-        },
-        viewport_translation_px: [0.0, 0.0],
-        topology: crate::intel::render::ResidentScenePrimitiveTopology::TriangleList,
-        point_width_px: 0,
-        line_width_px: 0.0,
-        clip_adjacency: false,
-    };
-    let render_started = crate::chronos::monotonic_nanos();
-    let rendered = crate::intel::render::render_resident_indexed_scene_frame_premultiplied_direct_to_surface(
-        &[draw],
-        Some([10, 11, 14, 255]),
+
+    let async_sub = match crate::intel::render::submit_shingle_floor_async(
+        slab_gpu,
+        &frame_push_bytes,
+        submit.active_count,
+        [10, 11, 14, 255],
         destination,
-        false,
-    );
-    let render_us =
-        crate::chronos::monotonic_nanos().saturating_sub(render_started) / 1_000;
-    let release = ui4_indexed_target_release(&rendered, 1, phys, bytes);
-    let render_error = rendered.as_ref().err().copied();
-    let transient_busy = matches!(render_error, Some("render-busy" | "render-storage-busy"));
-    let completed_draws = rendered
-        .as_ref()
-        .ok()
-        .map_or(0, |result| result.completed_draws);
-    let requested_draws = rendered
-        .as_ref()
-        .ok()
-        .map_or(0, |result| result.requested_draws);
-    let Some(release) = release else {
-        if transient_busy {
+    ) {
+        Ok(sub) => sub,
+        Err("render-busy" | "render-storage-busy") => {
             rollback_shingle_submission_lease(
                 principal,
                 device_handle,
@@ -5828,17 +6054,26 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             );
             return Err(VgpuError::Busy);
         }
-        // The direct single-sample shingle route returns Err only from
-        // preparation/encoding before submit_warm_render_batch. Once hardware
-        // submission is attempted, it returns Ok with requested/completed draw
-        // counters even when retirement is incomplete. With no requested GPU
-        // work, release the in-broker reservations without quarantining the
-        // whole vGPU device and VM storage.
-        if rendered.is_err() && requested_draws == 0 && completed_draws == 0 {
+        Err("render-quarantined") => {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                device.lost = true;
+                if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
+                    queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+                }
+                if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+                    surface.in_flight = 3;
+                }
+            }
+            return Err(VgpuError::DeviceLost);
+        }
+        Err(reason) => {
+            let enqueue_us =
+                crate::chronos::monotonic_nanos().saturating_sub(enqueue_started) / 1_000;
             crate::log_error!(target: "vgpu";
-                "vgpu: shingle floor rejected stage=resident-render-preparation error={} expected_draws=1 completed_draws=0 requested_draws=0 render_us={} target_phys=0x{:X} target_bytes=0x{:X} action=lease-rollback-no-gpu-submission\n",
-                render_error.unwrap_or("pre-submit-rejection"),
-                render_us,
+                "vgpu: shingle floor rejected stage=async-enqueue error={} expected_draws=1 completed_draws=0 enqueue_us={} target_phys=0x{:X} target_bytes=0x{:X} action=lease-rollback-no-gpu-submission\n",
+                reason,
+                enqueue_us,
                 phys,
                 bytes,
             );
@@ -5851,67 +6086,45 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             );
             return Err(VgpuError::Unsupported);
         }
-        crate::log_error!(target: "vgpu";
-            "vgpu: shingle floor rejected stage=resident-render-completion error={} expected_draws=1 completed_draws={} requested_draws={} render_us={} target_phys=0x{:X} target_bytes=0x{:X} action=device-lost-and-frame-quarantine\n",
-            render_error.unwrap_or("missing-exact-release"),
-            completed_draws,
-            requested_draws,
-            render_us,
-            phys,
-            bytes,
-        );
-        {
-            let mut broker = BROKER.lock();
-            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
-                device.lost = true;
-                if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
-                    queue.in_flight = 0;
-                    queue.timeline.failures = queue.timeline.failures.saturating_add(1);
-                }
-                if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
-                    surface.in_flight = 3;
-                }
-            }
-        }
-        return Err(VgpuError::DeviceLost);
     };
 
-    let physical = require_physical()?;
-    let mut broker = BROKER.lock();
-    let device = lookup_device_mut(&mut broker, device_handle, principal)?;
-    ensure_live(device)?;
-    let vm = match device.gpuvm {
-        GpuVmBinding::Owned(vm) => vm,
-        GpuVmBinding::Borrowed { .. } => return Err(VgpuError::Unsupported),
+    let point = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        if let Ok(record) = lookup_buffer_mut(device, slab_buffer) {
+            record.shingle_gen_bytes = slab_len;
+            record.shingle_gen_timeline[slab_gen] = async_sub.timeline;
+        }
+        if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+            surface.shingle_retire_timeline = async_sub.timeline;
+        }
+        let queue = lookup_queue_mut(device, queue_handle)?;
+        queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
+        let queue_timeline = queue.timeline.submitted;
+        queue.shingle_pending.push(PendingShingleSubmission {
+            queue_timeline,
+            render_timeline: async_sub.timeline,
+            release_sequence: async_sub.release.sequence(),
+            surface: surface_handle,
+            slab_buffer,
+            slab_generation: submit.slab_generation,
+        });
+        PENDING_SHINGLE_BROKER_COUNT.fetch_add(1, Ordering::AcqRel);
+        TimelinePoint {
+            queue: queue_handle,
+            value: queue_timeline,
+            physical_serial: async_sub.release.sequence(),
+            physical_publish_sequence: async_sub.release.sequence(),
+        }
     };
-    let (slot, generation) = decode_handle(surface_handle.raw())?;
-    let surface_slot = device
-        .surfaces
-        .get_mut(slot)
-        .ok_or(VgpuError::InvalidHandle)?;
-    if surface_slot.generation != generation
-        || surface_slot.record.as_ref().is_none_or(|record| record.in_flight != 2)
-    {
-        return Err(VgpuError::DeviceLost);
-    }
-    let guest_gpu = surface_slot.record.as_ref().expect("validated surface").gpu;
-    physical.unmap_gpuvm(vm, guest_gpu, bytes)?;
-    let record = surface_slot.record.take().expect("validated surface");
-    device.memory_used = device.memory_used.saturating_sub(record.bytes);
-    lookup_buffer_mut(device, slab_buffer)?.in_flight = 0;
-    let queue = lookup_queue_mut(device, queue_handle)?;
-    queue.in_flight = 0;
-    queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
-    queue.timeline.completed = queue.timeline.submitted;
-    queue.timeline.last_physical_serial = release.sequence();
-    let point = TimelinePoint {
-        queue: queue_handle,
-        value: queue.timeline.submitted,
-        physical_serial: release.sequence(),
-        physical_publish_sequence: release.sequence(),
-    };
-    crate::log_info!(target: "vgpu";
-        "vgpu: shingle floor retired principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 draws=1 buffer={} target={}x{} timeline={} render_release={} render_us={} path=o1ui5-shingle-floor->resident-render0->ui4\n",
+    let enqueue_us = crate::chronos::monotonic_nanos().saturating_sub(enqueue_started) / 1_000;
+    crate::log_rate_limited!(
+        target: "vgpu";
+        level: crate::log_os::LogLevel::Info;
+        first: 8;
+        every: 60;
+        "vgpu: shingle floor enqueued principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 draws=1 buffer={} target={}x{} timeline={} render_timeline={} render_release={} qdepth={} enqueue_us={} path=o1ui5-shingle-floor->async-render0->ui4\n",
         principal,
         o1ui5::SHINGLE_WGSL_FNV1A64,
         submit.slab_generation,
@@ -5923,8 +6136,10 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         width,
         height,
         point.value,
-        release.sequence(),
-        render_us,
+        async_sub.timeline,
+        async_sub.release.sequence(),
+        async_sub.queue_depth,
+        enqueue_us,
     );
     Ok(Ui4SurfaceIndexedCompletion {
         window_id,
@@ -5935,7 +6150,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             height,
             pitch,
         },
-        release,
+        release: async_sub.release,
         point,
     })
 }
@@ -8153,6 +8368,7 @@ pub(crate) fn create_queue(
             timeline: TimelineStatus::default(),
             failed_points: Vec::new(),
             in_flight: 0,
+            shingle_pending: Vec::new(),
         },
     ))
 }
@@ -8162,6 +8378,7 @@ pub(crate) fn destroy_queue(
     device_handle: DeviceHandle,
     queue_handle: QueueHandle,
 ) -> Result<(), VgpuError> {
+    reconcile_shingle_completions();
     let mut broker = BROKER.lock();
     let device = lookup_device_mut(&mut broker, device_handle, principal)?;
     ensure_live(device)?;
@@ -8170,6 +8387,7 @@ pub(crate) fn destroy_queue(
         .iter()
         .any(|binding| binding.queue == queue_handle)
         || lookup_queue(device, queue_handle)?.in_flight != 0
+        || !lookup_queue(device, queue_handle)?.shingle_pending.is_empty()
     {
         return Err(VgpuError::Busy);
     }
@@ -8246,6 +8464,7 @@ pub(crate) fn timeline_status(
     device_handle: DeviceHandle,
     queue_handle: QueueHandle,
 ) -> Result<TimelineStatus, VgpuError> {
+    reconcile_shingle_completions();
     let broker = BROKER.lock();
     let device = lookup_device(&broker, device_handle, principal)?;
     ensure_live(device)?;
@@ -9399,6 +9618,7 @@ const fn hwlrca_backing_identity(descriptor: PhysicalContextDescriptor) -> (u32,
 /// for this principal has been removed. A retained device may still name guest
 /// physical pages even when the VM CPU has already stopped.
 pub(crate) fn hull_guest_storage_reusable(vm_id: u8) -> bool {
+    reconcile_shingle_completions();
     let bit = 1u64.checked_shl(vm_id as u32).unwrap_or(0);
     bit != 0 && hull_guest_reuse_fence_mask() & bit == 0
 }
@@ -9645,6 +9865,7 @@ fn ensure_kernel_device(
         picasso_carrier: None,
         picasso_setup_in_flight: false,
         picasso_carrier_quarantined: false,
+        pending_shingle_teardown: false,
         queues: Vec::new(),
         contexts: Vec::new(),
     };
@@ -9674,6 +9895,7 @@ fn ensure_kernel_queue(
             timeline: TimelineStatus::default(),
             failed_points: Vec::new(),
             in_flight: 0,
+            shingle_pending: Vec::new(),
         },
     ))
 }
@@ -9934,8 +10156,61 @@ fn destroy_device_resources(
     Ok(())
 }
 
+fn device_has_pending_shingle_leases(device: &VirtualDevice) -> bool {
+    device
+        .queues
+        .iter()
+        .filter_map(|slot| slot.record.as_ref())
+        .any(|queue| !queue.shingle_pending.is_empty())
+        || device
+            .buffers
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| record.shingle_gen_timeline.iter().any(|&t| t != 0))
+}
+
+fn device_has_only_pending_shingle_leases(device: &VirtualDevice) -> bool {
+    let has_shingle = device_has_pending_shingle_leases(device);
+    if !has_shingle {
+        return false;
+    }
+    let other_busy = device.emomodel_skin.busy()
+        || device.picasso_setup_in_flight
+        || device.voxy_stream_in_flight
+        || device.indexed_stream.lease.is_some()
+        || device
+            .buffers
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| record.in_flight != 0)
+        || device
+            .surfaces
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| record.in_flight != 2 || record.shingle_retire_timeline == 0)
+        || device
+            .queues
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| record.in_flight != 0)
+        || device
+            .retained_meshes
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| record.in_flight != 0)
+        || device
+            .retained_textures
+            .iter()
+            .filter_map(|slot| slot.record.as_ref())
+            .any(|record| {
+                record.writing || record.in_flight != 0 || Arc::strong_count(&record.resident) != 1
+            });
+    !other_busy
+}
+
 fn device_has_operation_leases(device: &VirtualDevice) -> bool {
-    device.emomodel_skin.busy()
+    device_has_pending_shingle_leases(device)
+        || device.emomodel_skin.busy()
         || device.picasso_setup_in_flight
         || device.voxy_stream_in_flight
         || device.indexed_stream.lease.is_some()
@@ -10184,6 +10459,9 @@ fn lookup_device<'a>(
         return Err(VgpuError::InvalidHandle);
     }
     let device = entry.record.as_ref().ok_or(VgpuError::InvalidHandle)?;
+    if device.pending_shingle_teardown {
+        return Err(VgpuError::InvalidHandle);
+    }
     if device.principal != principal {
         return Err(VgpuError::PermissionDenied);
     }
@@ -10204,6 +10482,9 @@ fn lookup_device_mut<'a>(
         return Err(VgpuError::InvalidHandle);
     }
     let device = entry.record.as_mut().ok_or(VgpuError::InvalidHandle)?;
+    if device.pending_shingle_teardown {
+        return Err(VgpuError::InvalidHandle);
+    }
     if device.principal != principal {
         return Err(VgpuError::PermissionDenied);
     }

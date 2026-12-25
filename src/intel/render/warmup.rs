@@ -493,6 +493,7 @@ pub(crate) fn map_render_ppgtt_range(gpu: u64, phys: u64, bytes: usize) -> bool 
     // saved-HEAD retirement proof. Taking it here therefore makes every PPGTT
     // mutation part of the same Render0 storage lease as submission.
     let mut map_probe = render0_lock_watchdog::texture_runtime_wait(TextureMap::Map);
+    let _ppgtt_mutation = RenderPpgttMutationGuard::acquire();
     let _render0_quiescent = if render0_lock_watchdog::RECOVER_AFTER_CATCH && map_probe.is_tracking() {
         loop {
             if !RENDER_SUBMIT_RUNTIME.is_locked()
@@ -522,6 +523,7 @@ pub(crate) fn map_render_ppgtt_range(gpu: u64, phys: u64, bytes: usize) -> bool 
 }
 
 pub(crate) fn map_render_ppgtt_scanout_range(gpu: u64, phys: u64, bytes: usize) -> bool {
+    let _ppgtt_mutation = RenderPpgttMutationGuard::acquire();
     let _render0_quiescent = RENDER_SUBMIT_RUNTIME.lock();
     let mut guard = RENDER_PPGTT.lock();
     let Some(ppgtt) = guard.as_mut() else {
@@ -538,6 +540,7 @@ pub(crate) fn unmap_render_ppgtt_range(gpu: u64, bytes: usize) -> bool {
     use crate::gpu::render0_lock_watchdog::{self, TextureMap};
 
     let mut unmap_probe = render0_lock_watchdog::texture_runtime_wait(TextureMap::Unmap);
+    let _ppgtt_mutation = RenderPpgttMutationGuard::acquire();
     let _render0_quiescent = RENDER_SUBMIT_RUNTIME.lock();
     unmap_probe.acquired();
     let mut guard = RENDER_PPGTT.lock();

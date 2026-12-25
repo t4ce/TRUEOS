@@ -182,6 +182,9 @@ fn reserve_warm_render_storage(
     if RESIDENT_SCENE_COPY_QUARANTINED.load(Ordering::Acquire) {
         return None;
     }
+    if submit_name != "shingle-async" && SHINGLE_WAVE_ACTIVE.load(Ordering::Acquire) {
+        poll_shingle_async_retire_only();
+    }
     let render_client = crate::gpu::vgpu::KernelClient::Render;
     match crate::gpu::executor::reserve_kernel_context(render_client) {
         // Recheck under the reservation: another owner may have quarantined
