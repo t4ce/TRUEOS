@@ -19,6 +19,7 @@ use super::{
 
 const CLOSE_TRANSITION_PERIOD_MS: u64 = 16;
 const PENDING_POLL_PERIOD_MS: u64 = 1;
+const MULTI_PLANE_COALESCE_WINDOW_NS: u64 = 4_000_000;
 const MAX_COMPOSITION_WINDOWS: usize = super::window_broker::MAX_WINDOWS * 2;
 const PRESENT_FAILURE_LOG_INTERVAL: u64 = 1_000;
 const PROFILE_INITIAL_REPORT_TURNS: u64 = 16;
@@ -72,6 +73,8 @@ struct Runtime {
     /// True when at least one plane plan was deferred because its published
     /// async Render0 release fence has not yet retired.
     waiting_render_release: bool,
+    /// Monotonic timestamp of the most recent completed display SURFLIVE latch.
+    last_surflive_ns: u64,
 }
 
 #[derive(Default)]
@@ -393,6 +396,7 @@ fn initialize() -> Runtime {
         profile: CompositorCpuProfile::default(),
         live_direct: [None; super::MAX_APPLICATION_PLANE_SLOTS],
         waiting_render_release: false,
+        last_surflive_ns: 0,
     }
 }
 
@@ -551,6 +555,11 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         .profile
         .plan_ns
         .saturating_add(crate::chronos::monotonic_nanos().saturating_sub(phase_started_ns));
+    let active_planes = windows
+        .iter()
+        .fold(0u32, |mask, window| mask | (1u32 << window.plane.slot()))
+        .count_ones();
+    let changed_planes = plans.iter().filter(|plan| plan.changed).count() as u32;
     if !plans.iter().any(|plan| plan.changed) {
         runtime.profile.no_change_turns = runtime.profile.no_change_turns.saturating_add(1);
         if deferred_unretired {
@@ -563,6 +572,17 @@ fn prepare_async_frame(runtime: &mut Runtime) -> Result<Option<PendingFrame>, Ui
         // already matches this broker snapshot. Publish the revision so a
         // caller waiting on a coalesced/no-op transaction cannot stall.
         PRESENTED_BROKER_REVISION.store(broker_revision, Ordering::Release);
+        release_leases(&leases);
+        return Ok(None);
+    }
+    let since_surflive_ns =
+        crate::chronos::monotonic_nanos().saturating_sub(runtime.last_surflive_ns);
+    let should_coalesce = active_planes > 1
+        && runtime.last_surflive_ns != 0
+        && since_surflive_ns < MULTI_PLANE_COALESCE_WINDOW_NS
+        && (deferred_unretired || changed_planes < active_planes);
+    if should_coalesce {
+        runtime.waiting_render_release = true;
         release_leases(&leases);
         return Ok(None);
     }
@@ -1514,6 +1534,8 @@ fn commit_async_frame(runtime: &mut Runtime, pending: &mut PendingFrame) {
         runtime.observed_broker_revision = Some(pending.broker_revision);
         PRESENTED_BROKER_REVISION.store(pending.broker_revision, Ordering::Release);
     }
+    runtime.last_surflive_ns = crate::chronos::monotonic_nanos();
+    super::blueprint_ui4::record_surflive_tick();
     commit_direct_leases(runtime, pending);
     for (window, lease) in pending.windows.iter().zip(&pending.leases) {
         if window.owner == WindowOwner::VIDEO_PLAYER
@@ -1532,6 +1554,7 @@ fn commit_async_frame(runtime: &mut Runtime, pending: &mut PendingFrame) {
         }
     }
     release_leases(&pending.leases);
+    super::blueprint_ui4::reap_retired_frames();
     let elapsed_us = crate::chronos::monotonic_nanos().saturating_sub(pending.started_ns) / 1_000;
     let direct_planes = pending
         .completed

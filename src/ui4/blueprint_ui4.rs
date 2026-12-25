@@ -599,6 +599,12 @@ struct BlueprintResizeEvent {
     resize_epoch: u64,
 }
 
+static LAST_SURFLIVE_TICK: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+pub(super) fn record_surflive_tick() {
+    LAST_SURFLIVE_TICK.store(Instant::now().as_ticks(), Ordering::Release);
+}
+
 #[derive(Copy, Clone, Debug)]
 struct BlueprintVisualCadence {
     target_hz: u32,
@@ -636,7 +642,22 @@ impl BlueprintVisualCadence {
         self.remainder = self.remainder.saturating_add(tick_hz % hz);
         period = period.saturating_add(self.remainder / hz);
         self.remainder %= hz;
-        self.next_tick = self.next_tick.saturating_add(period.max(1));
+        let period = period.max(1);
+        self.next_tick = self.next_tick.saturating_add(period);
+        // Gently phase-lock ~60 Hz visual Blueprints to the physical SURFLIVE
+        // cadence so concurrent windows prepare and flip in the same vblank.
+        if self.target_hz >= 55 {
+            let last_surflive = LAST_SURFLIVE_TICK.load(Ordering::Acquire);
+            if last_surflive != 0
+                && now >= last_surflive
+                && now.saturating_sub(last_surflive) < period / 2
+            {
+                let aligned = last_surflive.saturating_add(period);
+                if aligned >= now.saturating_add(period / 2) {
+                    self.next_tick = aligned;
+                }
+            }
+        }
     }
 }
 
@@ -1129,12 +1150,7 @@ fn open_blueprint_surface(
     visual_target_hz: Option<u32>,
     parent: Option<(WindowId, WindowSessionId)>,
 ) -> u32 {
-    // Preserve the legacy visual/double policy for existing Blueprint callers.
-    let frame_cadence = if visual_target_hz.is_some() {
-        FrameCadence::Dirty
-    } else {
-        cadence
-    };
+    let frame_cadence = cadence;
     open_blueprint_surface_with_cadence(
         x,
         y,
@@ -1200,10 +1216,11 @@ fn open_blueprint_surface_with_cadence_scaled(
         format: ScanoutFormat::Rgba8888Premultiplied,
         width: backing_width,
         height: backing_height,
-        base_color: (visual_target_hz.is_none() || frame_cadence == FrameCadence::Streaming)
+        base_color: visual_target_hz
+            .is_none()
             .then_some(PremultipliedRgba8::TRANSPARENT),
     };
-    let frame = match if visual_target_hz.is_some() && frame_cadence == FrameCadence::Dirty {
+    let frame = match if visual_target_hz.is_some() {
         create_gpu_full_overwrite_frame(frame_spec)
     } else {
         create_frame(frame_spec)

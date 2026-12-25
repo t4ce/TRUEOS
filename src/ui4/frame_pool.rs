@@ -272,22 +272,27 @@ pub(crate) fn create_frame(spec: FrameSpec) -> Result<FrameHandle, FramePoolErro
     create_frame_admitted(spec, false)
 }
 
-/// Create a dirty/double Blueprint frame whose allocations are never CPU
-/// initialized. Publication remains impossible until a full-surface compute
+/// Create a Blueprint visual frame whose allocations are never CPU
+/// initialized. Publication remains impossible until a full-surface GPU
 /// release is attached to the exact acquired allocation.
 pub(crate) fn create_gpu_full_overwrite_frame(
     spec: FrameSpec,
 ) -> Result<FrameHandle, FramePoolError> {
-    if !matches!(
+    let admitted = matches!(
         (spec.content, spec.cadence, spec.buffering, spec.format),
         (
             FrameContent::BlueprintScene,
             super::FrameCadence::Dirty,
             super::FrameBuffering::Double,
             ScanoutFormat::Rgba8888Premultiplied,
+        ) | (
+            FrameContent::BlueprintScene,
+            super::FrameCadence::Streaming,
+            super::FrameBuffering::Triple,
+            ScanoutFormat::Rgba8888Premultiplied,
         )
-    ) || spec.base_color.is_some()
-    {
+    );
+    if !admitted || spec.base_color.is_some() {
         return Err(FramePoolError::UnsupportedFormat);
     }
     create_frame_admitted(spec, true)
@@ -458,6 +463,18 @@ mod resident_scene_frame_destroy_tests {
             crate::intel::render::ResidentSceneReleaseFence::test_async(0x1000, 4096, 0),
         ));
         assert!(!super::frame_has_live_buffer_owners(&frame));
+    }
+
+    #[test]
+    fn gpu_full_overwrite_plan_admits_streaming_triple() {
+        assert!(super::blueprint_gpu_release_plan(
+            crate::ui4::FrameCadence::Streaming,
+            crate::ui4::FrameBuffering::Triple,
+        ));
+        assert!(super::blueprint_gpu_release_plan(
+            crate::ui4::FrameCadence::Dirty,
+            crate::ui4::FrameBuffering::Double,
+        ));
     }
 }
 

@@ -11,10 +11,12 @@ use crate::ring::{RingAcquireError, SlabRing};
 use crate::scene::{rgba, rgba_to_xrgb, Cmd, Handle, Scene, Shingle};
 
 /// Minimal SVG scene loaded once at startup in O(n).
-/// - Root 0: Top bar (`rect`)
-/// - Root 1: Main panel (`<g>`) with background, header, 3 rows, slider track & thumb
-/// - Root 2: Independent status card (`<g>`) proving multi-root geometry
+/// - Root 0: Baseline root shingle covering the viewport (enlarged on resize)
+/// - Root 1: Top bar (`rect`, widened on resize)
+/// - Root 2: Main panel (`<g>`) with background, header, 3 rows, slider track & thumb
+/// - Root 3: Independent status card (`<g>`) proving multi-root geometry
 pub const DEMO_SVG: &[u8] = br##"<svg viewBox="0 0 960 540">
+  <rect x="0" y="0" width="960" height="540" fill="#0D1119" data-z="0.01" />
   <rect x="0" y="0" width="960" height="36" fill="#141821" data-z="0.05" />
   <rect x="16" y="10" width="88" height="16" fill="#F2C94C" data-z="0.06" />
   <rect x="116" y="12" width="140" height="12" fill="#2B3245" data-z="0.06" />
@@ -44,9 +46,14 @@ pub const DEMO_SVG: &[u8] = br##"<svg viewBox="0 0 960 540">
 </svg>"##;
 
 /// Slot indices assigned deterministically by `DEMO_SVG` order.
-const PANEL_GROUP: Handle = Handle(3);
-const ACCENT_BADGE: Handle = Handle(7);
-const SLIDER_THUMB: Handle = Handle(12);
+const BASE_ROOT: Handle = Handle(0);
+const TOP_BAR: Handle = Handle(1);
+const PANEL_GROUP: Handle = Handle(4);
+const ACCENT_BADGE: Handle = Handle(8);
+const SLIDER_THUMB: Handle = Handle(13);
+const TOP_BAR_HEIGHT: f32 = 36.0;
+const INITIAL_VIEWPORT_W: f32 = 960.0;
+const INITIAL_VIEWPORT_H: f32 = 540.0;
 const SLIDER_MIN_X: f32 = 16.0;
 const SLIDER_SPAN_X: f32 = 404.0;
 const OWNED_SLAB_CAPACITY: usize = 64;
@@ -91,6 +98,17 @@ impl<'a> Demo<'a> {
         self.scene.apply(Cmd::Translate(PANEL_GROUP, [dx, dy, 0.0]));
     }
 
+    /// Resize the viewport by enlarging only the baseline root shingle and top
+    /// bar in O(1), keeping all panels, slider, and cards in absolute pixels.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        let w = width.max(1.0);
+        let h = height.max(1.0);
+        self.width = w;
+        self.height = h;
+        self.scene.apply(Cmd::SetDiag(BASE_ROOT, [w, h]));
+        self.scene.apply(Cmd::SetDiag(TOP_BAR, [w, TOP_BAR_HEIGHT]));
+    }
+
     /// Hardware path: dispatch 1 instanced draw call to TRUEOS `vlayer` / `vgpu`.
     pub fn submit_vgpu<S: VgpuSink>(&self, sink: &mut S) -> Result<(), &'static str> {
         let batch = ShingleBatch::from_scene(&self.scene, self.width, self.height, self.time_sec);
@@ -118,6 +136,7 @@ pub struct OwnedDemo {
     pub time_sec: f32,
     slider_t: f32,
     slider_dir: f32,
+    pending_viewport_resize: Option<[f32; 2]>,
 }
 
 impl OwnedDemo {
@@ -126,14 +145,33 @@ impl OwnedDemo {
         let mut ring = SlabRing::<OWNED_SLAB_CAPACITY>::new();
         let report = ring.load_svg(DEMO_SVG);
         debug_assert!(!report.truncated);
-        Self {
+        let mut demo = Self {
             ring,
-            width,
-            height,
+            width: INITIAL_VIEWPORT_W,
+            height: INITIAL_VIEWPORT_H,
             time_sec: 0.0,
             slider_t: 0.25,
             slider_dir: 1.0,
+            pending_viewport_resize: None,
+        };
+        let w = width.max(1.0);
+        let h = height.max(1.0);
+        if w != INITIAL_VIEWPORT_W || h != INITIAL_VIEWPORT_H {
+            demo.set_viewport(w, h);
         }
+        demo
+    }
+
+    /// Record a new viewport extent without mutating the slab before the next
+    /// timeline-gated `step_gated` call. On the next write generation, only
+    /// the baseline root shingle and top bar are enlarged in O(1); all other
+    /// elements stay at their absolute pixel positions.
+    pub fn set_viewport(&mut self, width: f32, height: f32) {
+        let w = width.max(1.0);
+        let h = height.max(1.0);
+        self.width = w;
+        self.height = h;
+        self.pending_viewport_resize = Some([w, h]);
     }
 
     pub fn active_count(&self) -> u32 {
@@ -156,6 +194,10 @@ impl OwnedDemo {
         retired_timeline: u64,
     ) -> Result<usize, RingAcquireError> {
         let generation = self.ring.begin_write(retired_timeline)?;
+        if let Some([w, h]) = self.pending_viewport_resize.take() {
+            self.ring.apply(Cmd::SetDiag(BASE_ROOT, [w, h]));
+            self.ring.apply(Cmd::SetDiag(TOP_BAR, [w, TOP_BAR_HEIGHT]));
+        }
         self.time_sec += dt_sec;
         self.slider_t += dt_sec * 0.45 * self.slider_dir;
         if self.slider_t >= 1.0 {
@@ -388,23 +430,45 @@ mod tests {
         let mut frame = vec![0u8; stride * height as usize];
         let mut demo = OwnedDemo::init(width as f32, height as f32);
 
-        assert_eq!(demo.active_count(), 20);
-        assert_eq!(demo.take_dirty_span(), Some((0, 20 * 64)));
+        assert_eq!(demo.active_count(), 21);
+        assert_eq!(demo.take_dirty_span(), Some((0, 21 * 64)));
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
         assert_eq!(&frame[(20 * stride) + 500 * 4..][..4], &[20, 24, 33, 255]);
-        assert_eq!(&frame[(300 * stride) + 600 * 4..][..4], &[10, 11, 14, 255]);
+        assert_eq!(&frame[(300 * stride) + 600 * 4..][..4], &[13, 17, 25, 255]);
         let before = frame.clone();
 
         demo.step(0.2);
         // The first submit switches to the mirrored second generation, which
         // still carries the initial full-slab dirty proof.
-        assert_eq!(demo.take_dirty_span(), Some((0, 20 * 64)));
+        assert_eq!(demo.take_dirty_span(), Some((0, 21 * 64)));
         demo.step(0.2);
         // Once both generations are coherent, the two edited slots bound to a
-        // 384-byte upload span (slots 7..=12) rather than the active 1280 bytes.
-        assert_eq!(demo.take_dirty_span(), Some((7 * 64, 6 * 64)));
+        // 384-byte upload span (slots 8..=13) rather than the active 1344 bytes.
+        assert_eq!(demo.take_dirty_span(), Some((8 * 64, 6 * 64)));
         demo.blit_ui4_rgba(&mut frame, width, height, stride);
         assert_ne!(frame, before);
         assert!(frame.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    }
+
+    #[test]
+    fn owned_demo_resize_enlarges_baseline_root_and_keeps_children_absolute() {
+        let mut demo = OwnedDemo::init(960.0, 540.0);
+        demo.set_viewport(1400.0, 800.0);
+        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(0));
+
+        let submit = demo.build_submit_v1();
+        assert_eq!(submit.push.viewport, [1400.0, 800.0]);
+        assert_eq!(demo.ring.current_slice()[BASE_ROOT.0 as usize].diag, [1400.0, 800.0]);
+        assert_eq!(demo.ring.current_slice()[TOP_BAR.0 as usize].diag, [1400.0, TOP_BAR_HEIGHT]);
+        assert_eq!(demo.ring.current_slice()[PANEL_GROUP.0 as usize].origin, [48.0, 72.0, 0.10]);
+        assert_eq!(demo.ring.current_slice()[14].origin, [544.0, 72.0, 0.10]);
+        demo.commit_submitted(1);
+
+        // Next generation must mirror the resized baseline root and top bar.
+        assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(1));
+        assert_eq!(demo.ring.current_slice()[BASE_ROOT.0 as usize].diag, [1400.0, 800.0]);
+        assert_eq!(demo.ring.current_slice()[TOP_BAR.0 as usize].diag, [1400.0, TOP_BAR_HEIGHT]);
+        assert_eq!(demo.ring.current_slice()[PANEL_GROUP.0 as usize].origin, [48.0, 72.0, 0.10]);
+        assert_eq!(demo.ring.current_slice()[14].origin, [544.0, 72.0, 0.10]);
     }
 }
