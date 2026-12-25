@@ -1,10 +1,10 @@
 # Shared CPU baseline for the rig (i5-14500T) and Tiger Lake laptop: the custom
 # target intentionally omits cpu because global "cpu": "raptorlake" emits
 # AVX-VNNI instructions unavailable on the laptop. The kernel target specs do
-# permanently enable +ssse3,+sse4.1,+sse4.2,+pclmulqdq,+sha (SSE4.2 + PCLMULQDQ
-# + SHA-NI) so sha2/sha1, pcmpestri, crc32fast, and polyval/ghash compile
-# directly to hardware instructions with zero software fallback or runtime CPUID
-# dispatch.
+# permanently enable +ssse3,+sse4.1,+sse4.2,+pclmulqdq,+sha,+avx,+avx2,+fma
+# (SSE4.2 + PCLMULQDQ + SHA-NI + AVX2 + FMA). _start, ap_start, and
+# trueos_live_update_ap_entry enable CR4.OSXSAVE + XCR0.YMM in pure legacy
+# assembly before any Rust code executes.
 [build]
 target-dir = "tgt"
 target = ".cargo/x86_64-unknown-trueos.json"

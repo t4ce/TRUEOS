@@ -694,7 +694,16 @@ unsafe extern "C" fn trueos_live_update_bsp_commit_trampoline(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn trueos_live_update_ap_entry(lapic_id: u32, slot: u32) -> ! {
+#[unsafe(naked)]
+pub unsafe extern "C" fn trueos_live_update_ap_entry(_lapic_id: u32, _slot: u32) -> ! {
+    core::arch::naked_asm!(
+        "call trueos_early_enable_avx_state",
+        "jmp {inner}",
+        inner = sym trueos_live_update_ap_entry_rust,
+    );
+}
+
+unsafe extern "C" fn trueos_live_update_ap_entry_rust(lapic_id: u32, slot: u32) -> ! {
     // The candidate BSP may publish its fresh global PERCPU_READY before this
     // AP has installed a candidate PerCpu. Clear the generation-N GS pointer
     // so any defensive identity probe sees "not initialized" rather than an

@@ -137,6 +137,9 @@ pub unsafe extern "C" fn _start() -> ! {
         "lea rsp, [rip + {stack} + {stack_size}]",
         // Round down to a 16-byte boundary: RSP % 16 = 0.
         "and rsp, -16",
+        // Enable CR4.OSXSAVE + XCR0 (x87/SSE/YMM) in pure legacy assembly
+        // before any Rust code can execute a VEX instruction.
+        "call trueos_early_enable_avx_state",
         // Enter Rust. CALL pushes an 8-byte return address, so kmain sees
         // RSP % 16 = 8, as SysV requires (including for aligned MOVAPS spills).
         "call {main}",
@@ -264,7 +267,7 @@ pub extern "C" fn kmain() -> ! {
     let simd = cpu::simd_status();
     crate::log_info!(
         target: "boot";
-        "cpu-simd: avx-state={} reason={} avx2-fma={} reason={}\n",
+        "cpu-simd: baseline=avx2-fma-static-required avx-state={} reason={} avx2-fma={} reason={}\n",
         if simd.avx_state_enabled { "yes" } else { "no" },
         simd.avx_state_reason.as_str(),
         if simd.avx2_fma_ready { "yes" } else { "no" },

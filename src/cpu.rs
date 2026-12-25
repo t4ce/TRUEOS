@@ -18,8 +18,47 @@ const _: () = assert!(
         target_feature = "sse4.1",
         target_feature = "sse4.2",
         target_feature = "pclmulqdq",
+        target_feature = "avx",
+        target_feature = "avx2",
+        target_feature = "fma",
     )),
-    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, and sha (SHA-NI)",
+    "TRUEOS x86_64 kernel target must statically enable sse2, ssse3, sse4.1, sse4.2, pclmulqdq, sha (SHA-NI), avx, avx2, and fma",
+);
+
+core::arch::global_asm!(
+    ".global trueos_early_enable_avx_state",
+    ".type trueos_early_enable_avx_state,@function",
+    "trueos_early_enable_avx_state:",
+    "push rbx",
+    "mov rax, cr0",
+    "and rax, -13",
+    "or rax, 0x22",
+    "mov cr0, rax",
+    "mov rax, cr4",
+    "or rax, 0x600",
+    "mov cr4, rax",
+    "mov eax, 1",
+    "xor ecx, ecx",
+    "cpuid",
+    "and ecx, 0x14000000",
+    "cmp ecx, 0x14000000",
+    "jne 2f",
+    "mov rax, cr4",
+    "or rax, 0x40000",
+    "mov cr4, rax",
+    "xor ecx, ecx",
+    "mov eax, 7",
+    "xor edx, edx",
+    "xsetbv",
+    "2:",
+    "fninit",
+    "sub rsp, 8",
+    "mov dword ptr [rsp], 0x1F80",
+    "ldmxcsr [rsp]",
+    "add rsp, 8",
+    "pop rbx",
+    "ret",
+    ".size trueos_early_enable_avx_state, .-trueos_early_enable_avx_state",
 );
 
 
@@ -310,7 +349,16 @@ pub fn restart_current_worker_ap_from_panic() -> ! {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ap_start(cpu: &LimineCpu) -> ! {
+#[unsafe(naked)]
+pub unsafe extern "C" fn ap_start(_cpu: &LimineCpu) -> ! {
+    core::arch::naked_asm!(
+        "call trueos_early_enable_avx_state",
+        "jmp {inner}",
+        inner = sym ap_start_rust,
+    );
+}
+
+unsafe extern "C" fn ap_start_rust(cpu: &LimineCpu) -> ! {
     enable_sse();
     crate::microcode::apply_selected_to_current_cpu("ap");
     let lapic_id = crate::limine::mp_cpu_id(cpu);
@@ -461,11 +509,16 @@ pub fn verify_baseline_features() {
     let sse41 = features.as_ref().is_some_and(|f| f.has_sse41());
     let sse42 = features.as_ref().is_some_and(|f| f.has_sse42());
     let pclmulqdq = features.as_ref().is_some_and(|f| f.has_pclmulqdq());
-    let sha = ext.is_some_and(|f| f.has_sha());
-    if !(ssse3 && sse41 && sse42 && pclmulqdq && sha) {
+    let xsave = features.as_ref().is_some_and(|f| f.has_xsave());
+    let avx = features.as_ref().is_some_and(|f| f.has_avx());
+    let fma = features.as_ref().is_some_and(|f| f.has_fma());
+    let avx2 = ext.as_ref().is_some_and(|f| f.has_avx2());
+    let sha = ext.as_ref().is_some_and(|f| f.has_sha());
+    let xcr0_ymm = XSAVE_AVX_ENABLED.load(Ordering::Acquire);
+    if !(ssse3 && sse41 && sse42 && pclmulqdq && xsave && avx && avx2 && fma && sha && xcr0_ymm) {
         panic!(
-            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} sha={}",
-            ssse3, sse41, sse42, pclmulqdq, sha
+            "CPU missing required baseline features for TRUEOS kernel: ssse3={} sse4.1={} sse4.2={} pclmulqdq={} xsave={} avx={} avx2={} fma={} sha={} xcr0_ymm={}",
+            ssse3, sse41, sse42, pclmulqdq, xsave, avx, avx2, fma, sha, xcr0_ymm
         );
     }
 }
