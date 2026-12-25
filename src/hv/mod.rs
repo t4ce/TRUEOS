@@ -2987,6 +2987,14 @@ fn eject_offline_vm(vm_id: u8, allow_starting: bool) -> Result<bool, EjectError>
         ));
         return Err(EjectError::VmBusy);
     }
+    if let Err(reason) = unsafe { memory::release_guest_vmem_for_vm(vm_id) } {
+        vm.pause_latched.store(true, Ordering::Release);
+        hvwarnf(format_args!(
+            "hv: vm{} lifecycle: resource release retained reason=guest-vmem detail={}",
+            vm_id, reason
+        ));
+        return Err(EjectError::VmBusy);
+    }
     let heap_configured = crate::allocators::hv_guest_heap_stats_if_configured(vm_id).is_some();
     if heap_configured && !crate::allocators::release_hv_guest_heap_for_vm(vm_id) {
         // Keep pause/store state latched so this VM slot cannot be selected for
@@ -6791,6 +6799,7 @@ fn merge_transient_debug_exception(
 
 /// Complete Gate-0-compatible 32-bit protected guest state.  This deliberately
 /// accepts the x86 context's CR3 and registers, never Hull mappings or state.
+#[cfg(feature = "wc3")]
 fn setup_vmcs_protected32_guest(
     input: Protected32GuestInput,
     host_cr0: u64,

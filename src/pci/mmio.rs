@@ -299,7 +299,7 @@ fn align_up(value: u64, align: u64) -> u64 {
     value.div_ceil(align) * align
 }
 
-unsafe fn active_mapper(offset: VirtAddr) -> Result<OffsetPageTable<'static>, MapError> {
+pub(crate) unsafe fn active_mapper(offset: VirtAddr) -> Result<OffsetPageTable<'static>, MapError> {
     let (frame, _) = Cr3::read();
     let phys = frame.start_address().as_u64();
     let table_ptr = (phys + offset.as_u64()) as *mut PageTable;

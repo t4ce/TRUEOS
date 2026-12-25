@@ -1917,10 +1917,11 @@ unsafe fn find_empty_transition_slot(
     kernel_slot: usize,
     hhdm_slot: usize,
     mmio_slot: usize,
+    vmem_slot: usize,
 ) -> Result<usize, LiveUpdateError> {
     let root = root_hhdm as *const u64;
     for slot in (256usize..512).rev() {
-        if slot == kernel_slot || slot == hhdm_slot || slot == mmio_slot {
+        if slot == kernel_slot || slot == hhdm_slot || slot == mmio_slot || slot == vmem_slot {
             continue;
         }
         if ptr::read_volatile(root.add(slot)) & 1 == 0 {
@@ -2000,8 +2001,15 @@ fn stage_candidate(kernel: &[u8]) -> Result<StagedCandidate, LiveUpdateError> {
             "dedicated MMIO PML4 slot collides with boot mappings",
         ));
     }
-    let transition_slot =
-        unsafe { find_empty_transition_slot(root_hhdm, kernel_slot, hhdm_slot, mmio_slot)? };
+    let vmem_slot = crate::vmem::VMEM_PML4_SLOT;
+    if vmem_slot == kernel_slot || vmem_slot == hhdm_slot || vmem_slot == mmio_slot {
+        return Err(LiveUpdateError::Incompatible(
+            "dedicated vmem PML4 slot collides with boot or MMIO mappings",
+        ));
+    }
+    let transition_slot = unsafe {
+        find_empty_transition_slot(root_hhdm, kernel_slot, hhdm_slot, mmio_slot, vmem_slot)?
+    };
     let transition_base = canonical_pml4_slot_base(transition_slot);
 
     let trampoline_start = ptr::addr_of!(__live_update_trampoline_start) as usize;

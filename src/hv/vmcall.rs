@@ -127,6 +127,10 @@ pub const OP_BP_MIO_TCP_SOCKET_BIND: u32 = 0x249; // arg0 socket,payload local a
 pub const OP_BP_MIO_TCP_SOCKET_CONNECT: u32 = 0x24a; // arg0 socket,payload peer address
 pub const OP_BP_MIO_TCP_SOCKET_LISTEN: u32 = 0x24b; // arg0 socket,arg1 backlog
 pub const OP_BP_TIMEZONE_OFFSET_SECONDS: u32 = 0x24c; // arg0 signed UTC seconds -> signed offset
+pub const OP_VMEM_RESERVE: u32 = 0x26a; // arg0 size -> base VA
+pub const OP_VMEM_COMMIT: u32 = 0x26b; // arg0 va, arg1 size -> status
+pub const OP_VMEM_DECOMMIT: u32 = 0x26c; // arg0 va, arg1 size -> freed pages
+pub const OP_VMEM_RELEASE: u32 = 0x26d; // arg0 va, arg1 size -> freed pages
 pub const OP_BP_PLATFORM_WAIT_OBSERVE: u32 = 0x202; // arg0 VM-local key -> generation
 pub const OP_BP_PLATFORM_WAIT_AFTER: u32 = 0x203; // arg0 key,arg1 observed:timeout -> notified
 pub const OP_BP_ASYNC_FS_READ_START: u32 = 0xCE; // payload resolved path -> operation id/rc
@@ -6491,6 +6495,54 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
         OP_BP_TIMEZONE_OFFSET_SECONDS => {
             let offset = crate::locale::utc_offset_seconds((arg0 as i64).max(0) as u64);
             write_response(vm_id, seq, STATUS_OK, offset as i64 as u64, 0);
+            DispatchOutcome::Resume
+        }
+        OP_VMEM_RESERVE => {
+            let Ok(size) = usize::try_from(arg0) else {
+                write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
+                return DispatchOutcome::Resume;
+            };
+            match crate::hv::memory::guest_vmem::reserve_for_vm(vm_id, size) {
+                Ok(base) => write_response(vm_id, seq, STATUS_OK, base, 0),
+                Err(_) => write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_VMEM_COMMIT => {
+            let Ok(size) = usize::try_from(arg1) else {
+                write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
+                return DispatchOutcome::Resume;
+            };
+            match crate::hv::memory::guest_vmem::commit_for_vm(vm_id, arg0, size) {
+                Ok(()) => write_response(vm_id, seq, STATUS_OK, 0, 0),
+                Err(_) => write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_VMEM_DECOMMIT => {
+            let Ok(size) = usize::try_from(arg1) else {
+                write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
+                return DispatchOutcome::Resume;
+            };
+            match crate::hv::memory::guest_vmem::decommit_for_vm(vm_id, arg0, size, || {
+                crate::hv::vpid::invalidate_active_guest_translations(vm_id, "guest-vmem-decommit")
+            }) {
+                Ok(freed) => write_response(vm_id, seq, STATUS_OK, freed as u64, 0),
+                Err(_) => write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_VMEM_RELEASE => {
+            let Ok(size) = usize::try_from(arg1) else {
+                write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
+                return DispatchOutcome::Resume;
+            };
+            match crate::hv::memory::guest_vmem::release_for_vm(vm_id, arg0, size, || {
+                crate::hv::vpid::invalidate_active_guest_translations(vm_id, "guest-vmem-release")
+            }) {
+                Ok(freed) => write_response(vm_id, seq, STATUS_OK, freed as u64, 0),
+                Err(_) => write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0),
+            }
             DispatchOutcome::Resume
         }
         OP_BP_MIO_SOCKET_OPTION => {

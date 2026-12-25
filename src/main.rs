@@ -89,6 +89,7 @@ pub(crate) mod usb3;
 mod user_input_record;
 mod os_assets;
 mod virtio_gpu_logo;
+pub(crate) mod vmem;
 mod wait;
 #[cfg(any(target_os = "trueos", target_os = "zkvm"))]
 mod wls;
@@ -221,6 +222,7 @@ pub extern "C" fn kmain() -> ! {
     percpu::init_bsp();
     microcode::init_from_limine_bsp();
     dma::init_from_limine();
+    vmem::init();
     pci::enumerate_impl();
     log_os::set_emulator_uart_logging(intel::is_emulator_environment());
     intel::init_once();

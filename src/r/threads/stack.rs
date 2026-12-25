@@ -77,31 +77,53 @@ mod backing {
     const NO_CARRIER: usize = usize::MAX;
     static NEXT_VIRTUAL: AtomicU64 = AtomicU64::new(VIRTUAL_BASE);
 
+    enum BackingKind {
+        HostVmem(Option<crate::vmem::VmemReservation>),
+        VmStack {
+            phys: u64,
+            vm_id: u8,
+            heap_backing: NonNull<u8>,
+        },
+    }
+
     pub(super) struct Mapping {
         ptr: NonNull<u8>,
-        phys: u64,
         len: usize,
         carrier: AtomicUsize,
-        vm_id: Option<u8>,
-        heap_backing: Option<NonNull<u8>>,
+        kind: BackingKind,
     }
 
     impl Mapping {
         pub(super) fn new_for_vm(len: usize, vm_id: Option<u8>) -> Option<Self> {
+            let Some(vm) = vm_id else {
+                // Host-only guarded stack: reserve interior + 2 absent guard
+                // pages and commit only the interior via kernel `vmem`.
+                let total = len.checked_add(2 * PAGE_BYTES)?;
+                let reservation = crate::vmem::reserve(total).ok()?;
+                let ptr = match crate::vmem::commit(&reservation, PAGE_BYTES, len) {
+                    Ok(ptr) => ptr,
+                    Err(_) => {
+                        let _ = crate::vmem::release(reservation);
+                        return None;
+                    }
+                };
+                return Some(Self {
+                    ptr,
+                    len,
+                    carrier: AtomicUsize::new(NO_CARRIER),
+                    kind: BackingKind::HostVmem(Some(reservation)),
+                });
+            };
+
             // The Hull's EPT already admits its private heap. Host PMM stack
             // pages are not guest memory and cannot back shared stack pointers.
-            let (phys, virt, heap_backing) = if let Some(vm) = vm_id {
-                let layout = core::alloc::Layout::from_size_align(len, PAGE_BYTES).ok()?;
-                let pointer = NonNull::new(unsafe { crate::allocators::alloc_raw_hv_guest(vm, layout) })?;
-                let Some(physical) = crate::phys::virt_to_phys_checked(pointer.as_ptr()) else {
-                    unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
-                    return None;
-                };
-                (physical, pointer.as_ptr() as usize, Some(pointer))
-            } else {
-                let arena = crate::phys::reserve_heap_arena(len, PAGE_BYTES)?;
-                (arena.phys_start, arena.virt_start, None)
+            let layout = core::alloc::Layout::from_size_align(len, PAGE_BYTES).ok()?;
+            let pointer = NonNull::new(unsafe { crate::allocators::alloc_raw_hv_guest(vm, layout) })?;
+            let Some(phys) = crate::phys::virt_to_phys_checked(pointer.as_ptr()) else {
+                unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
+                return None;
             };
+            let virt = pointer.as_ptr() as usize;
             let total = (len + 2 * PAGE_BYTES) as u64;
             let reserved = NEXT_VIRTUAL.try_update(Ordering::AcqRel, Ordering::Acquire, |next| {
                 next.checked_add(total).filter(|end| *end <= VIRTUAL_LIMIT)
@@ -109,7 +131,7 @@ mod backing {
             let base = match reserved {
                 Ok(base) => base + PAGE_BYTES as u64,
                 Err(_) => {
-                    release_backing(phys, len, heap_backing);
+                    unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
                     return None;
                 }
             };
@@ -117,24 +139,25 @@ mod backing {
             unsafe { core::ptr::write_bytes(virt as *mut u8, 0, len) };
             match unsafe { crate::pci::mmio::map_guarded_stack(base, phys, len) } {
                 Ok(ptr) => {
-                    if let Some(vm) = vm_id {
-                        if crate::hv::memory::map_thread_stack(vm, base, phys, len).is_err() {
-                            unsafe { crate::pci::mmio::unmap_guarded_stack(base, phys, len) }
-                                .expect("rejected guest stack host alias rollback");
-                            release_backing(phys, len, heap_backing);
-                            return None;
-                        }
+                    if crate::hv::memory::map_thread_stack(vm, base, phys, len).is_err() {
+                        unsafe { crate::pci::mmio::unmap_guarded_stack(base, phys, len) }
+                            .expect("rejected guest stack host alias rollback");
+                        unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
+                        return None;
                     }
                     Some(Self {
-                    ptr,
-                    phys,
-                    len,
-                    carrier: AtomicUsize::new(NO_CARRIER),
-                    vm_id,
-                    heap_backing,
-                }) },
+                        ptr,
+                        len,
+                        carrier: AtomicUsize::new(NO_CARRIER),
+                        kind: BackingKind::VmStack {
+                            phys,
+                            vm_id: vm,
+                            heap_backing: pointer,
+                        },
+                    })
+                }
                 Err(_) => {
-                    release_backing(phys, len, heap_backing);
+                    unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
                     None
                 }
             }
@@ -156,14 +179,6 @@ mod backing {
         }
     }
 
-    fn release_backing(phys: u64, len: usize, heap_backing: Option<NonNull<u8>>) {
-        if let Some(pointer) = heap_backing {
-            unsafe { crate::allocators::dealloc_raw(pointer.as_ptr()) };
-        } else {
-            assert!(crate::phys::free_phys_range(phys, len), "failed to release stack backing");
-        }
-    }
-
     impl Drop for Mapping {
         fn drop(&mut self) {
             let carrier = self.carrier.load(Ordering::Acquire);
@@ -173,15 +188,36 @@ mod backing {
             );
             // Verification failures retain PMM backing: never
             // recycle pages while a live alias could still address them.
-            unsafe {
-                crate::pci::mmio::unmap_guarded_stack(self.ptr.as_ptr() as u64, self.phys, self.len)
-            }
-            .expect("failed to retire owned guarded stack");
-            if let Some(vm) = self.vm_id {
-                crate::hv::memory::unmap_thread_stack(vm, self.ptr.as_ptr() as u64, self.phys, self.len)
+            match &mut self.kind {
+                BackingKind::HostVmem(reservation) => {
+                    if let Some(reservation) = reservation.take() {
+                        crate::vmem::release(reservation)
+                            .expect("failed to retire host vmem stack");
+                    }
+                }
+                BackingKind::VmStack {
+                    phys,
+                    vm_id,
+                    heap_backing,
+                } => {
+                    unsafe {
+                        crate::pci::mmio::unmap_guarded_stack(
+                            self.ptr.as_ptr() as u64,
+                            *phys,
+                            self.len,
+                        )
+                    }
+                    .expect("failed to retire owned guarded stack");
+                    crate::hv::memory::unmap_thread_stack(
+                        *vm_id,
+                        self.ptr.as_ptr() as u64,
+                        *phys,
+                        self.len,
+                    )
                     .expect("retired guest stack alias ownership");
+                    unsafe { crate::allocators::dealloc_raw(heap_backing.as_ptr()) };
+                }
             }
-            release_backing(self.phys, self.len, self.heap_backing);
         }
     }
 }

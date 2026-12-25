@@ -6,8 +6,10 @@ use alloc::vec::Vec;
 use spin::Mutex;
 
 mod carrier;
+pub(crate) mod guest_vmem;
 mod thread_stack;
 pub(crate) use carrier::CarrierAddressSpace;
+pub(crate) use guest_vmem::release_guest_vmem_for_vm;
 pub(crate) use thread_stack::{map_thread_stack, unmap_thread_stack, release_thread_stack_tables_for_vm};
 
 #[inline]
@@ -1510,6 +1512,7 @@ pub fn build_guest_cr3_for_vm_with_mode(
         };
         *next_pt.lock() = pt_slot;
         thread_stack::restore_root_for_vm(vm_id, guest_pml4)?;
+        guest_vmem::restore_root_for_vm(vm_id, guest_pml4)?;
         reapply_active_guest_rel_exec(vm_id)?;
         hvlogf(format_args!(
             "hv: vm{} reporting: heap map done pt_used={}",

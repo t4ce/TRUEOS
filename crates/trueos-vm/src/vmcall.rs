@@ -731,3 +731,7 @@ pub const OP_BP_VGPU_FLUX_Q8_MATMUL_DP4A_V1: u32 = 0x266;
 pub const OP_BP_VGPU_FLUX_CONV3X3_F16_V1: u32 = 0x267;
 pub const OP_BP_VGPU_FLUX_BATCH_SUBMIT_V1: u32 = 0x268;
 pub const OP_BP_VGPU_FLUX_BATCH_POLL_V1: u32 = 0x269;
+pub const OP_VMEM_RESERVE: u32 = 0x26a;
+pub const OP_VMEM_COMMIT: u32 = 0x26b;
+pub const OP_VMEM_DECOMMIT: u32 = 0x26c;
+pub const OP_VMEM_RELEASE: u32 = 0x26d;

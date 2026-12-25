@@ -194,6 +194,143 @@ pub unsafe extern "C" fn sys_dealloc(ptr: *mut u8) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn sys_vmem_reserve(size: usize) -> *mut u8 {
+    if size == 0 {
+        return ptr::null_mut();
+    }
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, base) =
+            trueos_vm::vmcall::call(trueos_vm::vmcall::OP_VMEM_RESERVE, size as u64, 0);
+        return if status == trueos_vm::vmcall::STATUS_OK {
+            base as *mut u8
+        } else {
+            ptr::null_mut()
+        };
+    }
+    if let Some(vm_id) = active_abi_alloc_guest_vm_id() {
+        return crate::hv::memory::guest_vmem::reserve_for_vm(vm_id, size)
+            .map(|base| base as *mut u8)
+            .unwrap_or(ptr::null_mut());
+    }
+    crate::vmem::reserve_raw(size).unwrap_or(ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sys_vmem_commit(ptr: *mut u8, size: usize) -> i32 {
+    if size == 0 {
+        return 0;
+    }
+    if ptr.is_null() {
+        return -1;
+    }
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, _) = trueos_vm::vmcall::call(
+            trueos_vm::vmcall::OP_VMEM_COMMIT,
+            ptr as usize as u64,
+            size as u64,
+        );
+        return if status == trueos_vm::vmcall::STATUS_OK {
+            0
+        } else {
+            -1
+        };
+    }
+    if let Some(vm_id) = active_abi_alloc_guest_vm_id() {
+        return if crate::hv::memory::guest_vmem::commit_for_vm(vm_id, ptr as usize as u64, size)
+            .is_ok()
+        {
+            0
+        } else {
+            -1
+        };
+    }
+    if crate::vmem::commit_raw(ptr, size).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sys_vmem_decommit(ptr: *mut u8, size: usize) -> i32 {
+    if size == 0 {
+        return 0;
+    }
+    if ptr.is_null() {
+        return -1;
+    }
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, _) = trueos_vm::vmcall::call(
+            trueos_vm::vmcall::OP_VMEM_DECOMMIT,
+            ptr as usize as u64,
+            size as u64,
+        );
+        return if status == trueos_vm::vmcall::STATUS_OK {
+            0
+        } else {
+            -1
+        };
+    }
+    if let Some(vm_id) = active_abi_alloc_guest_vm_id() {
+        return if crate::hv::memory::guest_vmem::decommit_for_vm(
+            vm_id,
+            ptr as usize as u64,
+            size,
+            || Ok(()),
+        )
+        .is_ok()
+        {
+            0
+        } else {
+            -1
+        };
+    }
+    if crate::vmem::decommit_raw(ptr, size).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sys_vmem_release(ptr: *mut u8, size: usize) -> i32 {
+    if ptr.is_null() || size == 0 {
+        return 0;
+    }
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        let (status, _) = trueos_vm::vmcall::call(
+            trueos_vm::vmcall::OP_VMEM_RELEASE,
+            ptr as usize as u64,
+            size as u64,
+        );
+        return if status == trueos_vm::vmcall::STATUS_OK {
+            0
+        } else {
+            -1
+        };
+    }
+    if let Some(vm_id) = active_abi_alloc_guest_vm_id() {
+        return if crate::hv::memory::guest_vmem::release_for_vm(
+            vm_id,
+            ptr as usize as u64,
+            size,
+            || Ok(()),
+        )
+        .is_ok()
+        {
+            0
+        } else {
+            -1
+        };
+    }
+    if crate::vmem::release_raw(ptr, size).is_ok() {
+        0
+    } else {
+        -1
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sys_rand(recv_buf: *mut u32, words: usize) {
     if recv_buf.is_null() || words == 0 {
         return;

@@ -1291,6 +1291,10 @@ fn resolve_runtime_abi_import(name: &str) -> Option<usize> {
     match name {
         "sys_alloc_aligned" => Some(crate::native_abi::sys_alloc_aligned as *const () as usize),
         "sys_dealloc" => Some(crate::native_abi::sys_dealloc as *const () as usize),
+        "sys_vmem_reserve" => Some(crate::native_abi::sys_vmem_reserve as *const () as usize),
+        "sys_vmem_commit" => Some(crate::native_abi::sys_vmem_commit as *const () as usize),
+        "sys_vmem_decommit" => Some(crate::native_abi::sys_vmem_decommit as *const () as usize),
+        "sys_vmem_release" => Some(crate::native_abi::sys_vmem_release as *const () as usize),
         "sys_rand" => Some(crate::native_abi::sys_rand as *const () as usize),
         "trueos_cabi_random_bytes_v1" => {
             Some(crate::native_abi::trueos_cabi_random_bytes_v1 as *const () as usize)
