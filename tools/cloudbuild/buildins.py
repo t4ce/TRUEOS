@@ -211,12 +211,17 @@ def run_reference_generator(kernel: Path, output: Path, *, check: bool = False) 
         raise ValueError("staged Edit API reference is stale or failed generation" + (": " + detail.strip() if detail else ""))
 
 
-def stage_editor_dependency(builder, output: Path, kernel: Path, names: list[str]) -> dict[Path, Path]:
+def stage_editor_dependency(builder, output: Path, kernel: Path, names: list[str],
+                            overlays: dict[tuple[str, str], Path]) -> dict[Path, Path]:
     if "edit" not in names:
         return {}
-    candidates = [path for path in external_dependency_roots(builder, names)
-                  if path.name == "trueos-ide" and (path / "Cargo.toml").is_file()
-                  and tomllib.loads((path / "Cargo.toml").read_text()).get("package", {}).get("name") == "trueos-ide"]
+    candidates = [path for (package, _), path in overlays.items() if package == "trueos-ide"]
+    if not candidates:
+        # Keep compatibility with older builders which selected this crate via
+        # a direct manifest path instead of the centralized patch catalog.
+        candidates = [path for path in external_dependency_roots(builder, names)
+                      if path.name == "trueos-ide" and (path / "Cargo.toml").is_file()
+                      and tomllib.loads((path / "Cargo.toml").read_text()).get("package", {}).get("name") == "trueos-ide"]
     if len(candidates) != 1:
         raise ValueError("Edit must resolve exactly one trueos-ide source crate; review the buildin adapter")
     original = candidates[0].resolve()
@@ -240,6 +245,8 @@ def stage_editor_dependency(builder, output: Path, kernel: Path, names: list[str
         else:
             builder.write_changed(staged / path.name, transformed.get(path, path.read_bytes()))
     run_reference_generator(kernel, output)
+    for key in [key for key in overlays if key[0] == "trueos-ide"]:
+        overlays[key] = staged
     return {original: staged}
 
 
@@ -501,12 +508,12 @@ def build_selected(builder, output: Path, kernel: Path, profile: str, names: lis
     # Validation and std/sysroot selection visit only selected applications.
     needs_std = any(builder.settings(name)[2] for name in names)
     (output / ".building").touch()
-    redirects = stage_editor_dependency(builder, output, kernel, names)
+    overlays = builder.patches(kernel)
+    redirects = stage_editor_dependency(builder, output, kernel, names, overlays)
     before = source_digest(builder, kernel, names, output)
     generated = generated_state(output, names)
     cargo, binaries, env = builder.tool_environment(output, kernel, needs_std)
     env["TRUEOS_API_SOURCE_ROOT"] = str(kernel)
-    overlays = builder.patches(kernel)
     original_dependency_path = builder.dependency_path
 
     def redirected_dependency_path(relative, original, staged, app_root):

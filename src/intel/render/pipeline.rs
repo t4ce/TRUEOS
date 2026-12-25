@@ -1733,6 +1733,15 @@ fn write_triangle_probe_state_with_flush(
                 | (BLEND_FUNCTION_ADD << 5);
             blend[2] = 0;
         }
+        TriangleBlendProbeMode::OpaqueAlphaToOne => {
+            // Gen12 BLEND_STATE header DW0 bit 29 = AlphaToOneEnable.
+            // Forces src0.a = 1.0 (0xFF in RGBA8) on every covered pixel while
+            // keeping ColorBufferBlendEnable = 0 and all four RGBA write channels
+            // enabled (full 32-bit write-only store, zero PAT3-UC RMW).
+            blend[0] = 1 << 29;
+            blend[1] = 0;
+            blend[2] = 0;
+        }
         // Mesa's trivial path mainly relies on PS_BLEND HasWriteableRT with a
         // boring zeroed blend-state payload.
         TriangleBlendProbeMode::MesaZeroedState

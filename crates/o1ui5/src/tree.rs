@@ -369,7 +369,6 @@ pub(crate) struct TreeGenerator {
     grow_cursor: u32,
     live: u32,
     emission_flash: f32,
-    paused: bool,
     initialized: bool,
     pending_resize: Option<[f32; 2]>,
 }
@@ -395,7 +394,6 @@ impl TreeGenerator {
             grow_cursor: 0,
             live: 0,
             emission_flash: 0.0,
-            paused: false,
             initialized: false,
             pending_resize: None,
         }
@@ -407,19 +405,6 @@ impl TreeGenerator {
 
     pub(crate) fn time_sec(&self) -> f32 {
         self.time
-    }
-
-    pub(crate) fn is_paused(&self) -> bool {
-        self.paused
-    }
-
-    pub(crate) fn set_paused(&mut self, paused: bool) {
-        self.paused = paused;
-    }
-
-    pub(crate) fn toggle_paused(&mut self) -> bool {
-        self.paused = !self.paused;
-        self.paused
     }
 
     pub(crate) fn set_viewport(&mut self, width: f32, height: f32) {
@@ -493,7 +478,7 @@ impl TreeGenerator {
             return;
         }
         self.apply_pending_resize(backend);
-        if self.paused || !(dt_sec > 0.0) {
+        if !(dt_sec > 0.0) {
             return;
         }
         let dt = if dt_sec > 0.1 { 0.1 } else { dt_sec };

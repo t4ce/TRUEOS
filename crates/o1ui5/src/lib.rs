@@ -10,14 +10,14 @@
 //!   reuse for newly forged shingles (no diff engine).
 //! - `pipe`:  80-byte push-constant contract (`FramePush`), `VgpuSink` trait for
 //!   TRUEOS `vlayer`/`vgpu`, and embedded procedural 2-triangle WGSL shader.
-//! - `demo`:  Retained shingle-tree generator that grows, moves, shrinks, and
-//!   recycles hierarchical shingles across a `ui4` frame or dispatches straight
-//!   to `vgpu`. Space toggles its pause state in the Blueprint app.
+//! - `demo`:  The default mostly-static dashboard plus an optional retained
+//!   shingle-tree generator that grows, moves, shrinks, and recycles
+//!   hierarchical shingles. Space swaps between both views in the Blueprint app.
 //!
 //! ## 2-Line `ui4` Quickstart
 //! ```ignore
 //! // Once (backing slab can live in static memory or a PAT0/WB DDR5 MappedRange):
-//! let mut slab = [o1ui5::Shingle::HIDDEN; o1ui5::TREE_SLAB_CAPACITY];
+//! let mut slab = [o1ui5::Shingle::HIDDEN; o1ui5::STATIC_SLAB_CAPACITY];
 //! let mut demo = o1ui5::Demo::init(&mut slab, width as f32, height as f32);
 //!
 //! // Per frame inside the ui4 frame loop:
@@ -34,7 +34,7 @@ pub mod scene;
 pub mod telemetry;
 mod tree;
 
-pub use demo::{Demo, OwnedDemo};
+pub use demo::{Demo, DemoMode, OwnedDemo, STATIC_SLAB_CAPACITY};
 pub use pipe::{
     fnv1a64, FramePush, ShingleBatch, ShingleFloorSubmitV1, ShingleSink, ShingleSubmissionReceipt,
     ShingleSubmitError, VgpuSink, SHINGLE_WGSL, SHINGLE_WGSL_FNV1A64,

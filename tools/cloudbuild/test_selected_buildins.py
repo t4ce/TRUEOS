@@ -39,6 +39,10 @@ def tool_environment(output, kernel, needs_std):
     log(["toolchain", needs_std])
     return Path("/sentinel/bin/cargo"), Path("/sentinel/bin"), dict(os.environ)
 def patches(kernel):
+    if os.environ.get("TRUEOS_TEST_CENTRAL_SOURCES"):
+        crates = ROOT.parent / "TRUEOS-Blueprints/crates"
+        return {("trueos-ide", "0.1.0"): crates / "trueos-ide",
+                ("trueos-redb", "0.1.0"): crates / "trueos-redb"}
     return {}
 def input_roots(kernel):
     names = json.loads((ROOT / "buildins.json").read_text())["buildins"]
@@ -65,8 +69,13 @@ def build_app(name, output, profile, cargo, binaries, env, overlays):
     payload = b"TRBP" + (ROOT / name / "src/main.rs").read_bytes()
     if name in ("edit", "hull"):
         manifest = ROOT / name / "Cargo.toml"
-        relative = tomllib.loads(manifest.read_text())["dependencies"]["trueos-ide"]["path"]
-        destination = dependency_path(relative, manifest, output / "sources" / name / "Cargo.toml", ROOT / name)
+        dependency = tomllib.loads(manifest.read_text())["dependencies"]["trueos-ide"]
+        if "path" in dependency:
+            destination = dependency_path(dependency["path"], manifest,
+                                          output / "sources" / name / "Cargo.toml", ROOT / name)
+        else:
+            destination = next(path for (package, _), path in overlays.items()
+                               if package == "trueos-ide")
         log(["dependency", name, str(destination)])
         if name == "edit":
             # Simulate the actual API-reference build.rs side effect. Routing
@@ -184,7 +193,8 @@ class SelectedBuildinsTests(unittest.TestCase):
         self.calls = self.directory / "calls.jsonl"
         self.environment = dict(os.environ, TRUEOS_TEST_CALLS=str(self.calls),
                                 PATH=str(bindir) + os.pathsep + os.environ["PATH"])
-        for key in ("TRUEOS_TEST_FAIL_APP", "TRUEOS_TEST_STD_APP", "TRUEOS_TEST_IMPORTS"):
+        for key in ("TRUEOS_TEST_CENTRAL_SOURCES", "TRUEOS_TEST_FAIL_APP",
+                    "TRUEOS_TEST_STD_APP", "TRUEOS_TEST_IMPORTS"):
             self.environment.pop(key, None)
 
     def test_selected_bundle_requires_explicit_companions_before_compilation(self):
@@ -445,6 +455,24 @@ class SelectedBuildinsTests(unittest.TestCase):
         self.assertIn(str(self.ide), result.stdout)
         self.assertIn(str(self.kernel / "api-input.rs"), result.stdout)
         self.assertIn(str(staged), result.stdout)
+
+    def test_edit_uses_centralized_source_catalog_without_manifest_paths(self):
+        self.environment["TRUEOS_TEST_CENTRAL_SOURCES"] = "1"
+        for name in ("edit", "hull"):
+            (self.source / name / "Cargo.toml").write_text(
+                f'[package]\nname="{name}"\nversion="0.1.0"\n'
+                '[dependencies]\ntrueos-ide={version="0.1.0"}\n')
+        originals = {path.relative_to(self.ide): path.read_bytes()
+                     for path in self.ide.rglob("*") if path.is_file()}
+        self.successful_build("edit,hull")
+        staged = self.output / "dependencies/trueos-ide"
+        self.assertEqual([call[2] for call in self.recorded_calls()
+                          if call[0] == "dependency"], [str(staged), str(staged)])
+        self.assertEqual(
+            {path.relative_to(self.ide): path.read_bytes()
+             for path in self.ide.rglob("*") if path.is_file()}, originals)
+        result = self.run_adapter("edit,hull", check=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_edit_reference_cache_is_preserved_and_api_changes_require_regeneration(self):
         self.successful_build("edit")

@@ -635,13 +635,17 @@ fn encode_shingle_async_slot(
         // Immediate opaque write-only path: hardware alpha blending directly
         // onto a PAT3-UC scanout target triggers a fullscreen uncached DRAM
         // read-modify-write pass (measured ~27 ms at 1280x1440 / ~39 ms at
-        // 2560x1440). Future scene blending should target a PAT0-WB/L3 buffer
-        // with resolve, or split opaque vs translucent passes.
+        // 2560x1440). OpaqueAlphaToOne forces every drawn shingle pixel's
+        // output alpha to 1.0 (255) so translucent shingles cannot punch
+        // A < 255 holes into the UI4 Rgba8888Premultiplied scanout frame while
+        // keeping the write-only zero-RMW path on PAT3-UC. Future scene
+        // blending should target a PAT0-WB/L3 buffer with resolve, or split
+        // opaque vs translucent passes.
         let draw_probe_state = write_triangle_probe_state_unflushed(
             draw_warm,
             draw,
             draw_shader_layout,
-            TriangleBlendProbeMode::MesaZeroedState,
+            TriangleBlendProbeMode::OpaqueAlphaToOne,
             BackendProbeMode::MesaLike,
             [0.0, 0.0],
         )?;
@@ -658,7 +662,7 @@ fn encode_shingle_async_slot(
             &mut draw_sec[RESIDENT_SECONDARY_ENTRY_PREFIX_DWORDS..],
             draw_warm,
             draw,
-            TriangleBlendProbeMode::MesaZeroedState,
+            TriangleBlendProbeMode::OpaqueAlphaToOne,
             None,
             draw_pipeline,
             draw_shader_layout,

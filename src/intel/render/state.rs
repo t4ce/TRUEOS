@@ -871,6 +871,7 @@ enum TriangleBlendProbeMode {
     },
     MesaZeroedState,
     MesaZeroedNoBlendPointer,
+    OpaqueAlphaToOne,
 }
 
 /// Optional fixed-function depth contract for one triangle submission.
@@ -910,6 +911,7 @@ impl TriangleBlendProbeMode {
             Self::FixedFunction { .. } => "fixed-function",
             Self::MesaZeroedState => "mesa-zeroed",
             Self::MesaZeroedNoBlendPointer => "mesa-zeroed-no-blend-ptr",
+            Self::OpaqueAlphaToOne => "opaque-alpha-to-one",
         }
     }
 
