@@ -273,11 +273,11 @@ echo "$TEST_ROOT/test sysroot"
 ''')
         self.script(self.root / 'test sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-objcopy', '''
 test "$LD_LIBRARY_PATH" = "$TEST_ROOT/test sysroot/lib:inherited-libraries"
-test "$1" = --strip-debug
+test "$1" = --strip-all
 test_kernel_target=${CARGO_TARGET_DIR:-tgt}
 test "$2" = "$test_kernel_target/x86_64-unknown-trueos/$TEST_KERNEL_PROFILE/TRUEOS"
 test "$(cat "$2")" = kernel
-echo strip-debug >> "$TEST_ROOT/trace"
+echo strip-all >> "$TEST_ROOT/trace"
 if [[ ${OBJCOPY_STATUS:-0} != 0 ]]; then exit "$OBJCOPY_STATUS"; fi
 echo runtime > "$3"
 ''')
@@ -338,7 +338,7 @@ echo runtime > "$3"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
                          [RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked',
-                          'cargo boot', 'strip-debug', 'bundle'])
+                          'cargo boot', 'strip-all', 'bundle'])
 
     def test_failed_api_generation_stops_before_apps_and_preserves_publication(self):
         script = self.prepare_fixture('release')
@@ -369,7 +369,7 @@ echo runtime > "$3"
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-debug', 'bundle'])
+                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-all', 'bundle'])
         self.assertEqual((self.root / 'Cargo.lock').read_text(), 'resolved lock\n')
         self.assertEqual((self.root / 'tgt/pxe-current/TRUEOS.elf').read_text(), 'runtime\n')
         self.assertEqual((self.root / 'tgt/usb-debug/TRUEOS.elf').read_text(), 'runtime\n')
@@ -396,8 +396,8 @@ echo runtime > "$3"
         self.assertEqual((self.root / 'tgt/TrueOS.tar.lz4').resolve(), release.resolve())
         self.assertEqual((self.root / 'tgt/pxe-current/TRUEOS.elf').read_text(), 'runtime\n')
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-debug', 'bundle',
-                          RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked', 'cargo boot', 'strip-debug', 'bundle'])
+                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-all', 'bundle',
+                          RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked', 'cargo boot', 'strip-all', 'bundle'])
 
     def test_failed_app_build_leaves_the_previous_publication_intact(self):
         script = self.prepare_fixture()
@@ -423,7 +423,7 @@ echo runtime > "$3"
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 23, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-debug'])
+                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-all'])
         self.assertEqual((current / 'TRUEOS.elf').read_bytes(), b'previous')
         self.assertFalse((self.root / 'tgt/usb-debug').exists())
 
@@ -449,7 +449,7 @@ echo runtime > "$3"
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 24, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-debug', 'bundle'])
+                         [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-all', 'bundle'])
         self.assertEqual(current.resolve(), previous)
         self.assertEqual((current / 'TRUEOS.elf').read_bytes(), b'previous kernel')
         self.assertEqual(profile.read_bytes(), b'previous archive')

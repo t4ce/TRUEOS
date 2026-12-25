@@ -143,7 +143,8 @@ TOPICS: dict[str, dict[str, Any]] = {
                                                       'TRUEOS_BAREMETAL_LOG_SLOTS'],
                                         'commands': {'start': 'bash tools/baremetal-log-drain.sh start',
                                                      'status': 'bash tools/baremetal-log-drain.sh status',
-                                                     'stop': 'bash tools/baremetal-log-drain.sh stop'}},
+                                                     'stop': 'bash tools/baremetal-log-drain.sh stop'},
+                                        'symbolize': 'python3 tools/rig-addr2line.py bld/baremetal-logs/LatestOfThree.logs'},
                           'emulator': {'transport': 'TRUEOS emulator UART -> QEMU serial TCP 127.0.0.1:5555 -> '
                                                     'tools/emulator-log-capture.sh',
                                        'directory': 'bld/emulator-logs',
@@ -164,6 +165,7 @@ TOPICS: dict[str, dict[str, Any]] = {
              'sources': ['src/log_os.rs',
                          'vendor/log-os/src/flags.rs',
                          'tools/baremetal-log-drain.sh',
+                         'tools/rig-addr2line.py',
                          '../tools/emulator-log-capture.sh'],
              'build_integration': 'cargo rig/rigreal do not start or rotate log collectors. Confirm the drain is '
                                   'running before attributing a capture to the current boot.'},
@@ -333,9 +335,9 @@ TOPICS: dict[str, dict[str, Any]] = {
                   'for embedding in the kernel.',
                   'Build the kernel with the verified complete builtin generation and build the release '
                   'native UEFI loader.',
-                  'Build the dev kernel at opt-level 1 without debug information or symbol tables. '
-                  'Use bundled rust-objcopy --strip-debug to remove any debug data from local profile '
-                  'overrides when staging the runtime ELF.',
+                  'Build both kernels with debug=line-tables-only and strip=none so '
+                  'tgt/x86_64-unknown-trueos/{debug,release}/TRUEOS keeps symbols and line tables. '
+                  'Use bundled rust-objcopy --strip-all only when staging the published runtime ELF.',
                   'Stage BOOTX64.EFI, TRUEOS.elf, and GuC firmware in one immutable tgt/rig-images '
                   'generation and create TrueOS.tar.lz4 from those exact three files before publication.',
                   'Atomically select the complete generation via tgt/pxe-current and update the profile '
@@ -387,11 +389,17 @@ TOPICS: dict[str, dict[str, Any]] = {
             'Native UEFI PXE uses the prepared files directly.',
      'cargo': 'Apps use normal Cargo scheduling; CARGO_BUILD_JOBS selects the job count when supplied. '
               'Dev app builds explicitly use opt-level 0, LTO disabled, incremental compilation, and '
-              '256 codegen units. The dev kernel uses opt-level 1, debug=false, and strip=symbols; '
-              'debug assertions, overflow checks, frame pointers, and incremental compilation remain '
-              'enabled. The normal linker -r step '
+              '256 codegen units. The dev kernel uses opt-level 1, while release uses opt-level 3, '
+              'thin LTO, and 16 codegen units. Both kernels use debug=line-tables-only and strip=none '
+              'so tgt keeps symbols and line tables for addr2line; publication uses rust-objcopy '
+              '--strip-all on the runtime copy. Debug assertions, overflow checks, frame pointers, and '
+              'incremental compilation remain enabled for development. The normal linker -r step '
               'produces the tracked .o module; explicit objcopy debug stripping precedes existing '
               'Blueprint and AppDB packaging.',
+     'symbolize': 'python3 tools/rig-addr2line.py bld/baremetal-logs/LatestOfThree.logs',
+     'symbolize_note': 'Resolves kernel backtrace addresses from rig logs with addr2line; uses the '
+                       'newest tgt kernel ELF by default. Pass --profile debug or --profile release '
+                       'when the log belongs to a different build.',
      'release_profile': {
          'config': '../TRUEOS-Buildins/tools/release-profile.toml',
          'settings': {'codegen-units': 1, 'debug': 'full', 'lto': 'fat',
@@ -412,6 +420,7 @@ TOPICS: dict[str, dict[str, Any]] = {
                  'tools/trueos-boot/prepare.sh',
                  'tools/netboot/pxe3.js',
                  'tools/rig-reset.sh',
+                 'tools/rig-addr2line.py',
                  '../TRUEOS-Buildins/tools/build.py',
                  '../TRUEOS-Buildins/tools/release-profile.toml',
                  'tools/appdb-seed/src/main.rs',

@@ -181,16 +181,17 @@ trueos-appbundle = { path = "../TRUEOS-Blueprints/crates/trueos-appbundle" }
 panic = "abort"
 opt-level = 1
 lto = "off"
-# Rig diagnostics use runtime logs and raw frame-pointer backtraces.
-debug = false
-strip = "symbols"
+# Keep symbols and line tables in tgt for addr2line; publication strips them.
+debug = "line-tables-only"
+strip = "none"
 
 [profile.release]
 panic = "abort"
 lto = "thin"
 codegen-units = 16
-strip = true
-debug = false
+# Keep symbols and line tables in tgt for addr2line; publication strips them.
+debug = "line-tables-only"
+strip = "none"
 opt-level = 3
 
 [patch.crates-io]

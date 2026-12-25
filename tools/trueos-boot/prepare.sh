@@ -110,7 +110,7 @@ else
     printf 'Kernel-only build: skipping buildin compilation, API reference generation, and app payload embedding.\n'
 fi
 if [ "$TRUEOS_BUILDINS_NATIVE_ONLY" = 1 ]; then
-    # The map records live symbols even though the release ELF strips them.
+    # Keep the map beside the isolated kernel for diagnosing the published ELF.
     cargo rustc --bin TRUEOS "${args[@]}" "${kernel_feature_args[@]}" -- -C "link-arg=-Map=$experiment/kernel.map"
     test -s "$experiment/kernel.map"
 else
@@ -125,12 +125,12 @@ if [ "$profile" = debug ]; then bundle_link=rigdev.tar.lz4; fi
 trap 'rm -f -- "$root/tgt/.pxe-current.$$" "$root/tgt/.$bundle_link.$$" "$root/tgt/.TrueOS.tar.lz4.$$"' EXIT
 mkdir -p "$destination/EFI/BOOT"
 cp tgt/boot/x86_64-unknown-uefi/release/BOOTX64.efi "$destination/EFI/BOOT/BOOTX64.EFI"
-# Firmware retains the runtime file below 4 GiB. Normal kernel profiles omit
-# debug data; also remove any introduced by local Cargo profile overrides.
+# The Cargo-built kernel keeps symbols and line tables in tgt for addr2line.
+# Publish only a fully stripped runtime copy so firmware stays below 4 GiB.
 sysroot=$(rustc --print sysroot)
 LD_LIBRARY_PATH="$sysroot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-objcopy" \
-    --strip-debug "$kernel_target/x86_64-unknown-trueos/$profile/TRUEOS" "$destination/TRUEOS.elf"
+    --strip-all "$kernel_target/x86_64-unknown-trueos/$profile/TRUEOS" "$destination/TRUEOS.elf"
 cp firmware/i915/tgl_guc_70.bin "$destination/EFI/BOOT/tgl_guc_70.bin"
 # Complete the single update archive before publishing any part of this generation.
 python3 "$root/tools/trueos-boot/bundle.py" "$destination"

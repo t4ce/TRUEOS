@@ -134,14 +134,26 @@ the editor's `trueos-ide` path dependency requires its manifests even when
 the optional IDE feature is disabled. The release workflow checks out all three.
 Ordinary `cargo build` does not reset the rig. These commands do not start,
 stop, or restart PXE and do not require sudo.
-The dev kernel uses optimization level 1, generates no debug information, and
-strips its symbol tables. Runtime logging, debug assertions, overflow checks,
-and frame-pointer backtraces remain enabled. Incremental compilation remains
-enabled for development builds.
-The staged runtime ELF also passes through the pinned toolchain's
-`rust-objcopy --strip-debug` to remove debug data from local profile overrides.
-The native loader keeps that file below 4 GiB. PXE and USB receive the same
-runtime image. A stripping failure prevents publication and reset.
+The dev kernel uses optimization level 1 with runtime logging, debug assertions,
+overflow checks, incremental compilation, and frame-pointer backtraces enabled.
+Release uses optimization level 3, thin LTO, and 16 codegen units. Both profiles
+keep `debug = "line-tables-only"` and `strip = "none"`, so
+`tgt/x86_64-unknown-trueos/{debug,release}/TRUEOS` retains symbols and line
+tables for `addr2line`.
+When staging the published runtime ELF, the pinned toolchain's
+`rust-objcopy --strip-all` removes symbols and debug data from a copy. The
+native loader keeps that file below 4 GiB. PXE and USB receive the same stripped
+runtime image; a stripping failure prevents publication and reset.
+
+Resolve kernel backtraces from a rig log with:
+
+```sh
+python3 tools/rig-addr2line.py bld/baremetal-logs/LatestOfThree.logs
+```
+
+The symbolizer selects the newest `tgt` kernel ELF by default. Pass
+`--profile debug` or `--profile release` when the log belongs to a different
+build.
 
 The buildins belong to the kernel generation; they have no separate publishing
 step. The selected-set adapter in `tools/cloudbuild/buildins.py` reuses the

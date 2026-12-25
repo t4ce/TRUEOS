@@ -116,7 +116,9 @@ const HV_GROUP_1: [NameEntry; 1] = [
         self.assertEqual(data['build_outputs']['uefi'], 'tgt/pxe-current/EFI/BOOT/BOOTX64.EFI')
         self.assertEqual(data['prepare_without_reset'],
                          'bash tools/trueos-boot/prepare.sh --dev')
-        self.assertIn('--strip-debug', ' '.join(data['workflow']))
+        self.assertIn('--strip-all', ' '.join(data['workflow']))
+        self.assertIn('debug=line-tables-only', ' '.join(data['workflow']))
+        self.assertIn('strip=none', ' '.join(data['workflow']))
         self.assertIn('automatically reloads', ' '.join(data['workflow']))
         self.assertIn('once', data['workflow'][-1])
         self.assertNotIn('receipt', data.get('build_outputs', {}))
@@ -126,6 +128,8 @@ const HV_GROUP_1: [NameEntry; 1] = [
         data = run('topic', 'logfiles')
         capture = data['captures']['baremetal']
         self.assertEqual(capture['latest'], 'bld/baremetal-logs/LatestOfThree.logs')
+        self.assertEqual(capture['symbolize'],
+                         'python3 tools/rig-addr2line.py bld/baremetal-logs/LatestOfThree.logs')
         self.assertNotIn('orchestration_log', capture)
         self.assertIn('bld/baremetal-logs', (ROOT / 'tools/baremetal-log-drain.sh').read_text())
         self.assertIn('do not start', data['build_integration'])
