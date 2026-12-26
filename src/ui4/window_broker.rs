@@ -1530,9 +1530,8 @@ static WINDOW_FIRST_PRESENTATIONS: Mutex<
 > = Mutex::new(Deque::new());
 static WINDOW_FIRST_PRESENTATION_READY: Signal<crate::wait::EmbassySpinRawMutex, ()> =
     Signal::new();
-/// Return fresh broker ownership counts without waiting for the diagnostic
-/// snapshot publisher. Pending and hidden windows remain live resources; only
-/// generation-safe Closed registry slots are excluded.
+/// Return fresh broker ownership counts. Pending and hidden windows remain
+/// live resources; only generation-safe Closed registry slots are excluded.
 pub(super) fn live_resource_counts() -> (usize, usize) {
     WINDOW_BROKER.lock().live_resource_counts()
 }

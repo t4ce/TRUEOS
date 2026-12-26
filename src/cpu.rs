@@ -493,15 +493,19 @@ pub unsafe fn enable_sse() {
 pub fn record_early_avx_state() {
     const XCR0_X87_SSE_YMM: u64 = (1 << 0) | (1 << 1) | (1 << 2);
 
-    let reason = probe_xsave_avx_state();
-    let enabled = reason == SimdReason::Enabled
+    let probed = probe_xsave_avx_state();
+    let enabled = probed == SimdReason::Enabled
         && Cr4::read().contains(Cr4Flags::OSXSAVE)
         && unsafe { xgetbv(0) } & XCR0_X87_SSE_YMM == XCR0_X87_SSE_YMM;
+    let reason = if probed != SimdReason::Enabled {
+        probed
+    } else if enabled {
+        SimdReason::Enabled
+    } else {
+        SimdReason::Xcr0MissingYmm
+    };
     XSAVE_AVX_ENABLED.store(enabled, Ordering::Release);
-    XSAVE_AVX_REASON.store(
-        if enabled { SimdReason::Enabled } else { SimdReason::Xcr0MissingYmm } as u8,
-        Ordering::Release,
-    );
+    XSAVE_AVX_REASON.store(reason as u8, Ordering::Release);
 }
 
 pub fn sha_ni_hardware_supported() -> bool {
@@ -681,4 +685,3 @@ unsafe fn xgetbv(xcr: u32) -> u64 {
     }
     ((edx as u64) << 32) | eax as u64
 }
-

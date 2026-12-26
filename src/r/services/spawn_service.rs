@@ -100,79 +100,6 @@ define_started_flags!(
 #[cfg(feature = "legacy_vm_checkpoint")]
 define_started_flags!(HV_VM_STORE_STARTED, HV_VM_STORE_NET_STARTED);
 
-macro_rules! define_stop_flags {
-    ($($name:ident),* $(,)?) => {
-        $(static $name: AtomicBool = AtomicBool::new(false);)*
-    };
-}
-
-define_stop_flags!(
-    STOP_UI_TEXT_INPUT_DEMO,
-    STOP_UI_TEXT_AREA_DEMO,
-    STOP_UI_ANALOG_CLOCK_DEMO,
-    STOP_UI_BGRT_DEMO,
-    STOP_UI_CORETICKS_DEMO,
-    STOP_UI_CURSORPICKER_DEMO,
-    STOP_UI_MANDELBROT_DEMO,
-    STOP_UI_PLAYER_DEMO,
-    STOP_UI_RAPLE_DEMO,
-    STOP_UI_SMILEY_FOUNTAIN_DEMO,
-    STOP_UI_SHELL_DEMO,
-    STOP_UI_SWARM_DEMO,
-);
-
-fn stop_flag_by_task_name(name: &str) -> Option<&'static AtomicBool> {
-    match name {
-        "ui-text-input-demo" => Some(&STOP_UI_TEXT_INPUT_DEMO),
-        "ui-text-area-demo" => Some(&STOP_UI_TEXT_AREA_DEMO),
-        "ui-analog-clock-demo" => Some(&STOP_UI_ANALOG_CLOCK_DEMO),
-        "ui-bgrt-demo" => Some(&STOP_UI_BGRT_DEMO),
-        "ui-coreticks-demo" => Some(&STOP_UI_CORETICKS_DEMO),
-        "ui-cursorpicker-demo" => Some(&STOP_UI_CURSORPICKER_DEMO),
-        "ui-mandelbrot-demo" => Some(&STOP_UI_MANDELBROT_DEMO),
-        "ui-player-demo" => Some(&STOP_UI_PLAYER_DEMO),
-        "ui-raple-demo" => Some(&STOP_UI_RAPLE_DEMO),
-        "ui-smiley-fountain-demo" => Some(&STOP_UI_SMILEY_FOUNTAIN_DEMO),
-        "ui-shell-demo" => Some(&STOP_UI_SHELL_DEMO),
-        "ui-swarm-demo" => Some(&STOP_UI_SWARM_DEMO),
-        _ => None,
-    }
-}
-
-pub struct TaskRunGuard {
-    name: &'static str,
-}
-
-impl Drop for TaskRunGuard {
-    fn drop(&mut self) {
-        task_exited(self.name);
-    }
-}
-
-pub fn task_run_guard(name: &'static str) -> TaskRunGuard {
-    if let Some(flag) = stop_flag_by_task_name(name) {
-        flag.store(false, Ordering::Release);
-    }
-    TaskRunGuard { name }
-}
-
-pub fn task_stop_requested(name: &str) -> bool {
-    stop_flag_by_task_name(name)
-        .map(|flag| flag.load(Ordering::Acquire))
-        .unwrap_or(false)
-}
-
-fn task_exited(name: &str) {
-    if let Some(flag) = stop_flag_by_task_name(name) {
-        flag.store(false, Ordering::Release);
-    }
-    if let Some(index) = task_index_by_name(name) {
-        if let Some(spec) = TASKS.get(index) {
-            spec.started.store(false, Ordering::Release);
-        }
-    }
-}
-
 #[inline]
 fn boot_probe_ms() -> u64 {
     let hz = embassy_time_driver::TICK_HZ.max(1);
@@ -1423,10 +1350,6 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
     TaskSpec::enabled("tpm-service", 0, &TPM_SERVICE_STARTED, spawn_tpm_service),
 ];
 
-pub fn task_index_by_name(name: &str) -> Option<usize> {
-    TASKS.iter().position(|spec| spec.name == name)
-}
-
 fn task_kind(name: &str) -> &'static str {
     if name.contains("pool") || name.contains("lanes") || name.ends_with("-tasks") {
         "pool"
@@ -1513,7 +1436,6 @@ pub async fn spawn_service_task(spawner: Spawner) {
                     continue;
                 }
                 if (ready & spec.required) != spec.required {
-                    if spec.name == "bp-autostart" {}
                     pending += 1;
                     continue;
                 }
@@ -1534,21 +1456,6 @@ pub async fn spawn_service_task(spawner: Spawner) {
                             spec.name,
                             spec.required
                         );
-                        if matches!(
-                            spec.name,
-                            "gfx_loadscreen"
-                                | "ui"
-                                | "ui-gfx-browser"
-                                | "ui-mandelbrot-demo"
-                                | "ui-shell-demo"
-                        ) {
-                            crate::log_info!(
-                                target: "service";
-                                "boot-probe: spawn {} ms={}\n",
-                                spec.name,
-                                boot_probe_ms()
-                            );
-                        }
                     }
                     SpawnAttempt::Skipped => {
                         spec.started.store(false, Ordering::Release);

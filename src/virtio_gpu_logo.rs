@@ -824,9 +824,7 @@ impl EmulatorUi {
         };
         if compositor.is_some() {
             EMULATOR_OUTPUT.store((u64::from(width) << 32) | u64::from(height), Ordering::Release);
-            crate::r::readiness::set(
-                crate::r::readiness::GFX_VIRGL_READY | crate::r::readiness::UI4_COMPOSITOR_READY,
-            );
+            crate::r::readiness::set(crate::r::readiness::UI4_COMPOSITOR_READY);
         }
         Some(Self {
             gpu,

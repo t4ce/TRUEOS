@@ -111,6 +111,8 @@ impl EdidMonitorInfo {
     }
 }
 
+static BOOT_EDID_PHYSICAL_SIZE: spin::Once<Option<(u16, u16)>> = spin::Once::new();
+
 #[derive(Copy, Clone)]
 struct AxisDensity {
     centi_dpi: u32,
@@ -289,19 +291,23 @@ pub(super) fn physical_extent_pixels_fraction(
     if width_mm == 0 || height_mm == 0 || denominator == 0 {
         return None;
     }
-    let framebuffer = crate::limine::framebuffer_response()?
-        .framebuffers()
-        .first()
-        .copied()?;
-    let info = parse_edid_base_block(framebuffer.edid()).ok()?;
-    let physical = info.physical?;
+    let physical = *BOOT_EDID_PHYSICAL_SIZE.call_once(|| {
+        let framebuffer = crate::limine::framebuffer_response()?
+            .framebuffers()
+            .first()
+            .copied()?;
+        let info = parse_edid_base_block(framebuffer.edid()).ok()?;
+        let physical = info.physical?;
+        Some((physical.width_mm, physical.height_mm))
+    });
+    let (physical_width_mm, physical_height_mm) = physical?;
     let width = rounded_ratio(
         u64::from(active_target.width).checked_mul(u64::from(width_mm))?,
-        u64::from(physical.width_mm).checked_mul(u64::from(denominator))?,
+        u64::from(physical_width_mm).checked_mul(u64::from(denominator))?,
     );
     let height = rounded_ratio(
         u64::from(active_target.height).checked_mul(u64::from(height_mm))?,
-        u64::from(physical.height_mm).checked_mul(u64::from(denominator))?,
+        u64::from(physical_height_mm).checked_mul(u64::from(denominator))?,
     );
     (width != 0 && height != 0).then_some((width, height))
 }

@@ -430,11 +430,9 @@ impl<T> CompletionCell<T> {
     }
 }
 
-type JobFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 type LocalJobFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
 
-static JOBS: Mutex<Vec<JobFuture>> = Mutex::new(Vec::new());
-static JOBS_WAIT: WaitQueue = WaitQueue::new();
+static LOCAL_JOB_WAIT: WaitQueue = WaitQueue::new();
 const PLATFORM_WAIT_HOST_SCOPE: u16 = 0;
 pub(crate) const BLUEPRINT_IO_WAIT_KEY: u64 = 0x4250_494f_0000_0001;
 
@@ -783,21 +781,7 @@ pub async fn job_runner_task() {
 
             match job {
                 Some(job) => job.await,
-                None => {
-                    let job = {
-                        let mut jobs = JOBS.lock();
-                        if jobs.is_empty() {
-                            None
-                        } else {
-                            Some(jobs.remove(0))
-                        }
-                    };
-
-                    match job {
-                        Some(job) => job.await,
-                        None => JOBS_WAIT.wait_for_event().await,
-                    }
-                }
+                None => LOCAL_JOB_WAIT.wait_for_event().await,
             }
         }
     }
@@ -806,7 +790,7 @@ pub async fn job_runner_task() {
 
 fn enqueue_local_job(job: LocalJobFuture) {
     LOCAL_JOBS.jobs.lock().push(job);
-    JOBS_WAIT.notify_one();
+    LOCAL_JOB_WAIT.notify_one();
 }
 
 /// Enqueue a non-Send future to run on the local executor without observation.

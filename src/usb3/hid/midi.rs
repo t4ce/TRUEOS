@@ -520,7 +520,6 @@ pub async fn midi_stream_task(mut device: Device, controller_id: u32, target: Mi
 
     if adapter == MidiAdapterKind::CasioCtk3500 {
         piano_set_connected(controller_id, slot_id);
-        crate::r::readiness::set(crate::r::readiness::PIANO_CLAIMED);
     }
 
     crate::log!(

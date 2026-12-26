@@ -744,6 +744,9 @@ fn log_bringup_checkpoint(stage: &'static str) {
 }
 
 pub(crate) fn retained_gt_boot_evidence() -> Option<&'static str> {
+    if !crate::allcaps::probes::INTEL_BOOT_DIAGNOSTICS {
+        return Some("checkpoint capture disabled: INTEL_BOOT_DIAGNOSTICS=false\n");
+    }
     GT_CACHE_BOOT_EVIDENCE.get().map(|text| text.as_str())
 }
 

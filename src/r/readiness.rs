@@ -7,8 +7,6 @@ use trueos_time::{Duration as EmbassyDuration, with_timeout};
 //
 // These are monotonic: once set, they are never cleared.
 // Consumers can `await` prerequisites instead of guessing boot ordering.
-pub const PIANO_CLAIMED: u32 = 1 << 3;
-pub const RAYON_READY: u32 = 1 << 7;
 
 // Network readiness.
 //
@@ -34,8 +32,8 @@ pub const NET_V6_CONFIGURED: u32 = 1 << 14;
 //
 // `NET_SOCKET_READY` means the VNet/socket surface has proven forward progress:
 // an open command was processed, an Opened event returned, and selector
-// readiness reached a Mio/Tokio-style socket user. This is stronger than IP
-// configuration and is the right gate for Hyper/Hickory/Tokio socket clients.
+// readiness reached a Mio/Tokio-style socket user. When the optional Mio boot
+// probe is disabled, configuration mirrors this bit without spending a task.
 pub const NET_SOCKET_READY: u32 = 1 << 15;
 
 pub const TRUEOSFS_ROOT_MOUNTED: u32 = 1 << 16;
@@ -43,16 +41,11 @@ pub const TRUEOSFS_ROOT_MOUNTED: u32 = 1 << 16;
 // service readiness only: it proves neither a mounted disk nor an account,
 // loaded policy, or authentication. A diskless boot can publish this bit.
 pub const TRUEOSFS_REQUEST_BROKER_READY: u32 = 1 << 17;
-pub const GFX_VIRGL_READY: u32 = 1 << 19;
 pub const HTTP_TRUEOSFS_LISTENING: u32 = 1 << 20;
-pub const TOKIO_RUNTIME_READY: u32 = 1 << 21;
 pub const GFX_BACKEND_READY: u32 = 1 << 22;
-pub const UI_FRAME_READY: u32 = 1 << 23;
 pub const APP_VM_READY: u32 = 1 << 24;
-pub const GFX_TEXTURE_UPLOAD_SERVICE_READY: u32 = 1 << 25;
 pub const BACKGROUND_AP_WORKER_READY: u32 = 1 << 26;
 pub const VTHREAD_HW_TAG_READY: u32 = 1 << 27;
-pub const MANDELBROT_GPU_SIDEQUEST_READY: u32 = 1 << 28;
 pub const TRUEOSFS_INDEX_READY: u32 = 1 << 29;
 pub const UI4_COMPOSITOR_READY: u32 = 1 << 30;
 
@@ -60,8 +53,6 @@ const APP_VM_READY_REQUIRED: u32 =
     NET_ANY_CONFIGURED | TRUEOSFS_ROOT_MOUNTED | TRUEOSFS_INDEX_READY;
 
 const READINESS_FLAGS: &[(u32, &str)] = &[
-    (PIANO_CLAIMED, "PIANO_CLAIMED"),
-    (RAYON_READY, "RAYON_READY"),
     (NET_GATEWAY_REACHABLE, "NET_GATEWAY_REACHABLE"),
     (TLS_SOCKET_SERVICE_READY, "TLS_SOCKET_SERVICE_READY"),
     (NET_V4_GATEWAY_REACHABLE, "NET_V4_GATEWAY_REACHABLE"),
@@ -72,16 +63,11 @@ const READINESS_FLAGS: &[(u32, &str)] = &[
     (NET_SOCKET_READY, "NET_SOCKET_READY"),
     (TRUEOSFS_ROOT_MOUNTED, "TRUEOSFS_ROOT_MOUNTED"),
     (TRUEOSFS_REQUEST_BROKER_READY, "TRUEOSFS_REQUEST_BROKER_READY"),
-    (GFX_VIRGL_READY, "GFX_VIRGL_READY"),
     (HTTP_TRUEOSFS_LISTENING, "HTTP_TRUEOSFS_LISTENING"),
-    (TOKIO_RUNTIME_READY, "TOKIO_RUNTIME_READY"),
     (GFX_BACKEND_READY, "GFX_BACKEND_READY"),
-    (UI_FRAME_READY, "UI_FRAME_READY"),
     (APP_VM_READY, "APP_VM_READY"),
-    (GFX_TEXTURE_UPLOAD_SERVICE_READY, "GFX_TEXTURE_UPLOAD_SERVICE_READY"),
     (BACKGROUND_AP_WORKER_READY, "BACKGROUND_AP_WORKER_READY"),
     (VTHREAD_HW_TAG_READY, "VTHREAD_HW_TAG_READY"),
-    (MANDELBROT_GPU_SIDEQUEST_READY, "MANDELBROT_GPU_SIDEQUEST_READY"),
     (TRUEOSFS_INDEX_READY, "TRUEOSFS_INDEX_READY"),
     (UI4_COMPOSITOR_READY, "UI4_COMPOSITOR_READY"),
 ];
@@ -117,6 +103,12 @@ pub fn for_each_flag(mask: u32, mut f: impl FnMut(u32, &'static str)) {
 #[inline]
 pub fn set(flags: u32) {
     let mut next = flags;
+    if flags & NET_ANY_CONFIGURED != 0 && !crate::allcaps::probes::MIO_BOOT_PROBE {
+        // With the optional Mio proof disabled, configuration is the boot
+        // readiness contract. Publish the compatibility bit synchronously
+        // instead of spending a task slot to wait for the same event.
+        next |= NET_SOCKET_READY;
+    }
     if flags & APP_VM_READY_REQUIRED == APP_VM_READY_REQUIRED {
         next |= APP_VM_READY;
     }

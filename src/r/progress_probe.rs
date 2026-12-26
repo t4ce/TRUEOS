@@ -50,6 +50,7 @@ pub(crate) fn snapshot(slot: usize) -> Snapshot {
         timer_received: c.timer_received.load(Ordering::Relaxed),
     }
 }
+#[inline(always)]
 fn observe(slot: usize, select: impl FnOnce(&Counters) -> &AtomicU64) {
     if !crate::allcaps::hv::CODEX_PROGRESS_PROBES_ENABLED
         && !crate::gpu::render0_lock_watchdog::ENABLED
@@ -60,21 +61,27 @@ fn observe(slot: usize, select: impl FnOnce(&Counters) -> &AtomicU64) {
         select(c).fetch_add(1, Ordering::Relaxed);
     }
 }
+#[inline(always)]
 pub(crate) fn poll_begin(slot: usize) {
     observe(slot, |c| &c.poll_begin);
 }
+#[inline(always)]
 pub(crate) fn poll_end(slot: usize) {
     observe(slot, |c| &c.poll_end);
 }
+#[inline(always)]
 pub(crate) fn ipi_sent(slot: usize, success: bool) {
     observe(slot, |c| if success { &c.ipi_sent } else { &c.ipi_failed });
 }
+#[inline(always)]
 pub(crate) fn ipi_received(slot: usize) {
     observe(slot, |c| &c.ipi_received);
 }
+#[inline(always)]
 pub(crate) fn timer_armed(slot: usize) {
     observe(slot, |c| &c.timer_armed);
 }
+#[inline(always)]
 pub(crate) fn timer_received(slot: usize) {
     observe(slot, |c| &c.timer_received);
 }

@@ -14,7 +14,6 @@ pub(crate) mod iwl_ax201_station;
 pub(crate) mod iwl_ax201_wpa2;
 pub(crate) mod laptop_profile;
 pub mod r8125;
-pub mod r8139;
 pub mod r8169;
 pub mod ring;
 mod tcp_tx_queue;
@@ -400,7 +399,6 @@ pub fn init() {
     PRIMARY_DEVICE_INDEX.store(0, Ordering::Relaxed);
 
     let mut added: usize = 0;
-    let mut dormant_detected: usize = 0;
 
     // The Intel CNVi function is a real PCI network device, but it is not one
     // of the Ethernet-style ActiveDevice variants below. Probe it separately
@@ -487,20 +485,6 @@ pub fn init() {
         }
     }
 
-    if crate::log_os::flags::BOOT_INFO_LOGS {
-        for dev in r8139::detect_all() {
-            dormant_detected += 1;
-            crate::log_info!(target: "net";
-                "net: detected rtl8139 bdf={:02x}:{:02x}.{} vid={:04x} did={:04x} (not wired)\n",
-                dev.bus,
-                dev.slot,
-                dev.function,
-                dev.vendor_id,
-                dev.device_id
-            );
-        }
-    }
-
     // Prefer a link-up device as primary so swapping cables between ports
     // doesn't strand the stack on a permanently link-down dev0.
     if added != 0 {
@@ -522,14 +506,7 @@ pub fn init() {
 
     if added == 0 {
         if crate::log_os::flags::BOOT_INFO_LOGS {
-            if dormant_detected == 0 {
-                crate::log_info!(target: "net"; "net: no supported NIC detected.\n");
-            } else {
-                crate::log_info!(target: "net";
-                    "net: no supported NIC detected; {} rtl candidate(s) present but not wired.\n",
-                    dormant_detected
-                );
-            }
+            crate::log_info!(target: "net"; "net: no supported NIC detected.\n");
         }
     } else {
         if crate::log_os::flags::BOOT_INFO_LOGS {
@@ -558,11 +535,6 @@ pub fn init() {
         }
     }
 
-    if crate::log_os::flags::BOOT_INFO_LOGS {
-        crate::log_info!(target: "net";
-            "net: hint: prefer virtio-net in QEMU (e.g. -netdev user,id=net0,hostfwd=tcp::4245-:4245 -device virtio-net-pci,netdev=net0)\n"
-        );
-    }
 }
 
 pub fn poll_at(index: usize) -> bool {

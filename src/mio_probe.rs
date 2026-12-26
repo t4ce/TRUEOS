@@ -85,7 +85,6 @@ async fn log_net_surface_probe() {
         Err(err) => log_io_failure("net.udp_socket.bind", &err),
     }
 }
-
 #[task]
 async fn mio_net_probe_task() {
     crate::r::readiness::wait_for(crate::r::readiness::NET_ANY_CONFIGURED).await;
@@ -160,4 +159,3 @@ pub(crate) fn spawn_deferred_net_readiness_probe() {
         }
     }
 }
-

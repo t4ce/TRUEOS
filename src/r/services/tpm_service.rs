@@ -6,7 +6,6 @@ use alloc::{format, string::String, sync::Arc, vec::Vec};
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use spin::Mutex;
-use trueos_time::{Duration, Timer};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -16,12 +15,13 @@ use crate::{
 
 #[derive(Clone, Copy)]
 enum Probe {
+    Idle,
     Pending,
     Running,
     Complete(Result<((&'static str, u64), [u8; 4]), Error>),
 }
 
-static PROBE: Mutex<Probe> = Mutex::new(Probe::Pending);
+static PROBE: Mutex<Probe> = Mutex::new(Probe::Idle);
 type Reply<T> = Arc<Signal<EmbassySpinRawMutex, Result<T, String>>>;
 
 enum Request {
@@ -50,7 +50,9 @@ static STORAGE_TEST: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
 pub(crate) fn request_storage_test() {
     let mut probe = PROBE.lock();
-    if matches!(*probe, Probe::Complete(_)) && REQUESTS.try_send(Request::StorageTest).is_ok() {
+    if matches!(*probe, Probe::Idle | Probe::Complete(_))
+        && REQUESTS.try_send(Request::StorageTest).is_ok()
+    {
         *probe = Probe::Pending;
         *STORAGE_TEST.lock() = None;
     }
@@ -66,7 +68,9 @@ pub(crate) fn storage_test_status() -> String {
 
 pub(crate) fn request_probe() {
     let mut probe = PROBE.lock();
-    if matches!(*probe, Probe::Complete(_)) && REQUESTS.try_send(Request::Capability).is_ok() {
+    if matches!(*probe, Probe::Idle | Probe::Complete(_))
+        && REQUESTS.try_send(Request::Capability).is_ok()
+    {
         *probe = Probe::Pending;
     }
 }
@@ -77,6 +81,7 @@ pub(crate) fn status() -> String {
 
 fn format_status(probe: Probe) -> String {
     match probe {
+        Probe::Idle => "TPM 2.0 capability probe not requested".into(),
         Probe::Pending => "TPM 2.0 capability probe pending".into(),
         Probe::Running => "TPM2_GetCapability running".into(),
         Probe::Complete(Ok(((interface, address), manufacturer))) => {
@@ -100,10 +105,10 @@ fn format_status(probe: Probe) -> String {
 
 #[trueos_executor::task]
 pub(crate) async fn tpm_service_task() {
-    Timer::after(Duration::from_secs(5)).await;
-    let device = Device::discover();
-    let mut request = Request::Capability;
+    let mut device = None;
     loop {
+        let request = REQUESTS.receive().await;
+        let device = device.get_or_insert_with(Device::discover);
         match request {
             Request::Seal(key, reply) => reply.signal(match &device {
                 Ok(device) => sealed::seal(device, &key).await,
@@ -135,6 +140,5 @@ pub(crate) async fn tpm_service_task() {
                 crate::log_info!(target: "boot"; "tpm-service: {}\n", format_status(complete));
             }
         }
-        request = REQUESTS.receive().await;
     }
 }
