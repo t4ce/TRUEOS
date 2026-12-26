@@ -29,17 +29,17 @@
       "simd_width": 8,
       "stage": "vertex",
       "statistics": {
-        "Cycle Count": 6704,
+        "Cycle Count": 6654,
         "Fill Count": 0,
         "GRF registers": 0,
-        "Instruction Count": 489,
+        "Instruction Count": 492,
         "Loop Count": 0,
         "Max dispatch width": 8,
         "Max live registers": 40,
         "Non SSA regs after NIR": 13,
-        "SEND Count": 75,
+        "SEND Count": 74,
         "Scratch Memory Size": 0,
-        "Source hash": 290701903,
+        "Source hash": 2935604939,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -60,7 +60,7 @@
         "Non SSA regs after NIR": 39,
         "SEND Count": 6,
         "Scratch Memory Size": 0,
-        "Source hash": 759978281,
+        "Source hash": 523608437,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -81,7 +81,7 @@
         "Non SSA regs after NIR": 39,
         "SEND Count": 6,
         "Scratch Memory Size": 0,
-        "Source hash": 759978281,
+        "Source hash": 523608437,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -102,13 +102,13 @@
         "Non SSA regs after NIR": 42,
         "SEND Count": 12,
         "Scratch Memory Size": 0,
-        "Source hash": 759978281,
+        "Source hash": 523608437,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
     }
   },
-  "contract": "o1ui5-shingle-floor-v1",
+  "contract": "o1ui5-shingle-floor-v2",
   "device": {
     "device_id": 18048,
     "name": "Intel(R) UHD Graphics 770 (ADL-S GT1)",
@@ -170,8 +170,8 @@
     "vf_packing0": 5,
     "vue_slots": 6
   },
-  "vs_bytes": 8488,
-  "vs_sha256": "10348aca57f7e22153dac06dca8e8ec18836c3a6656538f8ba2e151b64bf2918",
-  "wgsl_fnv1a64": "aacd3e2bc588e7c5",
-  "wgsl_sha256": "7766cbe022540daae695efb8f8c4fe9b35d241e91fc2dee6551bf9d2bca33eca"
+  "vs_bytes": 8320,
+  "vs_sha256": "3362f30c9b1abc3d72d243f4ddbf5bee0cde703ebe2f1bee244e436f3b29637f",
+  "wgsl_fnv1a64": "6fdfe667705a8656",
+  "wgsl_sha256": "d14a57ea00e04d63465c43839cd1b2f9a85539a0ddbc931df0d27d0349c21050"
 }

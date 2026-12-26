@@ -47,15 +47,13 @@ struct VsOut {
     @location(3) @interpolate(flat) atlas_meta: vec4<u32>,
 };
 
-const CORNERS = array<vec2<f32>, 6>(
-    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0),
-    vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
-);
-
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let iid = vid / 6u;
-    let corner = CORNERS[vid - iid * 6u];
+    let local = vid - iid * 6u;
+    let right = local == 1u || local == 3u || local == 4u;
+    let bottom = local == 2u || local == 4u || local == 5u;
+    let corner = vec2<f32>(select(0.0, 1.0, right), select(0.0, 1.0, bottom));
     let s = shingles[iid];
 
     var p = vec3<f32>(corner * s.diag * s.scale, 0.0) + s.origin;
