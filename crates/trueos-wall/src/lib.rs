@@ -189,6 +189,24 @@ mod tests {
     }
 
     #[test]
+    fn codex_can_reach_local_lumen_localbrain() {
+        for name in ["codex", "codex-cli"] {
+            let codex = Principal::Blueprint(name);
+            assert!(permits_outbound(codex, Tcp, Local, 11_435));
+            assert!(!permits_outbound(codex, Tcp, Network, 11_435));
+            assert!(!permits_inbound(codex, Tcp, Local, 11_435));
+        }
+        let lumen = Principal::Blueprint("lumen");
+        assert!(permits_inbound(lumen, Tcp, Local, 11_435));
+        assert!(!permits_inbound(lumen, Tcp, Network, 11_435));
+        assert!(!permits_outbound(lumen, Tcp, Local, 11_435));
+        assert!(!permits_outbound(lumen, Tcp, Network, 11_435));
+        assert!(!permits_dns(lumen));
+        assert!(!allows_inbound(Tcp, Network, 11_435));
+        assert!(!allows_outbound(Tcp, Network, 11_435));
+    }
+
+    #[test]
     fn edit_can_only_reach_ptts_on_loopback() {
         let edit = Principal::Buildin("edit");
         assert!(permits_outbound(edit, Tcp, Local, 9773));

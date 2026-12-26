@@ -133,7 +133,11 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
         &[
             WEB,
             udp(Network, &[], &[3478]), // OpenAI voice media via ICE.
-            tcp(Local, &[1455, 1457], &[1455, 1457, 9773, 9774, 42_116, 42_127]),
+            tcp(
+                Local,
+                &[1455, 1457],
+                &[1455, 1457, 9773, 9774, 11_435, 42_116, 42_127],
+            ),
         ],
     ),
     service(
@@ -155,6 +159,7 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
         &[tcp(Local, &[42_127], &[]), udp(Network, &[9_696], &[])],
     ),
     service("lily2vec", &[tcp(Local, &[9771], &[])]),
+    service("lumen", &[tcp(Local, &[11_435], &[])]),
     service("lweb", &[tcp(Local, &[8787], &[])]),
     service("monaco", &[tcp(Network, &[1011], &[])]),
     service("osm", &[HTTPS]),
