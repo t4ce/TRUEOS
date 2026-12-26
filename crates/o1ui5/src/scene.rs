@@ -1,9 +1,16 @@
 //! Pure `no_std` Shingle slab, parent hierarchy, O(1) command protocol,
 //! and zero-allocation SVG `<g>` / `<rect>` ingestion.
 
+use crate::atlas::AtlasRegion;
+
 /// Sentinel indicating a top-level root shingle (no parent).
 /// Any number of independent roots may coexist in the same slab.
 pub const NO_PARENT: u32 = u32::MAX;
+
+pub const SHINGLE_KIND_SOLID_OPAQUE: u32 = 0;
+pub const SHINGLE_KIND_ATLAS_OPAQUE_NEAREST: u32 = 1;
+pub const SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR: u32 = 2;
+pub const SHINGLE_KIND_MASK: u32 = 0xFF;
 
 /// Hard cycle guard for parent-chain traversal (mirrors shader safety bound).
 pub const MAX_PARENT_DEPTH: usize = 32;
@@ -33,7 +40,11 @@ pub const fn rgba_to_xrgb(c: u32) -> u32 {
 /// - `diag`:   byte 16..24 (`vec2<f32>`) — width, height (`[0, 0]` = O(1) hidden)
 /// - `scale`:  byte 24..32 (`vec2<f32>`) — local scale propagating to children
 /// - `color`:  byte 32..36 (`u32`)       — flat RGBA8 (`unpack4x8unorm`)
-/// - `_pad`:   byte 36..64 (28 bytes)    — reserved for future paint/atlas handle
+/// - `uv_min`: byte 36..40 (`[u16;2]`)   — page-local texel origin (x, y)
+/// - `uv_size`: byte 40..44 (`[u16;2]`)  — page-local texel extent (w, h)
+/// - `kind_flags`: byte 44..48 (`u32`)   — low byte = fill/sampling kind
+/// - `atlas_page`: byte 48..52 (`u32`)   — page index inside `PageAtlas`
+/// - `_reserved`: byte 52..64 (12 bytes) — reserved for future use
 #[repr(C, align(64))]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Shingle {
@@ -42,7 +53,11 @@ pub struct Shingle {
     pub diag: [f32; 2],
     pub scale: [f32; 2],
     pub color: u32,
-    pub _pad: [u32; 7],
+    pub uv_min: [u16; 2],
+    pub uv_size: [u16; 2],
+    pub kind_flags: u32,
+    pub atlas_page: u32,
+    pub _reserved: [u32; 3],
 }
 
 const _: () = assert!(core::mem::size_of::<Shingle>() == 64);
@@ -56,7 +71,11 @@ impl Shingle {
         diag: [0.0, 0.0],
         scale: [1.0, 1.0],
         color: 0,
-        _pad: [0; 7],
+        uv_min: [0, 0],
+        uv_size: [0, 0],
+        kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
+        atlas_page: 0,
+        _reserved: [0; 3],
     };
 
     /// Construct a visible rectangle shingle in local coordinates.
@@ -68,7 +87,11 @@ impl Shingle {
             diag: [w, h],
             scale: [1.0, 1.0],
             color,
-            _pad: [0; 7],
+            uv_min: [0, 0],
+            uv_size: [0, 0],
+            kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
+            atlas_page: 0,
+            _reserved: [0; 3],
         }
     }
 
@@ -81,7 +104,47 @@ impl Shingle {
             diag: [0.0, 0.0],
             scale: [sx, sy],
             color: 0,
-            _pad: [0; 7],
+            uv_min: [0, 0],
+            uv_size: [0, 0],
+            kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
+            atlas_page: 0,
+            _reserved: [0; 3],
+        }
+    }
+
+    #[inline(always)]
+    pub const fn kind(&self) -> u32 {
+        self.kind_flags & SHINGLE_KIND_MASK
+    }
+
+    #[inline(always)]
+    pub const fn is_atlas_backed(&self) -> bool {
+        let kind = self.kind();
+        kind == SHINGLE_KIND_ATLAS_OPAQUE_NEAREST || kind == SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR
+    }
+
+    #[inline(always)]
+    pub const fn textured(
+        x: f32,
+        y: f32,
+        z: f32,
+        w: f32,
+        h: f32,
+        region: AtlasRegion,
+        kind: u32,
+        parent: u32,
+    ) -> Self {
+        Self {
+            origin: [x, y, z],
+            parent,
+            diag: [w, h],
+            scale: [1.0, 1.0],
+            color: 0xFFFF_FFFF,
+            uv_min: region.uv_min,
+            uv_size: region.uv_size,
+            kind_flags: kind & SHINGLE_KIND_MASK,
+            atlas_page: region.page,
+            _reserved: [0; 3],
         }
     }
 }
@@ -101,6 +164,8 @@ pub enum Cmd {
     SetColor(Handle, u32),
     SetParent(Handle, u32),
     Hide(Handle),
+    SetAtlasRegion(Handle, AtlasRegion, u32),
+    SetSolid(Handle, u32),
 }
 
 /// Summary returned by `Scene::load_svg`.
@@ -210,6 +275,24 @@ impl<'a> Scene<'a> {
             Cmd::Hide(h) => {
                 if let Some(s) = self.slab.get_mut(h.0 as usize) {
                     s.diag = [0.0, 0.0];
+                }
+            }
+            Cmd::SetAtlasRegion(h, region, kind) => {
+                if let Some(s) = self.slab.get_mut(h.0 as usize) {
+                    s.color = 0xFFFF_FFFF;
+                    s.uv_min = region.uv_min;
+                    s.uv_size = region.uv_size;
+                    s.kind_flags = kind & SHINGLE_KIND_MASK;
+                    s.atlas_page = region.page;
+                }
+            }
+            Cmd::SetSolid(h, color) => {
+                if let Some(s) = self.slab.get_mut(h.0 as usize) {
+                    s.color = color;
+                    s.uv_min = [0, 0];
+                    s.uv_size = [0, 0];
+                    s.kind_flags = SHINGLE_KIND_SOLID_OPAQUE;
+                    s.atlas_page = 0;
                 }
             }
         }

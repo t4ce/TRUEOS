@@ -252,7 +252,9 @@ impl<const N: usize> SlabRing<N> {
             | Cmd::SetScale(handle, _)
             | Cmd::SetColor(handle, _)
             | Cmd::SetParent(handle, _)
-            | Cmd::Hide(handle) => handle,
+            | Cmd::Hide(handle)
+            | Cmd::SetAtlasRegion(handle, _, _)
+            | Cmd::SetSolid(handle, _) => handle,
         };
         let mut scene = Scene::from_existing(&mut self.generations[generation], self.active);
         scene.apply(cmd);

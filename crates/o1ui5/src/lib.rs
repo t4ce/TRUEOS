@@ -28,6 +28,7 @@
 //! ```
 
 pub mod demo;
+pub mod atlas;
 pub mod pipe;
 pub mod ring;
 pub mod scene;
@@ -35,9 +36,14 @@ pub mod telemetry;
 mod tree;
 
 pub use demo::{Demo, DemoMode, OwnedDemo, STATIC_SLAB_CAPACITY};
+pub use atlas::{
+    AtlasAcquireError, AtlasLayout, AtlasRegion, PageAcquire, PageAtlas, PageUploadLease,
+    DEFAULT_PAGE_EDGE,
+};
 pub use pipe::{
-    fnv1a64, FramePush, ShingleBatch, ShingleFloorSubmitV1, ShingleSink, ShingleSubmissionReceipt,
-    ShingleSubmitError, VgpuSink, SHINGLE_WGSL, SHINGLE_WGSL_FNV1A64,
+    fnv1a64, FramePush, FramePushV2, ShingleBatch, ShingleFloorSubmitV1, ShingleFloorSubmitV2,
+    ShingleSink, ShingleSubmissionReceipt, ShingleSubmitError, VgpuSink, SHINGLE_V2_WGSL,
+    SHINGLE_V2_WGSL_FNV1A64, SHINGLE_WGSL, SHINGLE_WGSL_FNV1A64,
 };
 pub use ring::{RingAcquireError, SlabRing};
 pub use scene::{rgba, Cmd, Handle, Scene, Shingle, SvgLoadReport, NO_PARENT};
