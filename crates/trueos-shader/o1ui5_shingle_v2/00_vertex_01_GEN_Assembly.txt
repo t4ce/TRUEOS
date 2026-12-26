@@ -1,0 +1,775 @@
+add(8)          g13<1>D         g3<8,8,1>D      g2<8,8,1>D      { align1 1Q compacted };
+mov(8)          g18<1>D         1249689655D                     { align1 WE_all 1Q };
+mov(8)          g19<1>D         1249689655D                     { align1 WE_all 1Q };
+mov(8)          g67<1>D         76D                             { align1 1Q };
+mul(8)          acc0<1>UD       g13<8,8,1>UD    0xaaabUW        { align1 1Q @4 };
+send(8)         g37UD           g67UD           nullUD          0x02106e02                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @2 $0 };
+mach(8)         g14<1>UD        g13<8,8,1>UD    0xaaaaaaabUD    { align1 1Q AccWrEnable };
+shr(8)          g15<1>UD        g14<8,8,1>UD    0x00000002UD    { align1 1Q @1 compacted };
+mul(8)          g16<1>D         g15<8,8,1>D     6W              { align1 1Q @1 compacted };
+shl(8)          g25<1>D         g15<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g17<1>D         g13<8,8,1>D     -g16<8,8,1>D    { align1 1Q @2 compacted };
+add(8)          g26<1>D         g25<8,8,1>D     16D             { align1 1Q @2 compacted };
+send(8)         g33UD           g25UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $1 };
+shl(8)          g20<1>D         g17<8,8,1>D     0x00000003UD    { align1 1Q @2 };
+send(8)         g27UD           g26UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q @2 $2 };
+sel.l(8)        g21<1>UD        g20<8,8,1>UD    0x00000028UD    { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N @1 };
+add(8)          g22<1>D         g19<0,1,0>D     g21<8,8,1>D     { align1 1Q compacted };
+mov(8)          g23<2>UD        g22<4,4,1>UD                    { align1 1Q @1 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N @1 };
+mov(8)          g23.1<2>UD      g18<0,1,0>UD                    { align1 1Q };
+send(8)         g16UD           g23UD           nullUD          0x04246cfd                0x00000000
+                hdc1 MsgDesc: (DC A64 untyped surface read, Surface = 253, SIMD8, Mask = 0xc)  mlen 2 ex_mlen 0 rlen 2 { align1 1Q @1 $3 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.dst };
+cmp.l.f0.0(8)   g38<1>UD        g36<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $1.dst compacted };
+cmp.nz.f0.0(8)  g39<1>D         g36<8,8,1>D     -1D             { align1 1Q };
+and.nz.f0.0(8)  null<1>UD       g39<8,8,1>UD    g38<8,8,1>UD    { align1 1Q @1 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mul(8)          g31<1>F         g16<8,8,1>F     g27<8,8,1>F     { align1 1Q $3.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mul(8)          g32<1>F         g17<8,8,1>F     g28<8,8,1>F     { align1 1Q $3.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mad(8)          g3<1>F          g33<8,8,1>F     g29<8,8,1>F     g31<1,1,1>F { align1 1Q @2 $1.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mad(8)          g2<1>F          g34<8,8,1>F     g30<8,8,1>F     g32<1,1,1>F { align1 1Q @2 $1.dst compacted };
+(+f0.0) if(8)   JIP:  LABEL1          UIP:  LABEL0              { align1 1Q };
+shl(8)          g40<1>D         g36<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g41<1>D         g40<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g44UD           g40UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $4 };
+send(8)         g42UD           g41UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $5 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.dst };
+add(8)          g0<1>F          g35<8,8,1>F     g46<8,8,1>F     { align1 1Q $1.dst compacted };
+cmp.l.f0.0(8)   g48<1>UD        g47<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $4.dst compacted };
+cmp.nz.f0.0(8)  g49<1>D         g47<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g3<1>F          g44<8,8,1>F     g42<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $4.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g2<1>F          g45<8,8,1>F     g43<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $4.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g49<8,8,1>UD    g48<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL2          UIP:  LABEL2              { align1 1Q };
+shl(8)          g50<1>D         g47<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g51<1>D         g50<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g54UD           g50UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $6 };
+send(8)         g52UD           g51UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $7 };
+add(8)          g0<1>F          g0<8,8,1>F      g56<8,8,1>F     { align1 1Q @7 $6.dst compacted };
+cmp.l.f0.0(8)   g68<1>UD        g57<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $6.dst compacted };
+cmp.nz.f0.0(8)  g69<1>D         g57<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g3<1>F          g54<8,8,1>F     g52<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $6.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g2<1>F          g55<8,8,1>F     g53<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $6.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g69<8,8,1>UD    g68<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL3          UIP:  LABEL3              { align1 1Q };
+shl(8)          g70<1>D         g57<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g71<1>D         g70<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g74UD           g70UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $8 };
+send(8)         g72UD           g71UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $9 };
+add(8)          g0<1>F          g0<8,8,1>F      g76<8,8,1>F     { align1 1Q @7 $8.dst compacted };
+cmp.l.f0.0(8)   g58<1>UD        g77<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $8.dst compacted };
+cmp.nz.f0.0(8)  g59<1>D         g77<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g3<1>F          g74<8,8,1>F     g72<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $8.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g2<1>F          g75<8,8,1>F     g73<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $8.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g59<8,8,1>UD    g58<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL4          UIP:  LABEL4              { align1 1Q };
+shl(8)          g60<1>D         g77<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g61<1>D         g60<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.src };
+send(8)         g64UD           g60UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $10 };
+send(8)         g62UD           g61UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $11 };
+add(8)          g0<1>F          g0<8,8,1>F      g66<8,8,1>F     { align1 1Q @7 $10.dst compacted };
+cmp.l.f0.0(8)   g78<1>UD        g67<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $10.dst compacted };
+cmp.nz.f0.0(8)  g79<1>D         g67<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g3<1>F          g64<8,8,1>F     g62<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $10.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g2<1>F          g65<8,8,1>F     g63<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $10.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g79<8,8,1>UD    g78<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL5          UIP:  LABEL5              { align1 1Q };
+shl(8)          g80<1>D         g67<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g81<1>D         g80<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g84UD           g80UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $12 };
+send(8)         g82UD           g81UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $13 };
+add(8)          g0<1>F          g0<8,8,1>F      g86<8,8,1>F     { align1 1Q @7 $12.dst compacted };
+cmp.l.f0.0(8)   g88<1>UD        g87<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $12.dst compacted };
+cmp.nz.f0.0(8)  g89<1>D         g87<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g3<1>F          g84<8,8,1>F     g82<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $12.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g2<1>F          g85<8,8,1>F     g83<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $12.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g89<8,8,1>UD    g88<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL6          UIP:  LABEL6              { align1 1Q };
+shl(8)          g90<1>D         g87<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g91<1>D         g90<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g94UD           g90UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $14 };
+send(8)         g92UD           g91UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $15 };
+add(8)          g0<1>F          g0<8,8,1>F      g96<8,8,1>F     { align1 1Q @7 $14.dst compacted };
+cmp.l.f0.0(8)   g98<1>UD        g97<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $14.dst compacted };
+cmp.nz.f0.0(8)  g99<1>D         g97<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g3<1>F          g94<8,8,1>F     g92<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $14.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g2<1>F          g95<8,8,1>F     g93<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $14.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g99<8,8,1>UD    g98<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL7          UIP:  LABEL7              { align1 1Q };
+shl(8)          g100<1>D        g97<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g101<1>D        g100<8,8,1>D    24D             { align1 1Q @1 compacted };
+send(8)         g104UD          g100UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $0 };
+send(8)         g102UD          g101UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $1 };
+add(8)          g0<1>F          g0<8,8,1>F      g106<8,8,1>F    { align1 1Q @7 $0.dst compacted };
+cmp.l.f0.0(8)   g108<1>UD       g107<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $0.dst compacted };
+cmp.nz.f0.0(8)  g109<1>D        g107<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g3<1>F          g104<8,8,1>F    g102<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g2<1>F          g105<8,8,1>F    g103<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $0.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g109<8,8,1>UD   g108<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL8          UIP:  LABEL8              { align1 1Q };
+shl(8)          g110<1>D        g107<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g111<1>D        g110<8,8,1>D    24D             { align1 1Q @1 compacted };
+send(8)         g114UD          g110UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $2 };
+send(8)         g112UD          g111UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $3 };
+add(8)          g0<1>F          g0<8,8,1>F      g116<8,8,1>F    { align1 1Q @7 $2.dst compacted };
+cmp.l.f0.0(8)   g118<1>UD       g117<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $2.dst compacted };
+cmp.nz.f0.0(8)  g119<1>D        g117<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g3<1>F          g114<8,8,1>F    g112<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $2.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g2<1>F          g115<8,8,1>F    g113<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $2.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g119<8,8,1>UD   g118<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL9          UIP:  LABEL9              { align1 1Q };
+shl(8)          g120<1>D        g117<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g121<1>D        g120<8,8,1>D    24D             { align1 1Q @1 compacted };
+send(8)         g124UD          g120UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $4 };
+send(8)         g122UD          g121UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $5 };
+add(8)          g0<1>F          g0<8,8,1>F      g126<8,8,1>F    { align1 1Q @7 $4.dst compacted };
+cmp.l.f0.0(8)   g4<1>UD         g127<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $4.dst compacted };
+cmp.nz.f0.0(8)  g5<1>D          g127<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g3<1>F          g124<8,8,1>F    g122<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $4.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g2<1>F          g125<8,8,1>F    g123<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $4.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g5<8,8,1>UD     g4<8,8,1>UD     { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL10         UIP:  LABEL10             { align1 1Q };
+shl(8)          g6<1>D          g127<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g7<1>D          g6<8,8,1>D      24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.src };
+send(8)         g20UD           g6UD            nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $6 };
+send(8)         g8UD            g7UD            nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $7 };
+add(8)          g0<1>F          g0<8,8,1>F      g22<8,8,1>F     { align1 1Q @7 $6.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.src };
+cmp.l.f0.0(8)   g24<1>UD        g23<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $6.dst compacted };
+cmp.nz.f0.0(8)  g26<1>D         g23<8,8,1>D     -1D             { align1 1Q $2.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g3<1>F          g20<8,8,1>F     g8<8,8,1>F      g3<1,1,1>F { align1 1Q @7 $6.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g2<1>F          g21<8,8,1>F     g9<8,8,1>F      g2<1,1,1>F { align1 1Q @7 $6.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g26<8,8,1>UD    g24<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL11         UIP:  LABEL11             { align1 1Q };
+shl(8)          g27<1>D         g23<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g28<1>D         g27<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.src };
+send(8)         g38UD           g27UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $8 };
+send(8)         g29UD           g28UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $9 };
+add(8)          g0<1>F          g0<8,8,1>F      g40<8,8,1>F     { align1 1Q @7 $8.dst compacted };
+cmp.l.f0.0(8)   g42<1>UD        g41<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $8.dst compacted };
+cmp.nz.f0.0(8)  g43<1>D         g41<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g3<1>F          g38<8,8,1>F     g29<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $8.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g2<1>F          g39<8,8,1>F     g30<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $8.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g43<8,8,1>UD    g42<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL12         UIP:  LABEL12             { align1 1Q };
+shl(8)          g44<1>D         g41<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g45<1>D         g44<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.src };
+send(8)         g48UD           g44UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $10 };
+send(8)         g46UD           g45UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $11 };
+add(8)          g0<1>F          g0<8,8,1>F      g50<8,8,1>F     { align1 1Q @7 $10.dst compacted };
+cmp.l.f0.0(8)   g52<1>UD        g51<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $10.dst compacted };
+cmp.nz.f0.0(8)  g53<1>D         g51<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g3<1>F          g48<8,8,1>F     g46<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $10.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g2<1>F          g49<8,8,1>F     g47<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $10.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g53<8,8,1>UD    g52<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL13         UIP:  LABEL13             { align1 1Q };
+shl(8)          g54<1>D         g51<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g55<1>D         g54<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.src };
+send(8)         g68UD           g54UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $12 };
+send(8)         g56UD           g55UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $13 };
+add(8)          g0<1>F          g0<8,8,1>F      g70<8,8,1>F     { align1 1Q @7 $12.dst compacted };
+cmp.l.f0.0(8)   g72<1>UD        g71<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $12.dst compacted };
+cmp.nz.f0.0(8)  g73<1>D         g71<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g3<1>F          g68<8,8,1>F     g56<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $12.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g2<1>F          g69<8,8,1>F     g57<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $12.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g73<8,8,1>UD    g72<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL14         UIP:  LABEL14             { align1 1Q };
+shl(8)          g74<1>D         g71<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g75<1>D         g74<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.src };
+send(8)         g58UD           g74UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $14 };
+send(8)         g76UD           g75UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $15 };
+add(8)          g0<1>F          g0<8,8,1>F      g60<8,8,1>F     { align1 1Q @7 $14.dst compacted };
+cmp.l.f0.0(8)   g62<1>UD        g61<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $14.dst compacted };
+cmp.nz.f0.0(8)  g63<1>D         g61<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g3<1>F          g58<8,8,1>F     g76<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $14.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g2<1>F          g59<8,8,1>F     g77<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $14.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g63<8,8,1>UD    g62<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL15         UIP:  LABEL15             { align1 1Q };
+shl(8)          g64<1>D         g61<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g65<1>D         g64<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.src };
+send(8)         g78UD           g64UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $0 };
+send(8)         g66UD           g65UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $1 };
+add(8)          g0<1>F          g0<8,8,1>F      g80<8,8,1>F     { align1 1Q @7 $0.dst compacted };
+cmp.l.f0.0(8)   g82<1>UD        g81<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $0.dst compacted };
+cmp.nz.f0.0(8)  g83<1>D         g81<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g3<1>F          g78<8,8,1>F     g66<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g2<1>F          g79<8,8,1>F     g67<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $0.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g83<8,8,1>UD    g82<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL16         UIP:  LABEL16             { align1 1Q };
+shl(8)          g84<1>D         g81<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g85<1>D         g84<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $14.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.src };
+send(8)         g88UD           g84UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $2 };
+send(8)         g86UD           g85UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $3 };
+add(8)          g0<1>F          g0<8,8,1>F      g90<8,8,1>F     { align1 1Q @7 $2.dst compacted };
+cmp.l.f0.0(8)   g92<1>UD        g91<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $2.dst compacted };
+cmp.nz.f0.0(8)  g93<1>D         g91<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g3<1>F          g88<8,8,1>F     g86<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $2.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g2<1>F          g89<8,8,1>F     g87<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $2.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g93<8,8,1>UD    g92<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL17         UIP:  LABEL17             { align1 1Q };
+shl(8)          g94<1>D         g91<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g95<1>D         g94<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.src };
+send(8)         g98UD           g94UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $4 };
+send(8)         g96UD           g95UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $5 };
+add(8)          g0<1>F          g0<8,8,1>F      g100<8,8,1>F    { align1 1Q @7 $4.dst compacted };
+cmp.l.f0.0(8)   g102<1>UD       g101<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $4.dst compacted };
+cmp.nz.f0.0(8)  g103<1>D        g101<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g3<1>F          g98<8,8,1>F     g96<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $4.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g2<1>F          g99<8,8,1>F     g97<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $4.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g103<8,8,1>UD   g102<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL18         UIP:  LABEL18             { align1 1Q };
+shl(8)          g104<1>D        g101<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g105<1>D        g104<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.src };
+send(8)         g108UD          g104UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $6 };
+send(8)         g106UD          g105UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $7 };
+add(8)          g0<1>F          g0<8,8,1>F      g110<8,8,1>F    { align1 1Q @7 $6.dst compacted };
+cmp.l.f0.0(8)   g112<1>UD       g111<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $6.dst compacted };
+cmp.nz.f0.0(8)  g113<1>D        g111<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g3<1>F          g108<8,8,1>F    g106<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $6.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.dst };
+mad(8)          g2<1>F          g109<8,8,1>F    g107<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $6.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g113<8,8,1>UD   g112<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL19         UIP:  LABEL19             { align1 1Q };
+shl(8)          g114<1>D        g111<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g115<1>D        g114<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.src };
+send(8)         g118UD          g114UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $8 };
+send(8)         g116UD          g115UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $9 };
+add(8)          g0<1>F          g0<8,8,1>F      g120<8,8,1>F    { align1 1Q @7 $8.dst compacted };
+cmp.l.f0.0(8)   g122<1>UD       g121<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $8.dst compacted };
+cmp.nz.f0.0(8)  g123<1>D        g121<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g3<1>F          g118<8,8,1>F    g116<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $8.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.dst };
+mad(8)          g2<1>F          g119<8,8,1>F    g117<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $8.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g123<8,8,1>UD   g122<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL20         UIP:  LABEL20             { align1 1Q };
+shl(8)          g124<1>D        g121<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g125<1>D        g124<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.src };
+send(8)         g4UD            g124UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $10 };
+send(8)         g126UD          g125UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $11 };
+add(8)          g0<1>F          g0<8,8,1>F      g6<8,8,1>F      { align1 1Q @7 $10.dst compacted };
+cmp.l.f0.0(8)   g8<1>UD         g7<8,8,1>UD     g37<8,8,1>UD    { align1 1Q $10.dst compacted };
+cmp.nz.f0.0(8)  g9<1>D          g7<8,8,1>D      -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g3<1>F          g4<8,8,1>F      g126<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $10.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.dst };
+mad(8)          g2<1>F          g5<8,8,1>F      g127<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $10.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g9<8,8,1>UD     g8<8,8,1>UD     { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL21         UIP:  LABEL21             { align1 1Q };
+shl(8)          g10<1>D         g7<8,8,1>D      0x00000006UD    { align1 1Q };
+add(8)          g11<1>D         g10<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.src };
+send(8)         g26UD           g10UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $12 };
+send(8)         g20UD           g11UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $13 };
+add(8)          g0<1>F          g0<8,8,1>F      g28<8,8,1>F     { align1 1Q @7 $12.dst compacted };
+cmp.l.f0.0(8)   g30<1>UD        g29<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $12.dst compacted };
+cmp.nz.f0.0(8)  g31<1>D         g29<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g3<1>F          g26<8,8,1>F     g20<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $12.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.dst };
+mad(8)          g2<1>F          g27<8,8,1>F     g21<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $12.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g31<8,8,1>UD    g30<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL22         UIP:  LABEL22             { align1 1Q };
+shl(8)          g32<1>D         g29<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g38<1>D         g32<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.src };
+send(8)         g41UD           g32UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $14 };
+send(8)         g39UD           g38UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $15 };
+add(8)          g0<1>F          g0<8,8,1>F      g43<8,8,1>F     { align1 1Q @7 $14.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.src };
+cmp.l.f0.0(8)   g45<1>UD        g44<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $14.dst compacted };
+cmp.nz.f0.0(8)  g46<1>D         g44<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g3<1>F          g41<8,8,1>F     g39<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $14.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.dst };
+mad(8)          g2<1>F          g42<8,8,1>F     g40<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $14.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g46<8,8,1>UD    g45<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL23         UIP:  LABEL23             { align1 1Q };
+shl(8)          g47<1>D         g44<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g48<1>D         g47<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.src };
+send(8)         g51UD           g47UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $0 };
+send(8)         g49UD           g48UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $1 };
+add(8)          g0<1>F          g0<8,8,1>F      g53<8,8,1>F     { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.src };
+cmp.l.f0.0(8)   g55<1>UD        g54<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $0.dst compacted };
+cmp.nz.f0.0(8)  g56<1>D         g54<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g3<1>F          g51<8,8,1>F     g49<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.dst };
+mad(8)          g2<1>F          g52<8,8,1>F     g50<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $0.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g56<8,8,1>UD    g55<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL24         UIP:  LABEL24             { align1 1Q };
+shl(8)          g57<1>D         g54<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g68<1>D         g57<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $14.src };
+send(8)         g71UD           g57UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $2 };
+send(8)         g69UD           g68UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $3 };
+add(8)          g0<1>F          g0<8,8,1>F      g73<8,8,1>F     { align1 1Q @7 $2.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.src };
+cmp.l.f0.0(8)   g75<1>UD        g74<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $2.dst compacted };
+cmp.nz.f0.0(8)  g76<1>D         g74<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g3<1>F          g71<8,8,1>F     g69<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $2.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.dst };
+mad(8)          g2<1>F          g72<8,8,1>F     g70<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $2.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g76<8,8,1>UD    g75<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL25         UIP:  LABEL25             { align1 1Q };
+shl(8)          g77<1>D         g74<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g58<1>D         g77<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.src };
+send(8)         g61UD           g77UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $4 };
+send(8)         g59UD           g58UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $5 };
+add(8)          g0<1>F          g0<8,8,1>F      g63<8,8,1>F     { align1 1Q @7 $4.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.src };
+cmp.l.f0.0(8)   g65<1>UD        g64<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $4.dst compacted };
+cmp.nz.f0.0(8)  g66<1>D         g64<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g3<1>F          g61<8,8,1>F     g59<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $4.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.dst };
+mad(8)          g2<1>F          g62<8,8,1>F     g60<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $4.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g66<8,8,1>UD    g65<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL26         UIP:  LABEL26             { align1 1Q };
+shl(8)          g67<1>D         g64<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g78<1>D         g67<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.src };
+send(8)         g81UD           g67UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $0 };
+send(8)         g79UD           g78UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $6 };
+add(8)          g0<1>F          g0<8,8,1>F      g83<8,8,1>F     { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $3.src };
+cmp.l.f0.0(8)   g85<1>UD        g84<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $0.dst compacted };
+cmp.nz.f0.0(8)  g86<1>D         g84<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.dst };
+mad(8)          g3<1>F          g81<8,8,1>F     g79<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $0.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.dst };
+mad(8)          g2<1>F          g82<8,8,1>F     g80<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $0.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g86<8,8,1>UD    g85<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL27         UIP:  LABEL27             { align1 1Q };
+shl(8)          g87<1>D         g84<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g88<1>D         g87<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.src };
+send(8)         g91UD           g87UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $7 };
+send(8)         g89UD           g88UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $8 };
+add(8)          g0<1>F          g0<8,8,1>F      g93<8,8,1>F     { align1 1Q @7 $7.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.src };
+cmp.l.f0.0(8)   g95<1>UD        g94<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $7.dst compacted };
+cmp.nz.f0.0(8)  g96<1>D         g94<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.dst };
+mad(8)          g3<1>F          g91<8,8,1>F     g89<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $7.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.dst };
+mad(8)          g2<1>F          g92<8,8,1>F     g90<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $7.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g96<8,8,1>UD    g95<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL28         UIP:  LABEL28             { align1 1Q };
+shl(8)          g97<1>D         g94<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g98<1>D         g97<8,8,1>D     24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.src };
+send(8)         g101UD          g97UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $9 };
+send(8)         g99UD           g98UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $10 };
+add(8)          g0<1>F          g0<8,8,1>F      g103<8,8,1>F    { align1 1Q @7 $9.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.src };
+cmp.l.f0.0(8)   g105<1>UD       g104<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $9.dst compacted };
+cmp.nz.f0.0(8)  g106<1>D        g104<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.dst };
+mad(8)          g3<1>F          g101<8,8,1>F    g99<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $9.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.dst };
+mad(8)          g2<1>F          g102<8,8,1>F    g100<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $9.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g106<8,8,1>UD   g105<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL29         UIP:  LABEL29             { align1 1Q };
+shl(8)          g107<1>D        g104<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g108<1>D        g107<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.src };
+send(8)         g111UD          g107UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $11 };
+send(8)         g109UD          g108UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $12 };
+add(8)          g0<1>F          g0<8,8,1>F      g113<8,8,1>F    { align1 1Q @7 $11.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.src };
+cmp.l.f0.0(8)   g115<1>UD       g114<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $11.dst compacted };
+cmp.nz.f0.0(8)  g116<1>D        g114<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.dst };
+mad(8)          g3<1>F          g111<8,8,1>F    g109<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $11.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.dst };
+mad(8)          g2<1>F          g112<8,8,1>F    g110<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $11.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g116<8,8,1>UD   g115<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL30         UIP:  LABEL30             { align1 1Q };
+shl(8)          g117<1>D        g114<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g118<1>D        g117<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.src };
+send(8)         g121UD          g117UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $13 };
+send(8)         g119UD          g118UD          nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $14 };
+add(8)          g0<1>F          g0<8,8,1>F      g123<8,8,1>F    { align1 1Q @7 $13.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.src };
+cmp.l.f0.0(8)   g125<1>UD       g124<8,8,1>UD   g37<8,8,1>UD    { align1 1Q $13.dst compacted };
+cmp.nz.f0.0(8)  g126<1>D        g124<8,8,1>D    -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $14.dst };
+mad(8)          g3<1>F          g121<8,8,1>F    g119<8,8,1>F    g3<1,1,1>F { align1 1Q @7 $13.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $14.dst };
+mad(8)          g2<1>F          g122<8,8,1>F    g120<8,8,1>F    g2<1,1,1>F { align1 1Q @7 $13.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g126<8,8,1>UD   g125<8,8,1>UD   { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL31         UIP:  LABEL31             { align1 1Q };
+shl(8)          g127<1>D        g124<8,8,1>D    0x00000006UD    { align1 1Q };
+add(8)          g4<1>D          g127<8,8,1>D    24D             { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.src };
+send(8)         g7UD            g127UD          nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q $15 };
+send(8)         g5UD            g4UD            nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $0 };
+add(8)          g0<1>F          g0<8,8,1>F      g9<8,8,1>F      { align1 1Q @7 $15.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.src };
+cmp.l.f0.0(8)   g11<1>UD        g10<8,8,1>UD    g37<8,8,1>UD    { align1 1Q $15.dst compacted };
+cmp.nz.f0.0(8)  g20<1>D         g10<8,8,1>D     -1D             { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.dst };
+mad(8)          g3<1>F          g7<8,8,1>F      g5<8,8,1>F      g3<1,1,1>F { align1 1Q @7 $15.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $0.dst };
+mad(8)          g2<1>F          g8<8,8,1>F      g6<8,8,1>F      g2<1,1,1>F { align1 1Q @7 $15.dst compacted };
+and.nz.f0.0(8)  null<1>UD       g20<8,8,1>UD    g11<8,8,1>UD    { align1 1Q @3 };
+(+f0.0) if(8)   JIP:  LABEL32         UIP:  LABEL32             { align1 1Q };
+shl(8)          g21<1>D         g10<8,8,1>D     0x00000006UD    { align1 1Q };
+add(8)          g22<1>D         g21<8,8,1>D     24D             { align1 1Q @1 compacted };
+send(8)         g26UD           g21UD           nullUD          0x02306801                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x8)  mlen 1 ex_mlen 0 rlen 3 { align1 1Q $1 };
+send(8)         g23UD           g22UD           nullUD          0x02206c01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xc)  mlen 1 ex_mlen 0 rlen 2 { align1 1Q @1 $2 };
+add(8)          g0<1>F          g0<8,8,1>F      g28<8,8,1>F     { align1 1Q @7 $1.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mad(8)          g3<1>F          g26<8,8,1>F     g23<8,8,1>F     g3<1,1,1>F { align1 1Q @7 $1.dst compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.dst };
+mad(8)          g2<1>F          g27<8,8,1>F     g24<8,8,1>F     g2<1,1,1>F { align1 1Q @7 $1.dst compacted };
+
+LABEL32:
+endif(8)        JIP:  LABEL31                                   { align1 1Q };
+
+LABEL31:
+endif(8)        JIP:  LABEL30                                   { align1 1Q };
+
+LABEL30:
+endif(8)        JIP:  LABEL29                                   { align1 1Q };
+
+LABEL29:
+endif(8)        JIP:  LABEL28                                   { align1 1Q };
+
+LABEL28:
+endif(8)        JIP:  LABEL27                                   { align1 1Q };
+
+LABEL27:
+endif(8)        JIP:  LABEL26                                   { align1 1Q };
+
+LABEL26:
+endif(8)        JIP:  LABEL25                                   { align1 1Q };
+
+LABEL25:
+endif(8)        JIP:  LABEL24                                   { align1 1Q };
+
+LABEL24:
+endif(8)        JIP:  LABEL23                                   { align1 1Q };
+
+LABEL23:
+endif(8)        JIP:  LABEL22                                   { align1 1Q };
+
+LABEL22:
+endif(8)        JIP:  LABEL21                                   { align1 1Q };
+
+LABEL21:
+endif(8)        JIP:  LABEL20                                   { align1 1Q };
+
+LABEL20:
+endif(8)        JIP:  LABEL19                                   { align1 1Q };
+
+LABEL19:
+endif(8)        JIP:  LABEL18                                   { align1 1Q };
+
+LABEL18:
+endif(8)        JIP:  LABEL17                                   { align1 1Q };
+
+LABEL17:
+endif(8)        JIP:  LABEL16                                   { align1 1Q };
+
+LABEL16:
+endif(8)        JIP:  LABEL15                                   { align1 1Q };
+
+LABEL15:
+endif(8)        JIP:  LABEL14                                   { align1 1Q };
+
+LABEL14:
+endif(8)        JIP:  LABEL13                                   { align1 1Q };
+
+LABEL13:
+endif(8)        JIP:  LABEL12                                   { align1 1Q };
+
+LABEL12:
+endif(8)        JIP:  LABEL11                                   { align1 1Q };
+
+LABEL11:
+endif(8)        JIP:  LABEL10                                   { align1 1Q };
+
+LABEL10:
+endif(8)        JIP:  LABEL9                                    { align1 1Q };
+
+LABEL9:
+endif(8)        JIP:  LABEL8                                    { align1 1Q };
+
+LABEL8:
+endif(8)        JIP:  LABEL7                                    { align1 1Q };
+
+LABEL7:
+endif(8)        JIP:  LABEL6                                    { align1 1Q };
+
+LABEL6:
+endif(8)        JIP:  LABEL5                                    { align1 1Q };
+
+LABEL5:
+endif(8)        JIP:  LABEL4                                    { align1 1Q };
+
+LABEL4:
+endif(8)        JIP:  LABEL3                                    { align1 1Q };
+
+LABEL3:
+endif(8)        JIP:  LABEL2                                    { align1 1Q };
+
+LABEL2:
+endif(8)        JIP:  LABEL33                                   { align1 1Q };
+
+LABEL33:
+else(8)         JIP:  LABEL0          UIP:  LABEL0              { align1 1Q };
+
+LABEL1:
+mov(8)          g0<1>UD         g35<8,8,1>UD                    { align1 1Q @7 $1.dst };
+
+LABEL0:
+endif(8)        JIP:  LABEL34                                   { align1 1Q };
+
+LABEL34:
+mov(8)          g78<1>D         80D                             { align1 1Q $6.src };
+add(8)          g31<1>D         g25<8,8,1>D     32D             { align1 1Q $1.src compacted };
+add(8)          g42<1>D         g25<8,8,1>D     48D             { align1 1Q compacted };
+mov(8)          g79<1>UD        0x00000000UD                    { align1 WE_all 1Q };
+mov(8)          g4<1>UD         0x00000000UD                    { align1 1Q $0.src };
+mov(8)          g5<1>UD         0x00000000UD                    { align1 1Q };
+mov(8)          g6<1>UD         0x00000000UD                    { align1 1Q $6.src };
+mov(8)          g7<1>UD         0x00000000UD                    { align1 1Q $7.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $9.src };
+send(8)         g27UD           g78UD           nullUD          0x02306802                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0x8)  mlen 1 ex_mlen 0 rlen 3 { align1 1Q @7 $3 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $14.src };
+send(8)         g32UD           g31UD           nullUD          0x02406001                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0x0)  mlen 1 ex_mlen 0 rlen 4 { align1 1Q @7 $4 };
+send(8)         g43UD           g42UD           nullUD          0x02106e01                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 1, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @6 $5 };
+mov(1)          g79.2<1>UD      0D                              { align1 WE_all 1N @5 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $8.src };
+send(16)        g69UD           g79UD           nullUD          0x02284302                0x00000000
+                hdc0 MsgDesc: (DC unaligned OWORD block read, bti 2, 3)  mlen 1 ex_mlen 0 rlen 2 { align1 WE_all 1H @1 $6 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.dst };
+mad(8)          g71<1>F         g70.4<0,1,0>F   g0<8,8,1>F      g70.0<0,1,0>F { align1 1Q $9.src compacted };
+mad(8)          g72<1>F         -g70.5<0,1,0>F  g0<8,8,1>F      -g70.1<0,1,0>F { align1 1Q };
+mad(8)          g73<1>F         g70.6<0,1,0>F   g0<8,8,1>F      g70.2<0,1,0>F { align1 1Q };
+mad(8)          g74<1>F         g70.7<0,1,0>F   g0<8,8,1>F      g70.3<0,1,0>F { align1 1Q $14.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $6.dst };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.src };
+mad(8)          g75<1>F         g71<8,8,1>F     g2<8,8,1>F      g69.4<0,1,0>F { align1 1Q @4 compacted };
+mad(8)          g76<1>F         g72<8,8,1>F     g2<8,8,1>F      -g69.5<0,1,0>F { align1 1Q @4 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.src };
+mad(8)          g77<1>F         g73<8,8,1>F     g2<8,8,1>F      g69.6<0,1,0>F { align1 1Q @4 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.src };
+mad(8)          g58<1>F         g74<8,8,1>F     g2<8,8,1>F      g69.7<0,1,0>F { align1 1Q @4 compacted };
+mad(8)          g8<1>F          g75<8,8,1>F     g3<8,8,1>F      g69.0<0,1,0>F { align1 1Q @4 compacted };
+mad(8)          g9<1>F          g76<8,8,1>F     g3<8,8,1>F      -g69.1<0,1,0>F { align1 1Q @4 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $12.src };
+mad(8)          g10<1>F         g77<8,8,1>F     g3<8,8,1>F      g69.2<0,1,0>F { align1 1Q @4 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.src };
+mad(8)          g11<1>F         g58<8,8,1>F     g3<8,8,1>F      g69.3<0,1,0>F { align1 1Q @4 compacted };
+mul(8)          g30<1>D         g27<8,8,1>D     g28<16,8,2>UW   { align1 1Q $3.dst };
+mul(8)          g80<1>D         g27<8,8,1>D     g28.1<16,8,2>UW { align1 1Q $12.src };
+mov(8)          g36<1>UD        g35<32,8,4>UB                   { align1 1Q $4.dst };
+mov(8)          g46<1>UD        g34<16,8,2>UW                   { align1 1Q $4.dst };
+mov(8)          g49<1>UD        g34.1<16,8,2>UW                 { align1 1Q };
+mov(8)          g52<1>UD        g33<16,8,2>UW                   { align1 1Q $4.dst };
+mov(8)          g56<1>UD        g33.1<16,8,2>UW                 { align1 1Q };
+mov(8)          g63<1>F         g32<32,8,4>UB                   { align1 1Q $4.dst };
+mov(8)          g64<1>F         g32.1<32,8,4>UB                 { align1 1Q $0.src };
+mov(8)          g65<1>F         g32.2<32,8,4>UB                 { align1 1Q $1.src };
+mov(8)          g66<1>F         g32.3<32,8,4>UB                 { align1 1Q };
+add(8)          g30.1<2>UW      g30.1<16,8,2>UW g80<16,8,2>UW   { align1 1Q @7 };
+cmp.z.f0.0(8)   g37<1>D         g36<8,8,1>D     2D              { align1 1Q @7 compacted };
+cmp.z.f0.0(8)   g38<1>D         g36<8,8,1>D     1D              { align1 1Q $15.src compacted };
+add(8)          g53<1>D         g52<8,8,1>D     g46<8,8,1>D     { align1 1Q @7 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $4.src };
+cmp.nz.f0.0(8)  g40<1>D         g29<8,8,1>D     0D              { align1 1Q $3.dst };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $2.src };
+add(8)          g57<1>D         g56<8,8,1>D     g49<8,8,1>D     { align1 1Q @7 compacted };
+mul(8)          g12<1>F         g63<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @7 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.src };
+cmp.l.f0.0(8)   g44<1>UD        g43<8,8,1>UD    g29<8,8,1>UD    { align1 1Q $5.dst compacted };
+mul(8)          g13<1>F         g64<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q };
+mul(8)          g14<1>F         g65<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q };
+mul(8)          g15<1>F         g66<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q };
+cmp.nz.f0.0(8)  g47<1>D         g46<8,8,1>D     0D              { align1 1Q $0.src };
+mul(8)          g59<1>D         g43<8,8,1>D     g30<16,8,2>UW   { align1 1Q };
+mul(8)          g81<1>D         g43<8,8,1>D     g30.1<16,8,2>UW { align1 1Q $13.src };
+mul(8)          g60<1>D         g29<8,8,1>D     g30<16,8,2>UW   { align1 1Q $10.src };
+mul(8)          g82<1>D         g29<8,8,1>D     g30.1<16,8,2>UW { align1 1Q };
+or(8)           g39<1>UD        g38<8,8,1>UD    g37<8,8,1>UD    { align1 1Q compacted };
+add(8)          g61<1>D         g53<8,8,1>D     -1D             { align1 1Q $11.src compacted };
+cmp.nz.f0.0(8)  g50<1>D         g49<8,8,1>D     0D              { align1 1Q $6.src };
+add(8)          g62<1>D         g57<8,8,1>D     -1D             { align1 1Q compacted };
+cmp.ge.f0.0(8)  g54<1>UD        g27<8,8,1>UD    g53<8,8,1>UD    { align1 1Q $12.src compacted };
+cmp.ge.f0.0(8)  g68<1>UD        g28<8,8,1>UD    g57<8,8,1>UD    { align1 1Q $3.src compacted };
+add(8)          g59.1<2>UW      g59.1<16,8,2>UW g81<16,8,2>UW   { align1 1Q @7 };
+add(8)          g60.1<2>UW      g60.1<16,8,2>UW g82<16,8,2>UW   { align1 1Q @7 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $5.src };
+and(8)          g41<1>UD        g39<8,8,1>UD    g40<8,8,1>UD    { align1 1Q @7 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $11.src };
+and(8)          g45<1>UD        g41<8,8,1>UD    g44<8,8,1>UD    { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $1.src };
+and(8)          g48<1>UD        g45<8,8,1>UD    g47<8,8,1>UD    { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.src };
+and(8)          g51<1>UD        g48<8,8,1>UD    g50<8,8,1>UD    { align1 1Q @1 compacted };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $13.src };
+and(8)          g55<1>UD        g51<8,8,1>UD    g54<8,8,1>UD    { align1 1Q @1 compacted };
+and.nz.f0.0(8)  null<1>UD       g55<8,8,1>UD    g68<8,8,1>UD    { align1 1Q @1 };
+(+f0.0) sel(8)  g123<1>UD       g36<8,8,1>UD    0x00000000UD    { align1 1Q };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $10.src };
+(+f0.0) sel(8)  g124<1>UD       g59<8,8,1>UD    0x00000000UD    { align1 1Q @7 };
+(+f0.0) sel(8)  g125<1>UD       g27<8,8,1>UD    0x00000000UD    { align1 1Q $11.src };
+(+f0.0) sel(8)  g126<1>UD       g60<8,8,1>UD    0x00000000UD    { align1 1Q @7 };
+(+f0.0) sel(8)  g119<1>UD       g52<8,8,1>UD    0x00000000UD    { align1 1Q };
+(+f0.0) sel(8)  g120<1>UD       g56<8,8,1>UD    0x00000000UD    { align1 1Q $4.src };
+(+f0.0) sel(8)  g121<1>UD       g61<8,8,1>UD    0x00000000UD    { align1 1Q $5.src };
+(+f0.0) sel(8)  g122<1>UD       g62<8,8,1>UD    0x00000000UD    { align1 1Q };
+send(8)         nullUD          g1UD            g4UD            0x02080007                0x00000200
+                urb MsgDesc: offset 0 SIMD8 write  mlen 1 ex_mlen 8 rlen 0 { align1 1Q $7 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $7.src };
+send(8)         nullUD          g1UD            g12UD           0x02080027                0x00000200
+                urb MsgDesc: offset 2 SIMD8 write  mlen 1 ex_mlen 8 rlen 0 { align1 1Q $8 };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N $15.src };
+mov(8)          g127<1>UD       g1<8,8,1>UD                     { align1 WE_all 1Q $8.src };
+sync nop(1)                     null<0,1,0>UB                   { align1 WE_all 1N @1 };
+mov(16)         acc0<1>F        0x0F             /* 0F */       { align1 WE_all 1H };
+send(8)         nullUD          g127UD          g119UD          0x02080047                0x00000200
+                urb MsgDesc: offset 4 SIMD8 write  mlen 1 ex_mlen 8 rlen 0 { align1 1Q @1 EOT };
+ 

@@ -1,0 +1,177 @@
+{
+  "backend": "instrumented-mesa-anv-noop-drm-compile-only",
+  "baremetal_verified": false,
+  "bindings": [
+    {
+      "binding": 0,
+      "group": 0,
+      "hardware_bti": 1,
+      "role": "shingle-slab",
+      "type": "read-only-storage-buffer"
+    },
+    {
+      "binding": 1,
+      "group": 0,
+      "hardware_bti": 2,
+      "role": "frame-storage",
+      "type": "read-only-storage-buffer"
+    },
+    {
+      "hardware_bti": 0,
+      "type": "render-target"
+    }
+  ],
+  "compile_only": true,
+  "compiler_executables": {
+    "0": {
+      "description": "SIMD8 vertex shader",
+      "name": "vertex",
+      "simd_width": 8,
+      "stage": "vertex",
+      "statistics": {
+        "Cycle Count": 6704,
+        "Fill Count": 0,
+        "GRF registers": 0,
+        "Instruction Count": 489,
+        "Loop Count": 0,
+        "Max dispatch width": 8,
+        "Max live registers": 40,
+        "Non SSA regs after NIR": 13,
+        "SEND Count": 75,
+        "Scratch Memory Size": 0,
+        "Source hash": 290701903,
+        "Spill Count": 0,
+        "Workgroup Memory Size": 0
+      }
+    },
+    "1": {
+      "description": "SIMD8 fragment shader",
+      "name": "SIMD8 fragment",
+      "simd_width": 8,
+      "stage": "fragment",
+      "statistics": {
+        "Cycle Count": 1384,
+        "Fill Count": 0,
+        "GRF registers": 0,
+        "Instruction Count": 170,
+        "Loop Count": 0,
+        "Max dispatch width": 32,
+        "Max live registers": 22,
+        "Non SSA regs after NIR": 39,
+        "SEND Count": 6,
+        "Scratch Memory Size": 0,
+        "Source hash": 759978281,
+        "Spill Count": 0,
+        "Workgroup Memory Size": 0
+      }
+    },
+    "2": {
+      "description": "SIMD16 fragment shader",
+      "name": "SIMD16 fragment",
+      "simd_width": 16,
+      "stage": "fragment",
+      "statistics": {
+        "Cycle Count": 1630,
+        "Fill Count": 0,
+        "GRF registers": 0,
+        "Instruction Count": 174,
+        "Loop Count": 0,
+        "Max dispatch width": 32,
+        "Max live registers": 41,
+        "Non SSA regs after NIR": 39,
+        "SEND Count": 6,
+        "Scratch Memory Size": 0,
+        "Source hash": 759978281,
+        "Spill Count": 0,
+        "Workgroup Memory Size": 0
+      }
+    },
+    "3": {
+      "description": "SIMD32 fragment shader",
+      "name": "SIMD32 fragment",
+      "simd_width": 32,
+      "stage": "fragment",
+      "statistics": {
+        "Cycle Count": 3132,
+        "Fill Count": 0,
+        "GRF registers": 0,
+        "Instruction Count": 327,
+        "Loop Count": 0,
+        "Max dispatch width": 32,
+        "Max live registers": 77,
+        "Non SSA regs after NIR": 42,
+        "SEND Count": 12,
+        "Scratch Memory Size": 0,
+        "Source hash": 759978281,
+        "Spill Count": 0,
+        "Workgroup Memory Size": 0
+      }
+    }
+  },
+  "contract": "o1ui5-shingle-floor-v1",
+  "device": {
+    "device_id": 18048,
+    "name": "Intel(R) UHD Graphics 770 (ADL-S GT1)",
+    "vendor_id": 32902
+  },
+  "ps": {
+    "barycentric_interp_modes": 1,
+    "binding_table_entries": 3,
+    "computed_depth_mode": 0,
+    "computed_stencil": 0,
+    "dispatch16": 1,
+    "dispatch32": 1,
+    "dispatch8": 1,
+    "flat_inputs": 13,
+    "grf_start16": 6,
+    "grf_start32": 11,
+    "grf_start8": 4,
+    "location0_attribute": 0,
+    "location1_attribute": 1,
+    "location2_attribute": 2,
+    "location3_attribute": 3,
+    "num_varying_inputs": 4,
+    "offset16": 2240,
+    "push_bytes": 0,
+    "sampler_count": 0,
+    "sampler_prefetch_count": 0,
+    "scratch_bytes": 0,
+    "uses_depth_w_coefficients": 0,
+    "uses_npc_bary_coefficients": 0,
+    "uses_pc_bary_coefficients": 0,
+    "uses_src_depth": 0,
+    "uses_src_w": 0,
+    "uses_vmask": 1,
+    "ver": 12,
+    "verx10": 120
+  },
+  "ps_bytes": 2320,
+  "ps_sha256": "742911345e8c17d9dee0aef04d95d5568af5b122fe27beca391f0c35c2097996",
+  "schema": 1,
+  "vertex_inputs": [],
+  "vs": {
+    "binding_table_entries": 3,
+    "dispatch_grf_start": 2,
+    "location0_slot": 2,
+    "location1_slot": 3,
+    "location2_slot": 4,
+    "location3_slot": 5,
+    "max_threads": 546,
+    "position_slot": 1,
+    "sampler_count": 0,
+    "scratch_bytes": 0,
+    "urb_entry_64b": 2,
+    "urb_read_length": 1,
+    "uses_instanceid": 0,
+    "uses_vertexid": 1,
+    "uv_slot": 2,
+    "ver": 12,
+    "verx10": 120,
+    "vf_packing0": 5,
+    "vue_slots": 6
+  },
+  "vs_bytes": 8488,
+  "vs_sha256": "10348aca57f7e22153dac06dca8e8ec18836c3a6656538f8ba2e151b64bf2918",
+  "wgsl_fnv1a64": "aacd3e2bc588e7c5",
+  "wgsl_sha256": "7766cbe022540daae695efb8f8c4fe9b35d241e91fc2dee6551bf9d2bca33eca"
+}

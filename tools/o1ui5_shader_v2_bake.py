@@ -29,6 +29,7 @@ SIBLING_TOOLS = ROOT.parent / "tools"
 DEFAULT_MESA = Path("/home/t4ce/Repositories/ShaderBake/build/mesa-v4")
 WRAPPER = SIBLING_TOOLS / "wgsl-spv/Cargo.toml"
 HELIO_BAKER = SIBLING_TOOLS / "helio-intel-bake/bake.py"
+PBR_BAKER = SIBLING_TOOLS / "picasso-retained-texture-bake/bake_pbr.py"
 IGA64 = ROOT.parent / "ShaderBake/root/usr/bin/iga64"
 IGA_LIB = ROOT.parent / "ShaderBake/root/usr/lib/x86_64-linux-gnu"
 
@@ -216,6 +217,7 @@ def main() -> None:
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     baker = load_module(HELIO_BAKER, "o1ui5_helio_baker")
+    pbr = load_module(PBR_BAKER, "o1ui5_v2_pbr_metadata")
     baker.TRUEOS = ROOT
     baker.UPSTREAM_DUMPER = ROOT / "crates/trueos-shader/xe_lp_shader_bake/simple_triangle_dump.c"
     vs_spv, fs_spv = compile_wgsl(work)
@@ -262,24 +264,16 @@ def main() -> None:
     if ps_state.get("sampler_count") != 0 or ps_state.get("push_bytes") != 0:
         raise SystemExit(f"unexpected PS contract: {ps_state}")
 
-    executables = list(executables.values())
-    vertex_exec = next(item for item in executables if item["stage"] == "vertex")
-    fragment_execs = [item for item in executables if item["stage"] == "fragment"]
-    ps16_exec = next(item for item in fragment_execs if item["simd_width"] == 16)
-    ps8_exec = next((item for item in fragment_execs if item["simd_width"] == 8), ps16_exec)
-    vs_size = int(vertex_exec["statistics"]["Code size"])
-    vs_instructions = int(vertex_exec["statistics"]["Instructions"])
-    ps16_size = int(ps16_exec["statistics"]["Code size"])
-    ps8_size = int(ps8_exec["statistics"]["Code size"])
-    ps16_offset = int(ps_state.get("offset16", 0)) if ps_state.get("dispatch8") else 0
-    fragment_span = ps16_offset + ps16_size
-    cache = (capture / "pipeline_cache.bin").read_bytes()
-    vs = baker.find_cache_stage(cache, 0, vs_size, vs_instructions, trim_bounded_to_size=True)
-    combined = baker.find_cache_stage(
-        cache, 4, fragment_span,
-        int(ps8_exec["statistics"]["Instructions"]) + int(ps16_exec["statistics"]["Instructions"]),
-    )
-    ps = combined[ps16_offset:ps16_offset + ps16_size]
+    vs_file = next(capture.glob("*_vertex_*_shader_serialize.bin"))
+    ps_file = sorted(capture.glob("*_fragment_*_shader_serialize.bin"))[0]
+    vs_assembly = next(capture.glob("*_vertex_*_GEN_Assembly.txt"))
+    vs = pbr.serialized_code(vs_file, 0)[:baker.assembly_code_size(vs_assembly)]
+    ps_all = pbr.serialized_code(ps_file, 4)
+    if not ps_state.get("dispatch16"):
+        raise SystemExit("SIMD16 PS unavailable")
+    assemblies = sorted(capture.glob("*_fragment_*_GEN_Assembly.txt"))
+    ps_assembly = assemblies[1] if ps_state.get("dispatch8") else assemblies[0]
+    ps = ps_all[ps_state["offset16"]:ps_state["offset16"] + baker.assembly_code_size(ps_assembly)]
     if not vs or not ps:
         raise SystemExit("empty native shader executable")
 
@@ -319,7 +313,7 @@ def main() -> None:
     shutil.copy2(log, OUT / "compile.log")
     digest = fnv1a64(WGSL.read_bytes())
     metadata = {
-        "schema": 1, "contract": "o1ui5-shingle-floor-v1", "device": device,
+        "schema": 1, "contract": "o1ui5-shingle-floor-v2", "device": device,
         "backend": "instrumented-mesa-anv-noop-drm-compile-only",
         "wgsl_sha256": sha256(WGSL.read_bytes()), "wgsl_fnv1a64": f"{digest:016x}",
         "vs": vs_state, "ps": ps_state, "vs_bytes": len(vs), "ps_bytes": len(ps),
