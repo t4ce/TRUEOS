@@ -48,6 +48,8 @@ impl<T, const N: usize> AsciiStack<T> for ArrayStack<T, N> {
 impl<T, const N: usize> Drop for ArrayStack<T, N> {
     fn drop(&mut self) {
         for i in 0..self.len {
+            // SAFETY: Every slot below `self.len` was initialized by `push`
+            // and has not yet been popped or dropped.
             unsafe {
                 self.buf[i].assume_init_drop();
             }

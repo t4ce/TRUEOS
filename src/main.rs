@@ -2,7 +2,11 @@
 #![no_main]
 #![feature(abi_x86_interrupt)]
 #![feature(f16)]
-#![allow(unsafe_op_in_unsafe_fn)]
+// Workspace-wide unsafe lints (`unsafe_op_in_unsafe_fn`,
+// `clippy::undocumented_unsafe_blocks`) are ratcheted one kernel module at a
+// time via inner `#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]`
+// until this legacy crate-root fallback can be removed completely.
+#![allow(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 const _: f16 = 0.0_f16;
 
@@ -55,6 +59,7 @@ mod microcode;
 #[cfg(any(target_os = "trueos", target_os = "zkvm"))]
 mod mio_compat;
 mod mio_probe;
+mod mmio;
 mod net;
 mod pci;
 mod percpu;

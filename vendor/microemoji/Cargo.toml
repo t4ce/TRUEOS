@@ -6,3 +6,6 @@ description = "Allocation-free color glyph outlines, SVG export, and raster edge
 
 [dev-dependencies]
 ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

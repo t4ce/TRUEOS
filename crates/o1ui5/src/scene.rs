@@ -246,8 +246,13 @@ impl<'a> Scene<'a> {
     /// Raw byte view of the active slab for DMA / vgpu inspection.
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
-        let len = self.active as usize * core::mem::size_of::<Shingle>();
-        unsafe { core::slice::from_raw_parts(self.slab.as_ptr() as *const u8, len) }
+        let active = self.as_slice();
+        // SAFETY: `Shingle` is `#[repr(C, align(64))]` with all 64 bytes
+        // explicitly initialized (including `_pad`), and `active` bounds the
+        // pointer and byte length to `self.slab`.
+        unsafe {
+            core::slice::from_raw_parts(active.as_ptr().cast::<u8>(), core::mem::size_of_val(active))
+        }
     }
 
     /// Resolve a shingle's world-space `(origin, size)` by walking its parent chain.

@@ -1,6 +1,6 @@
 #![no_std]
 #![allow(clippy::new_without_default)]
-#![allow(unsafe_op_in_unsafe_fn)]
+#![allow(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 

@@ -561,9 +561,13 @@ struct CommPageGuard {
 impl CommPageGuard {
     #[inline]
     fn acquire(page: *mut CommPage) -> Self {
+        // SAFETY: `COMM_PAGE_VA` is mapped for the lifetime of the Hull guest,
+        // and `request_pad` is a natural 4-byte-aligned `u32` reserved solely
+        // as an atomic lock word across all vthreads in the VM.
         let lock = unsafe {
             AtomicU32::from_ptr(core::ptr::addr_of_mut!((*page).request_pad)) as *const AtomicU32
         };
+        // SAFETY: `lock` points to the permanently mapped `request_pad` word.
         while unsafe { &*lock }
             .compare_exchange_weak(0, 1, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
@@ -577,6 +581,7 @@ impl CommPageGuard {
 impl Drop for CommPageGuard {
     #[inline]
     fn drop(&mut self) {
+        // SAFETY: `self.lock` was created from the permanently mapped `CommPage::request_pad`.
         unsafe { &*self.lock }.store(0, Ordering::Release);
     }
 }
@@ -598,6 +603,8 @@ pub fn call(op: u32, arg0: u64, arg1: u64) -> (u32, u64) {
     let p = page();
     let guard = CommPageGuard::acquire(p);
     let seq = HULL_VMCALL_BSS.seq.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `guard` holds exclusive guest access to the mapped `CommPage` at `p`,
+    // and `vmcall` synchronously transfers control to the TRUEOS hypervisor.
     unsafe {
         core::ptr::write_volatile(&mut (*p).request_arg0, arg0);
         core::ptr::write_volatile(&mut (*p).request_arg1, arg1);
@@ -640,6 +647,9 @@ pub fn call_with_payload_reported_len(
     let p = page();
     let _guard = CommPageGuard::acquire(p);
     let seq = HULL_VMCALL_BSS.seq.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: `_guard` holds exclusive guest access to the mapped `CommPage` at `p`,
+    // payload slices are clamped to `PAYLOAD_CAP` and `out.len()`, and `vmcall`
+    // synchronously traps to the TRUEOS hypervisor.
     unsafe {
         let req_n = core::cmp::min(req.len(), PAYLOAD_CAP);
         if req_n != 0 {
@@ -677,6 +687,7 @@ pub fn call_with_payload_reported_len(
 fn wipe_bytes_volatile(bytes: &mut [u8]) {
     let ptr = bytes.as_mut_ptr();
     for i in 0..bytes.len() {
+        // SAFETY: `i < bytes.len()`, so `ptr.add(i)` is a valid writable byte inside `bytes`.
         unsafe { core::ptr::write_volatile(ptr.add(i), 0) };
     }
 }
@@ -810,6 +821,8 @@ pub fn net_tcp_read(out: &mut [u8]) -> usize {
 pub fn preserve() {
     let p = page();
     let _guard = CommPageGuard::acquire(p);
+    // SAFETY: `_guard` holds exclusive access to the mapped `CommPage` at `p`,
+    // and `OP_PRESERVE` triggers a terminal synchronous VMCALL exit.
     unsafe {
         core::ptr::write_volatile(&mut (*p).request_len, 0);
         core::ptr::write_volatile(&mut (*p).request_seq, 0xFFFF_FFFF);

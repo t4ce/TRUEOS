@@ -331,9 +331,12 @@ impl<const N: usize> SlabRing<N> {
 
     #[inline]
     pub fn generation_bytes(&self, generation: usize) -> &[u8] {
-        let len = self.active as usize * core::mem::size_of::<Shingle>();
+        let active = &self.generations[generation][..self.active as usize];
+        // SAFETY: `Shingle` is `#[repr(C, align(64))]` of initialized numeric
+        // fields and explicit `_pad: [u32; 7]` with no uninitialized padding;
+        // `active` bounds the pointer and byte count to the live slice.
         unsafe {
-            core::slice::from_raw_parts(self.generations[generation].as_ptr().cast::<u8>(), len)
+            core::slice::from_raw_parts(active.as_ptr().cast::<u8>(), core::mem::size_of_val(active))
         }
     }
 }

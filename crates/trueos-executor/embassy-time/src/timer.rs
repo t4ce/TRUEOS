@@ -79,8 +79,12 @@ impl<F: Future> Future for TimeoutFuture<F> {
     type Output = Result<F::Output, TimeoutError>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `TimeoutFuture` never moves `fut` or `timer` after pinning
+        // and only implements `Unpin` when `F: Unpin` (`Timer` is `Unpin`).
         let this = unsafe { self.get_unchecked_mut() };
+        // SAFETY: Structural pin projection of `this.fut`.
         let fut = unsafe { Pin::new_unchecked(&mut this.fut) };
+        // SAFETY: Structural pin projection of `this.timer`.
         let timer = unsafe { Pin::new_unchecked(&mut this.timer) };
         if let Poll::Ready(x) = fut.poll(cx) {
             return Poll::Ready(Ok(x));

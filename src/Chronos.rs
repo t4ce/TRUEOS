@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use core::arch::x86_64::{__cpuid, _mm_mfence, _rdtsc};
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
 
@@ -45,6 +47,7 @@ impl TimeSnapshot {
 
 #[inline(always)]
 fn read_cycle_counter() -> u64 {
+    // SAFETY: `RDTSC` is unconditionally available on TRUEOS's x86-64 baseline at CPL 0.
     unsafe { _rdtsc() }
 }
 
@@ -166,7 +169,11 @@ pub(crate) fn arm_local_tsc_deadline_after_ticks(ticks: u64) -> bool {
     let deadline = read_cycle_counter().wrapping_add(delta_tsc);
 
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
+    // SAFETY: When non-null, `fast_this_cpu_ptr()` points to this CPU's pinned per-CPU record.
     let needs_lvt_init = cpu_ptr.is_null() || !unsafe { (*cpu_ptr).tsc_deadline_lvt_armed() };
+    // SAFETY: `local_tsc_deadline_supported()` verified `CPUID.01H:ECX[24]`,
+    // the kernel runs at CPL 0 with x2APIC enabled, and `cpu_ptr` (when
+    // non-null) belongs exclusively to the current CPU.
     unsafe {
         if needs_lvt_init {
             Msr::new(MSR_IA32_X2APIC_LVT_TIMER)
@@ -185,6 +192,11 @@ pub(crate) fn arm_local_tsc_deadline_after_ticks(ticks: u64) -> bool {
 
 #[inline]
 pub(crate) fn disarm_local_timer() {
+    if !local_tsc_deadline_supported() {
+        return;
+    }
+    // SAFETY: `local_tsc_deadline_supported()` verified `IA32_TSC_DEADLINE`
+    // support; writing 0 at CPL 0 disarms the local APIC TSC-deadline timer.
     unsafe {
         Msr::new(MSR_IA32_TSC_DEADLINE).write(0);
     }
@@ -195,6 +207,8 @@ pub(crate) extern "x86-interrupt" fn CHRONOS_TIMER(_stack_frame: InterruptStackF
     let _isr = crate::percpu::enter_isr();
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
     let slot = if !cpu_ptr.is_null() {
+        // SAFETY: `cpu_ptr` points to this CPU's pinned per-CPU record and
+        // `mark_chronos_timer_fired` / `cpu_index` use atomic/read-only fields.
         unsafe {
             (*cpu_ptr).mark_chronos_timer_fired();
             (*cpu_ptr).cpu_index() as usize
@@ -207,6 +221,8 @@ pub(crate) extern "x86-interrupt" fn CHRONOS_TIMER(_stack_frame: InterruptStackF
     let seq = WATCH_SEQ.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
     try_publish_snapshot(capture_snapshot(seq));
 
+    // SAFETY: `CHRONOS_TIMER` only fires from the local x2APIC LVT timer at CPL 0;
+    // writing 0 to `IA32_X2APIC_EOI` acknowledges the in-service vector.
     unsafe {
         Msr::new(MSR_IA32_X2APIC_EOI).write(0);
     }

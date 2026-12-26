@@ -369,16 +369,19 @@ unsafe fn project_rows_avx_vnni(
 
     macro_rules! combined_scale {
         ($weight_block:expr, $activation_scale:expr) => {{
-            let weight_block = $weight_block;
-            let low = unsafe { *weight_block };
-            let high = unsafe { *weight_block.add(1) };
+            let weight_block: *const u8 = $weight_block;
+            // SAFETY: Every `weight_block` points to the start of a validated
+            // 34-byte Q8 block (`Q8_BLOCK_BYTES`), so bytes 0 and 1 are valid.
+            let (low, high) = unsafe { (*weight_block, *weight_block.add(1)) };
             f16::from_bits(u16::from_le_bytes([low, high])).to_f32() * $activation_scale
         }};
     }
 
     macro_rules! update_row {
         ($accumulator:expr, $magnitude:expr, $activation_signs:expr, $weight_block:expr, $scale:expr) => {{
-            let weight_block = $weight_block;
+            let weight_block: *const u8 = $weight_block;
+            // SAFETY: Every `weight_block` points to a validated 34-byte Q8
+            // block; bytes `2..34` hold 32 quantized weights for an unaligned load.
             let weights = unsafe { _mm256_loadu_si256(weight_block.add(2).cast::<__m256i>()) };
             let signed_weights = _mm256_sign_epi8(weights, $activation_signs);
             let dots = _mm256_dpbusd_avx_epi32(_mm256_setzero_si256(), $magnitude, signed_weights);
@@ -389,10 +392,15 @@ unsafe fn project_rows_avx_vnni(
 
     let mut relative_row = 0usize;
     while relative_row + Q8_VNNI_ROWS_PER_TILE <= output.len() {
-        let row0 = unsafe { matrix.as_ptr().add((first_row + relative_row) * row_bytes) };
-        let row1 = unsafe { row0.add(row_bytes) };
-        let row2 = unsafe { row1.add(row_bytes) };
-        let row3 = unsafe { row2.add(row_bytes) };
+        // SAFETY: Caller checked `first_row + output.len() <= rows` and
+        // `matrix.len() == rows * row_bytes`, so all 4 tile rows are in bounds.
+        let (row0, row1, row2, row3) = unsafe {
+            let r0 = matrix.as_ptr().add((first_row + relative_row) * row_bytes);
+            let r1 = r0.add(row_bytes);
+            let r2 = r1.add(row_bytes);
+            let r3 = r2.add(row_bytes);
+            (r0, r1, r2, r3)
+        };
         let mut accumulator0 = _mm256_setzero_ps();
         let mut accumulator1 = _mm256_setzero_ps();
         let mut accumulator2 = _mm256_setzero_ps();
@@ -400,8 +408,12 @@ unsafe fn project_rows_avx_vnni(
 
         for block_index in 0..activation.block_count() {
             let activation_block = &activation.blocks[block_index];
+            // SAFETY: `activation_block` is `[u8; 34]`, so `add(2)` exposes
+            // exactly 32 contiguous sign bytes for an unaligned 256-bit load.
             let activation_signs =
                 unsafe { _mm256_loadu_si256(activation_block.as_ptr().add(2).cast::<__m256i>()) };
+            // SAFETY: `magnitudes[block_index]` is `[u8; 32]`, valid for an
+            // unaligned 256-bit load.
             let magnitude = unsafe {
                 _mm256_loadu_si256(
                     activation.magnitudes[block_index]
@@ -411,10 +423,17 @@ unsafe fn project_rows_avx_vnni(
             };
             let activation_scale = activation.scales[block_index];
             let block_offset = block_index * Q8_BLOCK_BYTES;
-            let weight0 = unsafe { row0.add(block_offset) };
-            let weight1 = unsafe { row1.add(block_offset) };
-            let weight2 = unsafe { row2.add(block_offset) };
-            let weight3 = unsafe { row3.add(block_offset) };
+            // SAFETY: `row_bytes == activation.block_count() * Q8_BLOCK_BYTES`
+            // and `block_index < activation.block_count()`, so each block
+            // pointer plus `Q8_BLOCK_BYTES` stays within its validated row.
+            let (weight0, weight1, weight2, weight3) = unsafe {
+                (
+                    row0.add(block_offset),
+                    row1.add(block_offset),
+                    row2.add(block_offset),
+                    row3.add(block_offset),
+                )
+            };
 
             accumulator0 = update_row!(
                 accumulator0,
@@ -450,6 +469,8 @@ unsafe fn project_rows_avx_vnni(
         let mut lanes1 = [0.0f32; Q8_VNNI_F32_LANES];
         let mut lanes2 = [0.0f32; Q8_VNNI_F32_LANES];
         let mut lanes3 = [0.0f32; Q8_VNNI_F32_LANES];
+        // SAFETY: Each `lanes*` array holds `Q8_VNNI_F32_LANES` (8) `f32`s,
+        // matching `_mm256_storeu_ps`'s 32-byte unaligned store width.
         unsafe {
             _mm256_storeu_ps(lanes0.as_mut_ptr(), accumulator0);
             _mm256_storeu_ps(lanes1.as_mut_ptr(), accumulator1);
@@ -470,12 +491,15 @@ unsafe fn project_rows_avx_vnni(
     }
 
     while relative_row < output.len() {
+        // SAFETY: `first_row + relative_row < rows` and `matrix.len() == rows * row_bytes`.
         let row = unsafe { matrix.as_ptr().add((first_row + relative_row) * row_bytes) };
         let mut accumulator = _mm256_setzero_ps();
         for block_index in 0..activation.block_count() {
             let activation_block = &activation.blocks[block_index];
+            // SAFETY: `activation_block` is `[u8; 34]`; bytes `2..34` are valid for 256-bit unaligned load.
             let activation_signs =
                 unsafe { _mm256_loadu_si256(activation_block.as_ptr().add(2).cast::<__m256i>()) };
+            // SAFETY: `magnitudes[block_index]` is `[u8; 32]`, valid for 256-bit unaligned load.
             let magnitude = unsafe {
                 _mm256_loadu_si256(
                     activation.magnitudes[block_index]
@@ -484,6 +508,7 @@ unsafe fn project_rows_avx_vnni(
                 )
             };
             let activation_scale = activation.scales[block_index];
+            // SAFETY: `block_index < activation.block_count()`, so `block_index * Q8_BLOCK_BYTES` stays inside `row`.
             let weight = unsafe { row.add(block_index * Q8_BLOCK_BYTES) };
             accumulator = update_row!(
                 accumulator,
@@ -494,6 +519,7 @@ unsafe fn project_rows_avx_vnni(
             );
         }
         let mut lanes = [0.0f32; Q8_VNNI_F32_LANES];
+        // SAFETY: `lanes` holds 8 `f32`s (32 bytes), matching `_mm256_storeu_ps`.
         unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), accumulator) };
         let value = reduce_q8_lanes(lanes);
         if !value.is_finite() {
@@ -525,6 +551,7 @@ fn detect_q8_vnni_capabilities() -> Q8VnniCapabilities {
     if leaf1.ecx & avx_state_contract != avx_state_contract {
         return Q8VnniCapabilities::default();
     }
+    // SAFETY: `CPUID.01H:ECX.OSXSAVE` was just verified set, so `XGETBV(0)` is enabled.
     let xcr0 = unsafe { read_xcr0() };
     if xcr0 & XCR0_XMM_YMM != XCR0_XMM_YMM || maximum_leaf < 7 {
         return Q8VnniCapabilities::default();
@@ -556,6 +583,8 @@ const fn detect_q8_vnni_capabilities() -> Q8VnniCapabilities {
 unsafe fn read_xcr0() -> u64 {
     let low: u32;
     let high: u32;
+    // SAFETY: Caller guarantees `CR4.OSXSAVE` / `CPUID.01H:ECX.OSXSAVE` is enabled
+    // so `XGETBV` with `ECX = 0` reads `XCR0` without faulting or touching memory.
     unsafe {
         core::arch::asm!(
             "xgetbv",

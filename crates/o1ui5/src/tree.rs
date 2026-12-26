@@ -58,6 +58,7 @@ const PALETTES: [[u8; 3]; 8] = [
     [214, 232, 112], // lime
 ];
 
+#[allow(clippy::approx_constant)]
 const DIRECTIONS: [[f32; 2]; 8] = [
     [1.0, 0.0],
     [0.7071, 0.7071],

@@ -10,12 +10,15 @@
 //! - MAC address read
 //! - Polled packet send/receive
 
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering, fence};
 
 use super::{Driver, DriverInfo, DriverStatus, NetworkDriver};
+use crate::mmio::{MmioReg, MmioRegion, MmioValue, Readable, RoReg, RwReg, WoReg, Writable};
 use crate::net::core::VendorAdapter;
 use crate::net::device::LinkState;
 use crate::net::ring::NetRing;
@@ -28,33 +31,32 @@ fn phys_addr_of(virt: u64) -> u64 {
 }
 
 #[inline]
-fn map_mmio(phys: u64, size: usize) -> Result<u64, &'static str> {
-    crate::pci::mmio::map_mmio_region_exact(phys, size)
-        .map(|mapped| mapped.as_ptr() as u64)
+fn map_mmio(phys: u64, size: usize) -> Result<MmioRegion, &'static str> {
+    crate::pci::mmio::map_mmio_window_exact(phys, size)
         .map_err(|_| "Failed to map RTL8169 MMIO")
 }
 
 // ============================================================================
-// RTL8169 Register Offsets
+// RTL8169 Typed MMIO Register Descriptors
 // ============================================================================
 
-const REG_MAC0: u32 = 0x00; // MAC address bytes 0-3
-const REG_MAC4: u32 = 0x04; // MAC address bytes 4-5
-const REG_TNPDS: u32 = 0x20; // TX Normal Priority Descriptors (lo)
-const REG_TNPDS_HI: u32 = 0x24; // TX Normal Priority Descriptors (hi)
-const REG_CMD: u32 = 0x37; // Command register (8-bit)
-const REG_TPPOLL: u32 = 0x38; // TX Priority Polling (8-bit)
-const REG_IMR: u32 = 0x3C; // Interrupt Mask Register (16-bit)
-const REG_ISR: u32 = 0x3E; // Interrupt Status Register (16-bit)
-const REG_TX_CONFIG: u32 = 0x40; // TX Configuration
-const REG_RX_CONFIG: u32 = 0x44; // RX Configuration
-const REG_9346CR: u32 = 0x50; // 93C46 Command Register (8-bit)
-const REG_PHY_STATUS: u32 = 0x6C; // PHY Status
-const REG_RX_MAX_SIZE: u32 = 0xDA; // RX Max Packet Size (16-bit)
-const REG_CPCR: u32 = 0xE0; // C+ Command Register (16-bit)
-const REG_RDSAR: u32 = 0xE4; // RX Descriptor Start Address (lo)
-const REG_RDSAR_HI: u32 = 0xE8; // RX Descriptor Start Address (hi)
-const REG_ETH_TX_EARLY: u32 = 0xEC; // Early TX threshold (8-bit)
+const REG_MAC0: RoReg<u32> = RoReg::new(0x00); // MAC address bytes 0-3
+const REG_MAC4: RoReg<u32> = RoReg::new(0x04); // MAC address bytes 4-5
+const REG_TNPDS: WoReg<u32> = WoReg::new(0x20); // TX Normal Priority Descriptors (lo)
+const REG_TNPDS_HI: WoReg<u32> = WoReg::new(0x24); // TX Normal Priority Descriptors (hi)
+const REG_CMD: RwReg<u8> = RwReg::new(0x37); // Command register (8-bit)
+const REG_TPPOLL: WoReg<u8> = WoReg::new(0x38); // TX Priority Polling (8-bit)
+const REG_IMR: WoReg<u16> = WoReg::new(0x3C); // Interrupt Mask Register (16-bit)
+const REG_ISR: RwReg<u16> = RwReg::new(0x3E); // Interrupt Status Register (16-bit, W1C)
+const REG_TX_CONFIG: WoReg<u32> = WoReg::new(0x40); // TX Configuration
+const REG_RX_CONFIG: WoReg<u32> = WoReg::new(0x44); // RX Configuration
+const REG_9346CR: WoReg<u8> = WoReg::new(0x50); // 93C46 Command Register (8-bit)
+const REG_PHY_STATUS: RoReg<u32> = RoReg::new(0x6C); // PHY Status
+const REG_RX_MAX_SIZE: WoReg<u16> = WoReg::new(0xDA); // RX Max Packet Size (16-bit)
+const REG_CPCR: WoReg<u16> = WoReg::new(0xE0); // C+ Command Register (16-bit)
+const REG_RDSAR: WoReg<u32> = WoReg::new(0xE4); // RX Descriptor Start Address (lo)
+const REG_RDSAR_HI: WoReg<u32> = WoReg::new(0xE8); // RX Descriptor Start Address (hi)
+const REG_ETH_TX_EARLY: WoReg<u8> = WoReg::new(0xEC); // Early TX threshold (8-bit)
 
 // ============================================================================
 // Register Bit Definitions
@@ -142,7 +144,7 @@ impl Default for Descriptor {
 pub struct Rtl8169Driver {
     status: DriverStatus,
     pci: Option<PciDevice>,
-    mmio_base: u64,
+    mmio: Option<MmioRegion>,
     mac: [u8; 6],
 
     // Descriptor rings
@@ -174,7 +176,7 @@ impl Rtl8169Driver {
         Self {
             status: DriverStatus::Unloaded,
             pci: None,
-            mmio_base: 0,
+            mmio: None,
             mac: [0x52, 0x54, 0x00, 0x81, 0x69, 0x00],
             rx_descs: Vec::new(),
             tx_descs: Vec::new(),
@@ -217,59 +219,19 @@ impl Rtl8169Driver {
         out
     }
 
-    // ---- MMIO register helpers ----
+    // ---- Typed MMIO register helpers ----
 
-    fn read8(&self, offset: u32) -> u8 {
-        if self.mmio_base == 0 {
-            return 0;
-        }
-        let addr = (self.mmio_base + offset as u64) as *const u8;
-        unsafe { read_volatile(addr) }
+    #[inline]
+    fn read_reg<T: MmioValue + Default, A: Readable>(&self, reg: MmioReg<T, A>) -> T {
+        self.mmio
+            .as_ref()
+            .map_or_else(T::default, |mmio| mmio.read(reg))
     }
 
-    fn write8(&self, offset: u32, val: u8) {
-        if self.mmio_base == 0 {
-            return;
-        }
-        let addr = (self.mmio_base + offset as u64) as *mut u8;
-        unsafe {
-            write_volatile(addr, val);
-        }
-    }
-
-    fn read16(&self, offset: u32) -> u16 {
-        if self.mmio_base == 0 {
-            return 0;
-        }
-        let addr = (self.mmio_base + offset as u64) as *const u16;
-        unsafe { read_volatile(addr) }
-    }
-
-    fn write16(&self, offset: u32, val: u16) {
-        if self.mmio_base == 0 {
-            return;
-        }
-        let addr = (self.mmio_base + offset as u64) as *mut u16;
-        unsafe {
-            write_volatile(addr, val);
-        }
-    }
-
-    fn read32(&self, offset: u32) -> u32 {
-        if self.mmio_base == 0 {
-            return 0;
-        }
-        let addr = (self.mmio_base + offset as u64) as *const u32;
-        unsafe { read_volatile(addr) }
-    }
-
-    fn write32(&self, offset: u32, val: u32) {
-        if self.mmio_base == 0 {
-            return;
-        }
-        let addr = (self.mmio_base + offset as u64) as *mut u32;
-        unsafe {
-            write_volatile(addr, val);
+    #[inline]
+    fn write_reg<T: MmioValue, A: Writable>(&self, reg: MmioReg<T, A>, val: T) {
+        if let Some(mmio) = &self.mmio {
+            mmio.write(reg, val);
         }
     }
 
@@ -282,11 +244,11 @@ impl Rtl8169Driver {
     fn reset(&self) {
         crate::log_trace!(target: "net"; "rtl8169: Resetting controller...\n");
 
-        self.write8(REG_CMD, CMD_RESET);
+        self.write_reg(REG_CMD, CMD_RESET);
 
         // Wait up to 100ms for reset to complete
         for _ in 0..10_000 {
-            if self.read8(REG_CMD) & CMD_RESET == 0 {
+            if self.read_reg(REG_CMD) & CMD_RESET == 0 {
                 crate::log_trace!(target: "net"; "rtl8169: Reset complete\n");
                 return;
             }
@@ -300,8 +262,8 @@ impl Rtl8169Driver {
 
     /// Read MAC address from registers 0x00-0x05
     fn read_mac(&mut self) {
-        let lo = self.read32(REG_MAC0);
-        let hi = self.read32(REG_MAC4);
+        let lo = self.read_reg(REG_MAC0);
+        let hi = self.read_reg(REG_MAC4);
 
         self.mac[0] = (lo >> 0) as u8;
         self.mac[1] = (lo >> 8) as u8;
@@ -318,12 +280,12 @@ impl Rtl8169Driver {
 
     /// Unlock 93C46 config registers
     fn unlock_config(&self) {
-        self.write8(REG_9346CR, CFG_9346_UNLOCK);
+        self.write_reg(REG_9346CR, CFG_9346_UNLOCK);
     }
 
     /// Lock 93C46 config registers
     fn lock_config(&self) {
-        self.write8(REG_9346CR, CFG_9346_LOCK);
+        self.write_reg(REG_9346CR, CFG_9346_LOCK);
     }
 
     /// Initialize RX descriptor ring and buffers
@@ -356,8 +318,8 @@ impl Rtl8169Driver {
 
         // Write RX descriptor ring address
         let ring_phys = Self::virt_to_phys(self.rx_descs.as_ptr() as u64);
-        self.write32(REG_RDSAR, ring_phys as u32);
-        self.write32(REG_RDSAR_HI, (ring_phys >> 32) as u32);
+        self.write_reg(REG_RDSAR, ring_phys as u32);
+        self.write_reg(REG_RDSAR_HI, (ring_phys >> 32) as u32);
 
         self.rx_cur = 0;
     }
@@ -393,8 +355,8 @@ impl Rtl8169Driver {
 
         // Write TX descriptor ring address
         let ring_phys = Self::virt_to_phys(self.tx_descs.as_ptr() as u64);
-        self.write32(REG_TNPDS, ring_phys as u32);
-        self.write32(REG_TNPDS_HI, (ring_phys >> 32) as u32);
+        self.write_reg(REG_TNPDS, ring_phys as u32);
+        self.write_reg(REG_TNPDS_HI, (ring_phys >> 32) as u32);
 
         self.tx_cur = 0;
     }
@@ -406,36 +368,36 @@ impl Rtl8169Driver {
 
         // C+ mode: enable PCI multiple read/write, checksum offload
         let cpcr = CPCR_PCI_MUL_RW | CPCR_RX_CHKSUM;
-        self.write16(REG_CPCR, cpcr);
+        self.write_reg(REG_CPCR, cpcr);
 
         // Set RX max packet size
-        self.write16(REG_RX_MAX_SIZE, RX_BUFFER_SIZE as u16);
+        self.write_reg(REG_RX_MAX_SIZE, RX_BUFFER_SIZE as u16);
 
         // TX config: standard IFG, max DMA burst
-        self.write32(REG_TX_CONFIG, TX_CFG_IFG | TX_CFG_DMA_BURST);
+        self.write_reg(REG_TX_CONFIG, TX_CFG_IFG | TX_CFG_DMA_BURST);
 
         // RX config: accept broadcast + physical match + multicast, max DMA burst
         let rxcfg = RX_CFG_APM | RX_CFG_AB | RX_CFG_AM | RX_CFG_DMA_BURST | RX_CFG_NO_THRESHOLD;
-        self.write32(REG_RX_CONFIG, rxcfg);
+        self.write_reg(REG_RX_CONFIG, rxcfg);
 
         // Set early TX threshold
-        self.write8(REG_ETH_TX_EARLY, 0x3F);
+        self.write_reg(REG_ETH_TX_EARLY, 0x3F);
 
         // Lock config
         self.lock_config();
 
         // Enable RX and TX
-        self.write8(REG_CMD, CMD_RX_ENABLE | CMD_TX_ENABLE);
+        self.write_reg(REG_CMD, CMD_RX_ENABLE | CMD_TX_ENABLE);
 
         // Enable interrupts (all relevant)
-        self.write16(REG_IMR, INT_ALL);
+        self.write_reg(REG_IMR, INT_ALL);
 
         crate::log_info!(target: "net"; "rtl8169: Controller enabled (RX+TX)\n");
     }
 
     /// Check and update link status
     fn check_link(&mut self) {
-        let phy = self.read32(REG_PHY_STATUS);
+        let phy = self.read_reg(REG_PHY_STATUS);
         let up = phy & PHY_STATUS_LINK != 0;
         self.link_up.store(up, Ordering::SeqCst);
 
@@ -463,6 +425,8 @@ impl Rtl8169Driver {
             let Some(packet) = <Self as NetworkDriver>::receive(self) else {
                 break;
             };
+            // SAFETY: `ring_ptr` was bound by the owning `NetDevice` and
+            // `poll_rx` runs under the device mutex without aliasing `ring_ptr`.
             unsafe {
                 if (*ring_ptr).push_rx_packet(&packet).is_err() {
                     self.rx_errors.fetch_add(1, Ordering::Relaxed);
@@ -474,6 +438,8 @@ impl Rtl8169Driver {
     }
 }
 
+// SAFETY: `Rtl8169Driver` owns its descriptor vectors and mapped `MmioRegion`,
+// and is accessed exclusively under the network device mutex.
 unsafe impl Send for Rtl8169Driver {}
 
 // ============================================================================
@@ -507,16 +473,18 @@ impl Driver for Rtl8169Driver {
 
         // Map MMIO (256 bytes is the standard register space)
         const RTL8169_MMIO_SIZE: usize = 4096;
-        self.mmio_base = map_mmio(bar0, RTL8169_MMIO_SIZE).map_err(|e| {
+        let mmio = map_mmio(bar0, RTL8169_MMIO_SIZE).map_err(|e| {
             crate::log_warn!(target: "net"; "rtl8169: map_mmio failed: {}\n", e);
             e
         })?;
+        let mmio_virt = mmio.addr();
+        self.mmio = Some(mmio);
 
         crate::log_info!(
             target: "net";
             "rtl8169: MMIO: phys={:#x} virt={:#x}\n",
             bar0,
-            self.mmio_base
+            mmio_virt
         );
 
         // Reset
@@ -602,18 +570,18 @@ impl VendorAdapter for Rtl8169Driver {
 
 impl NetworkDriver for Rtl8169Driver {
     fn link_up(&self) -> bool {
-        if self.mmio_base != 0 {
-            self.read32(REG_PHY_STATUS) & PHY_STATUS_LINK != 0
+        if let Some(mmio) = &self.mmio {
+            mmio.read(REG_PHY_STATUS) & PHY_STATUS_LINK != 0
         } else {
             self.link_up.load(Ordering::Relaxed)
         }
     }
 
     fn link_speed(&self) -> u32 {
-        if self.mmio_base == 0 {
+        let Some(mmio) = &self.mmio else {
             return 0;
-        }
-        let phy = self.read32(REG_PHY_STATUS);
+        };
+        let phy = mmio.read(REG_PHY_STATUS);
         if phy & PHY_STATUS_1000M != 0 {
             1000
         } else if phy & PHY_STATUS_100M != 0 {
@@ -643,7 +611,8 @@ impl NetworkDriver for Rtl8169Driver {
 
         // Wait for descriptor to become available (OWN bit cleared by NIC)
         let mut timeout = 10_000;
-        let desc = unsafe { self.tx_descs.as_mut_ptr().add(idx) };
+        let desc: *mut Descriptor = &mut self.tx_descs[idx];
+        // SAFETY: `desc` points to `self.tx_descs[idx]` (16-byte aligned, live DMA slot).
         while unsafe { read_volatile(core::ptr::addr_of!((*desc).opts1)) } & DESC_OWN != 0 {
             timeout -= 1;
             if timeout == 0 {
@@ -662,6 +631,7 @@ impl NetworkDriver for Rtl8169Driver {
 
         // Update descriptor physical address (buffer may have moved)
         let phys = Self::virt_to_phys(buffer.as_ptr() as u64);
+        // SAFETY: `OWN` was observed cleared above, so the driver owns `desc` fields.
         unsafe {
             write_volatile(core::ptr::addr_of_mut!((*desc).buf_lo), phys as u32);
             write_volatile(core::ptr::addr_of_mut!((*desc).buf_hi), (phys >> 32) as u32);
@@ -672,6 +642,7 @@ impl NetworkDriver for Rtl8169Driver {
         if idx == NUM_TX_DESC - 1 {
             flags |= DESC_EOR;
         }
+        // SAFETY: `desc` points to `self.tx_descs[idx]`; `opts1` is written last after Release fence.
         unsafe {
             write_volatile(core::ptr::addr_of_mut!((*desc).opts2), 0);
             // Publish ownership only after packet bytes and descriptor fields.
@@ -681,7 +652,7 @@ impl NetworkDriver for Rtl8169Driver {
         fence(Ordering::Release);
 
         // Notify NIC: poll TX normal priority queue
-        self.write8(REG_TPPOLL, TPPOLL_NPQ);
+        self.write_reg(REG_TPPOLL, TPPOLL_NPQ);
 
         // Advance ring index
         self.tx_cur = (self.tx_cur + 1) % NUM_TX_DESC;
@@ -699,7 +670,8 @@ impl NetworkDriver for Rtl8169Driver {
         }
 
         let idx = self.rx_cur;
-        let desc = unsafe { self.rx_descs.as_ptr().add(idx) };
+        let desc: *const Descriptor = &self.rx_descs[idx];
+        // SAFETY: `desc` points to `self.rx_descs[idx]` (16-byte aligned, live DMA slot).
         let opts1 = unsafe { read_volatile(core::ptr::addr_of!((*desc).opts1)) };
 
         // Check if NIC has released this descriptor (OWN bit cleared)
@@ -750,14 +722,14 @@ impl NetworkDriver for Rtl8169Driver {
         }
 
         // Read and acknowledge interrupt status
-        let isr = self.read16(REG_ISR);
+        let isr = self.read_reg(REG_ISR);
         if isr != 0 {
-            self.write16(REG_ISR, isr); // Clear by writing back
+            self.write_reg(REG_ISR, isr); // Clear by writing back
         }
 
         // Update link status on link change
         if isr & INT_LINK_CHG != 0 {
-            let phy = self.read32(REG_PHY_STATUS);
+            let phy = self.read_reg(REG_PHY_STATUS);
             self.link_up
                 .store(phy & PHY_STATUS_LINK != 0, Ordering::SeqCst);
         }
@@ -771,7 +743,8 @@ impl Rtl8169Driver {
         if idx == NUM_RX_DESC - 1 {
             flags |= DESC_EOR;
         }
-        let desc = unsafe { self.rx_descs.as_mut_ptr().add(idx) };
+        let desc: *mut Descriptor = &mut self.rx_descs[idx];
+        // SAFETY: `desc` points to `self.rx_descs[idx]`; `opts1` is written last after Release fence.
         unsafe {
             write_volatile(core::ptr::addr_of_mut!((*desc).opts2), 0);
             // Finish consuming the packet before returning ownership to the NIC.

@@ -58,6 +58,8 @@ fn read_regs() -> (u64, u64, u64) {
     let rip: u64;
     let rsp: u64;
     let rbp: u64;
+    // SAFETY: Side-effect-free read of the current x86-64 instruction, stack,
+    // and frame pointers into local GPR outputs.
     unsafe {
         core::arch::asm!(
             "lea {rip_out}, [rip + 0]",

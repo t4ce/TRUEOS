@@ -296,10 +296,16 @@ impl<T, const N: usize> Tree<T, N> {
     }
 
     fn node(&self, id: NodeId) -> &Node<T> {
+        assert!(self.used[id.0]);
+        // SAFETY: `self.used[id.0]` is `true` iff `self.nodes[id.0]` holds a
+        // live initialized `Node<T>`.
         unsafe { self.nodes[id.0].assume_init_ref() }
     }
 
     fn node_mut(&mut self, id: NodeId) -> &mut Node<T> {
+        assert!(self.used[id.0]);
+        // SAFETY: `self.used[id.0]` is `true` iff `self.nodes[id.0]` holds a
+        // live initialized `Node<T>`.
         unsafe { self.nodes[id.0].assume_init_mut() }
     }
 
@@ -501,6 +507,8 @@ impl<T, const N: usize> Drop for Tree<T, N> {
     fn drop(&mut self) {
         for i in 0..N {
             if self.used[i] {
+                // SAFETY: `self.used[i]` tracks live initialized slots and
+                // `Drop` runs at most once per `Tree`.
                 unsafe {
                     self.nodes[i].assume_init_drop();
                 }

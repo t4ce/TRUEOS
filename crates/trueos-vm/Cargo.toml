@@ -6,3 +6,6 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 v = { path = "../../../TRUEOS-V" }
+
+[lints]
+workspace = true

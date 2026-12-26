@@ -71,3 +71,6 @@ optional = true
 [dependencies.rtos-trace]
 version = "0.2"
 optional = true
+
+[lints]
+workspace = true

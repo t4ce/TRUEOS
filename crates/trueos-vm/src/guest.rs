@@ -26,7 +26,9 @@ static HULL_RODATA_ANCHOR: [u8; 16] = *b"TRUEOS_VM_HULL\0\0";
 
 #[unsafe(no_mangle)]
 pub extern "C" fn trueos_vm_guest_run() {
+    // SAFETY: Linked host-provided Hull lifecycle query using the C ABI.
     if unsafe { trueos_hv_guest_blueprint_launch_active() } {
+        // SAFETY: Linked host-provided Blueprint entry run inside the active Hull guest.
         let _ = unsafe { trueos_hv_guest_blueprint_run() };
         // A shell-launched Blueprint app has one invocation lifecycle. Its TUI
         // borrows the outer shell view; after it returns, stop the hull cleanly
@@ -40,6 +42,7 @@ pub extern "C" fn trueos_vm_guest_run() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn trueos_vm_guest_idle() -> ! {
+    // SAFETY: Linked host-provided diverging container shell loop for the active Hull guest.
     unsafe { trueos_hv_guest_container_shell_run() }
 }
 

@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use core::arch::{asm, x86_64::__cpuid};
 use core::sync::atomic::{AtomicU64, Ordering, fence};
 
@@ -70,6 +72,9 @@ pub(crate) fn enable_local_apic_for_this_cpu() -> bool {
         return false;
     }
 
+    // SAFETY: `cpu_supports_x2apic()` verified APIC + x2APIC support on this
+    // CPU; enabling `IA32_APIC_BASE` and configuring `IA32_X2APIC_SIVR` at CPL 0
+    // follows the Intel SDM x2APIC transition sequence.
     unsafe {
         let apic_base = Msr::new(MSR_IA32_APIC_BASE).read();
         Msr::new(MSR_IA32_APIC_BASE).write(apic_base | APIC_BASE_ENABLE | APIC_BASE_X2APIC_ENABLE);
@@ -81,6 +86,7 @@ pub(crate) fn enable_local_apic_for_this_cpu() -> bool {
 
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
     if !cpu_ptr.is_null() {
+        // SAFETY: `cpu_ptr` points to this CPU's pinned per-CPU record.
         unsafe { (*cpu_ptr).set_x2apic_enabled(true) };
     }
     true
@@ -96,13 +102,19 @@ fn cpu_supports_x2apic() -> bool {
 #[inline(always)]
 fn local_x2apic_enabled() -> bool {
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
+    // SAFETY: When non-null, `cpu_ptr` points to this CPU's pinned per-CPU record.
     if !cpu_ptr.is_null() && unsafe { (*cpu_ptr).x2apic_enabled() } {
         return true;
     }
+    if !cpu_supports_x2apic() {
+        return false;
+    }
+    // SAFETY: `cpu_supports_x2apic()` confirmed `IA32_APIC_BASE` is readable at CPL 0.
     let apic_base = unsafe { Msr::new(MSR_IA32_APIC_BASE).read() };
     let enabled =
         (apic_base & APIC_BASE_ENABLE) != 0 && (apic_base & APIC_BASE_X2APIC_ENABLE) != 0;
     if enabled && !cpu_ptr.is_null() {
+        // SAFETY: `cpu_ptr` points to this CPU's pinned per-CPU record.
         unsafe { (*cpu_ptr).set_x2apic_enabled(true) };
     }
     enabled
@@ -125,6 +137,7 @@ fn lapic_id_for_slot(cpu_slot: u32) -> Option<u32> {
 pub(crate) fn wake_cpu_for_remote_work(cpu_slot: u32) -> bool {
     // Same-AP fast path FIRST: single gs:0 load, zero RDMSR, zero shared atomics.
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
+    // SAFETY: When non-null, `cpu_ptr` points to this CPU's pinned per-CPU record.
     if !cpu_ptr.is_null() && unsafe { (*cpu_ptr).cpu_index() == cpu_slot } {
         return true;
     }
@@ -175,6 +188,8 @@ pub(crate) fn send_fixed_x2apic_ipi(cpu_slot: u32, vector: u8) -> bool {
     };
 
     let icr = ((lapic_id as u64) << 32) | u64::from(vector);
+    // SAFETY: `local_x2apic_enabled()` verified x2APIC mode on this CPU, and
+    // `icr` encodes a fixed IPI to a registered destination `lapic_id`.
     unsafe {
         Msr::new(MSR_IA32_X2APIC_ICR).write(icr);
     }
@@ -190,6 +205,9 @@ pub(crate) fn replay_vmexit_interrupt_through_host(vector: u8) -> bool {
     }
 
     local_eoi();
+    // SAFETY: Called from the VM-exit host boundary with interrupts masked and
+    // x2APIC enabled; `SELF_IPI` queues `vector`, and `sti; hlt; cli` delivers
+    // that single pending host interrupt before returning with IF cleared.
     unsafe {
         Msr::new(MSR_IA32_X2APIC_SELF_IPI).write(u64::from(vector));
         asm!("sti", "hlt", "cli");
@@ -200,6 +218,7 @@ pub(crate) fn replay_vmexit_interrupt_through_host(vector: u8) -> bool {
 #[inline]
 pub(crate) fn local_eoi() {
     if local_x2apic_enabled() {
+        // SAFETY: `local_x2apic_enabled()` verified x2APIC mode at CPL 0.
         unsafe {
             Msr::new(MSR_IA32_X2APIC_EOI).write(0);
         }
@@ -211,6 +230,7 @@ extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame
     let _isr = crate::percpu::enter_isr();
     let cpu_ptr = crate::percpu::fast_this_cpu_ptr();
     let slot = if !cpu_ptr.is_null() {
+        // SAFETY: `cpu_ptr` points to this CPU's pinned per-CPU record.
         unsafe { (*cpu_ptr).cpu_index() as usize }
     } else {
         crate::percpu::current_slot_via_cpuid()
@@ -219,6 +239,8 @@ extern "x86-interrupt" fn remote_work_wake_isr(_stack_frame: InterruptStackFrame
     if crate::allcaps::executor::EXEC_BENCH {
         RECEIVER_COUNTERS.interrupts.fetch_add(1, Ordering::Relaxed);
     }
+    // SAFETY: Running inside an x2APIC-delivered IPI handler at CPL 0; writing
+    // 0 to `IA32_X2APIC_EOI` acknowledges the interrupt.
     unsafe {
         Msr::new(MSR_IA32_X2APIC_EOI).write(0);
     }

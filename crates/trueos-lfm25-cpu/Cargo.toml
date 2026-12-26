@@ -21,3 +21,6 @@ path = "src/bin/f32_seal.rs"
 [[bin]]
 name = "lfm25-packed-seal"
 path = "src/bin/packed_seal.rs"
+
+[lints]
+workspace = true

@@ -3,3 +3,6 @@ name = "trueos-wall"
 version = "0.1.0"
 edition = "2024"
 description = "Static socket and packet firewall policy for TRUEOS"
+
+[lints]
+workspace = true

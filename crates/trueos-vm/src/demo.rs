@@ -249,5 +249,5 @@ fn push_bytes(dst: &mut [u8], at: usize, src: &[u8]) -> usize {
 }
 
 fn as_str(bytes: &[u8]) -> &str {
-    unsafe { core::str::from_utf8_unchecked(bytes) }
+    core::str::from_utf8(bytes).unwrap_or("")
 }

@@ -9,3 +9,6 @@ aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "ze
 # Enable expanded AES key cleanup even when built independently of the kernel.
 aes = { version = "0.8", default-features = false, features = ["zeroize"] }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
+
+[lints]
+workspace = true

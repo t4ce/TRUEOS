@@ -25,3 +25,5 @@ proc-macro = true
 nightly = []
 metadata-name = []
 
+[lints]
+workspace = true

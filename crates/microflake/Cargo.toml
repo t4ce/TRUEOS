@@ -9,3 +9,6 @@ libm = { workspace = true }
 [dev-dependencies]
 crc32fast = "1.5"
 miniz_oxide = { workspace = true }
+
+[lints]
+workspace = true

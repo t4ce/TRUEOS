@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use core::{
     cmp,
     ptr::NonNull,
@@ -102,6 +104,33 @@ pub fn map_mmio_region_exact(phys_base: u64, size: usize) -> Result<NonNull<u8>,
     map_mmio_region_custom(phys_base, size)
 }
 
+/// Map precisely `size` bytes of device MMIO and return a bounded [`crate::mmio::MmioRegion`].
+pub(crate) fn map_mmio_window_exact(
+    phys_base: u64,
+    size: usize,
+) -> Result<crate::mmio::MmioRegion, MapError> {
+    if size == 0 {
+        return Err(MapError::InvalidArgs);
+    }
+    let base = map_mmio_region_custom(phys_base, size)?;
+    // SAFETY: `map_mmio_region_custom` mapped at least `size` uncached bytes
+    // starting at `base` in the permanent MMIO virtual arena without wrapping.
+    Ok(unsafe { crate::mmio::MmioRegion::from_raw_parts(base, size) })
+}
+
+/// Map at least `DEFAULT_MMIO_WINDOW` (or `size` if larger) and return a bounded [`crate::mmio::MmioRegion`].
+#[allow(dead_code)]
+pub(crate) fn map_mmio_window(
+    phys_base: u64,
+    size: usize,
+) -> Result<crate::mmio::MmioRegion, MapError> {
+    let window = cmp::max(size, DEFAULT_MMIO_WINDOW);
+    let base = map_mmio_region_custom(phys_base, window)?;
+    // SAFETY: `map_mmio_region_custom` mapped at least `window` uncached bytes
+    // starting at `base` in the permanent MMIO virtual arena without wrapping.
+    Ok(unsafe { crate::mmio::MmioRegion::from_raw_parts(base, window) })
+}
+
 
 /// Map an exclusively reserved stack window, leaving the page immediately
 /// below and above it absent. Unlike firmware aliases, no existing mapping
@@ -120,6 +149,8 @@ pub(crate) unsafe fn map_guarded_stack(
     let (low_guard, high_guard) = guarded_stack_geometry(virt_base, phys_base, size)?;
     let hhdm = limine::hhdm_offset().ok_or(MapError::NoHhdm)?;
     let _guard = PAGING_LOCK.lock();
+    // SAFETY: `PAGING_LOCK` serializes kernel page-table mutations and `hhdm`
+    // is the active bootloader direct-map offset for physical page-table frames.
     let mut mapper = unsafe { active_mapper(VirtAddr::new(hhdm))? };
     for addr in (low_guard..=high_guard).step_by(PAGE_SIZE as usize) {
         if mapper.translate_addr(VirtAddr::new(addr)).is_some() {
@@ -133,6 +164,8 @@ pub(crate) unsafe fn map_guarded_stack(
     for delta in (0..size).step_by(PAGE_SIZE as usize) {
         let page = Page::<Size4KiB>::containing_address(VirtAddr::new(virt_base + delta as u64));
         let frame = PhysFrame::containing_address(PhysAddr::new(phys_base + delta as u64));
+        // SAFETY: `page` was verified unmapped above, caller exclusively owns
+        // `[phys_base, phys_base + size)`, and `PAGING_LOCK` is held.
         let mapped = unsafe {
             mapper.map_to_with_table_flags(page, frame, flags, table_flags, &mut allocator)
         };
@@ -174,6 +207,8 @@ pub(crate) unsafe fn unmap_guarded_stack(
     let (low_guard, high_guard) = guarded_stack_geometry(virt_base, phys_base, size)?;
     let hhdm = limine::hhdm_offset().ok_or(MapError::NoHhdm)?;
     let _guard = PAGING_LOCK.lock();
+    // SAFETY: `PAGING_LOCK` serializes kernel page-table mutations and `hhdm`
+    // is the active bootloader direct-map offset.
     let mut mapper = unsafe { active_mapper(VirtAddr::new(hhdm))? };
     if mapper.translate_addr(VirtAddr::new(low_guard)).is_some()
         || mapper.translate_addr(VirtAddr::new(high_guard)).is_some()
@@ -252,6 +287,8 @@ fn map_mmio_region_custom(phys_base: u64, map_size: usize) -> Result<NonNull<u8>
 
     let _guard = PAGING_LOCK.lock();
     let phys_offset = VirtAddr::new(_hhdm);
+    // SAFETY: `PAGING_LOCK` serializes kernel page-table mutations and `_hhdm`
+    // is the active bootloader direct-map offset.
     let mut mapper = unsafe { active_mapper(phys_offset)? };
     let mut allocator = PageTableAllocator;
 
@@ -269,6 +306,9 @@ fn map_mmio_region_custom(phys_base: u64, map_size: usize) -> Result<NonNull<u8>
         let page: Page<Size4KiB> = Page::containing_address(VirtAddr::new(virt_addr));
         let frame = PhysFrame::containing_address(PhysAddr::new(phys_addr));
 
+        // SAFETY: `virt_start..virt_start + total` was freshly carved from
+        // `MMIO_NEXT_VIRT` inside `[MMIO_VIRT_BASE, MMIO_VIRT_LIMIT)`, and
+        // `frame` maps device MMIO with `NO_CACHE | WRITE_THROUGH | NO_EXECUTE`.
         unsafe {
             match mapper.map_to_with_table_flags(page, frame, flags, table_flags, &mut allocator) {
                 Ok(flush) => flush.flush(),
@@ -306,15 +346,20 @@ pub(crate) unsafe fn active_mapper(offset: VirtAddr) -> Result<OffsetPageTable<'
     if table_ptr.is_null() {
         return Err(MapError::InvalidPointer);
     }
+    // SAFETY: Caller guarantees `offset` is the active HHDM direct-map base and
+    // serializes mutable page-table access (e.g. via `PAGING_LOCK`).
     Ok(unsafe { OffsetPageTable::from_phys_offset(&mut *table_ptr, offset) })
 }
 
 struct PageTableAllocator;
 
+// SAFETY: `dma::alloc(4096, 4096)` returns a fresh, unused 4 KiB-aligned
+// physical frame whose HHDM pointer `virt` is zeroed before returning.
 unsafe impl FrameAllocator<Size4KiB> for PageTableAllocator {
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
         const SIZE: usize = Size4KiB::SIZE as usize;
         let (phys, virt) = dma::alloc(SIZE, SIZE)?;
+        // SAFETY: `dma::alloc` guarantees `virt` points to `SIZE` writable bytes.
         unsafe {
             core::ptr::write_bytes(virt, 0, SIZE);
         }

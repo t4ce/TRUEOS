@@ -5,6 +5,8 @@
 //! panic-abort: thread/task panic recovery requires an unwind runtime and is not
 //! part of the native ABI.
 #![cfg_attr(not(test), deny(unsafe_op_in_unsafe_fn))]
+// Deferred to per-module SAFETY documentation pass across FFI boundary wrappers.
+#![allow(clippy::undocumented_unsafe_blocks)]
 extern crate alloc;
 
 pub use trueos_io as io;

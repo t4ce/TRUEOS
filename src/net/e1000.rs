@@ -1,10 +1,13 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use alloc::vec::Vec;
 
 use core::cmp::min;
 use core::mem::size_of;
-use core::ptr::{NonNull, read_volatile, write_volatile};
+use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{Ordering, fence};
 
+use crate::mmio::{MmioRegion, RoReg, RwReg, WoReg};
 use crate::net::core::VendorAdapter;
 use crate::net::device::LinkState;
 use crate::net::ring::{DmaRegion, NetRing};
@@ -43,28 +46,28 @@ impl IntelNicKind {
     }
 }
 
-const REG_CTRL: u32 = 0x0000;
-const REG_STATUS: u32 = 0x0008;
-const REG_CTRL_EXT: u32 = 0x0018;
-const REG_RCTL: u32 = 0x0100;
-const REG_TCTL: u32 = 0x0400;
-const REG_TIPG: u32 = 0x0410;
-const REG_RDBAL: u32 = 0x2800;
-const REG_RDBAH: u32 = 0x2804;
-const REG_RDLEN: u32 = 0x2808;
-const REG_RDH: u32 = 0x2810;
-const REG_RDT: u32 = 0x2818;
-const REG_TDBAL: u32 = 0x3800;
-const REG_TDBAH: u32 = 0x3804;
-const REG_TDLEN: u32 = 0x3808;
-const REG_TDH: u32 = 0x3810;
-const REG_TDT: u32 = 0x3818;
-const REG_TXDCTL: u32 = 0x3828;
-const REG_ICR: u32 = 0x00C0;
-const REG_IMC: u32 = 0x00D8;
-const REG_RFCTL: u32 = 0x5008;
-const REG_RAL0: u32 = 0x5400;
-const REG_RAH0: u32 = 0x5404;
+const REG_CTRL: RwReg<u32> = RwReg::new(0x0000);
+const REG_STATUS: RoReg<u32> = RoReg::new(0x0008);
+const REG_CTRL_EXT: RwReg<u32> = RwReg::new(0x0018);
+const REG_ICR: RoReg<u32> = RoReg::new(0x00C0);
+const REG_IMC: WoReg<u32> = WoReg::new(0x00D8);
+const REG_RCTL: RwReg<u32> = RwReg::new(0x0100);
+const REG_TCTL: RwReg<u32> = RwReg::new(0x0400);
+const REG_TIPG: WoReg<u32> = WoReg::new(0x0410);
+const REG_RDBAL: WoReg<u32> = WoReg::new(0x2800);
+const REG_RDBAH: WoReg<u32> = WoReg::new(0x2804);
+const REG_RDLEN: WoReg<u32> = WoReg::new(0x2808);
+const REG_RDH: WoReg<u32> = WoReg::new(0x2810);
+const REG_RDT: WoReg<u32> = WoReg::new(0x2818);
+const REG_TDBAL: WoReg<u32> = WoReg::new(0x3800);
+const REG_TDBAH: WoReg<u32> = WoReg::new(0x3804);
+const REG_TDLEN: WoReg<u32> = WoReg::new(0x3808);
+const REG_TDH: WoReg<u32> = WoReg::new(0x3810);
+const REG_TDT: WoReg<u32> = WoReg::new(0x3818);
+const REG_TXDCTL: RwReg<u32> = RwReg::new(0x3828);
+const REG_RFCTL: RwReg<u32> = RwReg::new(0x5008);
+const REG_RAL0: RwReg<u32> = RwReg::new(0x5400);
+const REG_RAH0: RwReg<u32> = RwReg::new(0x5404);
 
 const CTRL_RST: u32 = 1 << 26;
 const CTRL_EXT_RO_DIS: u32 = 1 << 17;
@@ -132,27 +135,8 @@ struct TxDesc {
     css: u8,
     special: u16,
 }
-struct Mmio {
-    base: NonNull<u8>,
-}
-
-// Safety: mapped MMIO pointer stored behind net device mutex.
-unsafe impl Send for Mmio {}
-
-impl Mmio {
-    #[inline]
-    unsafe fn read_u32(&self, off: u32) -> u32 {
-        read_volatile(self.base.as_ptr().add(off as usize) as *const u32)
-    }
-
-    #[inline]
-    unsafe fn write_u32(&self, off: u32, val: u32) {
-        write_volatile(self.base.as_ptr().add(off as usize) as *mut u32, val);
-    }
-}
-
 pub struct E1000Adapter {
-    mmio: Mmio,
+    mmio: MmioRegion,
     pci: pci::PciDevice,
     kind: IntelNicKind,
     mac: [u8; 6],
@@ -169,7 +153,8 @@ pub struct E1000Adapter {
     tx_idx: usize,
 }
 
-// Safety: this adapter is driven by the net task and protected by the global net mutex.
+// SAFETY: `E1000Adapter` owns its DMA descriptor rings (`rx_desc_mem`, `tx_desc_mem`)
+// and mapped `MmioRegion`, and is accessed exclusively under the network device mutex.
 unsafe impl Send for E1000Adapter {}
 
 impl E1000Adapter {
@@ -213,7 +198,7 @@ impl E1000Adapter {
             }
         };
 
-        let mapped = match pci::mmio::map_mmio_region_exact(bar_phys, 0x20000) {
+        let mmio = match pci::mmio::map_mmio_window_exact(bar_phys, 0x20000) {
             Ok(v) => v,
             Err(_) => {
                 crate::log!(
@@ -224,7 +209,6 @@ impl E1000Adapter {
                 return Err(());
             }
         };
-        let mmio = Mmio { base: mapped };
 
         crate::log!(
             "net/e1000: found {} {:02x}:{:02x}.{} vid={:04x} did={:04x} mmio=bar{}@0x{:x}\n",
@@ -295,10 +279,8 @@ impl E1000Adapter {
         adapter.quiesce();
 
         // Disable interrupts for now (polling)
-        unsafe {
-            adapter.mmio.write_u32(REG_IMC, 0xFFFF_FFFF);
-            let _ = adapter.mmio.read_u32(REG_ICR);
-        }
+        adapter.mmio.write(REG_IMC, 0xFFFF_FFFF);
+        let _ = adapter.mmio.read(REG_ICR);
 
         if adapter.setup_rx().is_err() {
             crate::log!("net/e1000: setup_rx failed\n");
@@ -326,12 +308,9 @@ impl E1000Adapter {
     }
 
     fn reset_legacy(&mut self) -> Result<(), ()> {
-        unsafe {
-            let ctrl = self.mmio.read_u32(REG_CTRL);
-            self.mmio.write_u32(REG_CTRL, ctrl | CTRL_RST);
-        }
-        if crate::wait::spin_until_timeout_no_exec(100, || unsafe {
-            (self.mmio.read_u32(REG_CTRL) & CTRL_RST) == 0
+        self.mmio.modify(REG_CTRL, |ctrl| ctrl | CTRL_RST);
+        if crate::wait::spin_until_timeout_no_exec(100, || {
+            (self.mmio.read(REG_CTRL) & CTRL_RST) == 0
         }) {
             Ok(())
         } else {
@@ -341,21 +320,15 @@ impl E1000Adapter {
     }
 
     fn claim_pch(&mut self) {
-        unsafe {
-            let ctrl_ext = self.mmio.read_u32(REG_CTRL_EXT);
-            self.mmio
-                .write_u32(REG_CTRL_EXT, ctrl_ext | CTRL_EXT_DRV_LOAD | CTRL_EXT_RO_DIS);
-        }
+        self.mmio.modify(REG_CTRL_EXT, |ctrl_ext| {
+            ctrl_ext | CTRL_EXT_DRV_LOAD | CTRL_EXT_RO_DIS
+        });
     }
 
     fn quiesce(&mut self) {
-        unsafe {
-            let rctl = self.mmio.read_u32(REG_RCTL);
-            self.mmio.write_u32(REG_RCTL, rctl & !RCTL_EN);
-            let tctl = self.mmio.read_u32(REG_TCTL);
-            self.mmio.write_u32(REG_TCTL, tctl & !TCTL_EN);
-            let _ = self.mmio.read_u32(REG_STATUS); // flush posted writes
-        }
+        self.mmio.modify(REG_RCTL, |rctl| rctl & !RCTL_EN);
+        self.mmio.modify(REG_TCTL, |tctl| tctl & !TCTL_EN);
+        let _ = self.mmio.read(REG_STATUS); // flush posted writes
         // The hardware can still own old descriptors briefly after EN clears.
         let _ = crate::wait::spin_until_timeout_no_exec(10, || false);
     }
@@ -366,14 +339,12 @@ impl E1000Adapter {
             | (u32::from(self.mac[2]) << 16)
             | (u32::from(self.mac[3]) << 24);
         let rah = u32::from(self.mac[4]) | (u32::from(self.mac[5]) << 8) | RAH_AV;
-        unsafe {
-            self.mmio.write_u32(REG_RAL0, ral);
-            self.mmio.write_u32(REG_RAH0, rah);
-        }
+        self.mmio.write(REG_RAL0, ral);
+        self.mmio.write(REG_RAH0, rah);
     }
 
     fn link_state_hw(&self) -> LinkState {
-        let status = unsafe { self.mmio.read_u32(REG_STATUS) };
+        let status = self.mmio.read(REG_STATUS);
         let speed_mbps = match status & STATUS_SPEED_MASK {
             STATUS_SPEED_100 => 100,
             STATUS_SPEED_1000 => 1000,
@@ -387,56 +358,51 @@ impl E1000Adapter {
     }
 
     fn tx_descriptor_ready(&self) -> bool {
+        // SAFETY: `self.tx_idx < TX_RING_SIZE` and `self.tx_desc` points to a
+        // `TX_RING_SIZE`-element DMA allocation in `self.tx_desc_mem`.
         let desc = unsafe { read_volatile(self.tx_desc.add(self.tx_idx)) };
         (desc.status & TX_STATUS_DD) != 0
     }
 
     fn configure_legacy_rx_descriptors(&self) {
-        unsafe {
-            // Linux normally selects extended descriptors on e1000e.  TRUEOS
-            // intentionally reuses its smaller 82540-compatible 16-byte RX
-            // descriptors, so make that choice explicit after firmware handoff.
-            let rfctl = self.mmio.read_u32(REG_RFCTL);
-            self.mmio.write_u32(REG_RFCTL, rfctl & !RFCTL_EXTEN);
-
-            let rctl = self.mmio.read_u32(REG_RCTL);
-            self.mmio.write_u32(REG_RCTL, rctl & !RCTL_DTYP_PS);
-        }
+        // Linux normally selects extended descriptors on e1000e.  TRUEOS
+        // intentionally reuses its smaller 82540-compatible 16-byte RX
+        // descriptors, so make that choice explicit after firmware handoff.
+        self.mmio.modify(REG_RFCTL, |rfctl| rfctl & !RFCTL_EXTEN);
+        self.mmio.modify(REG_RCTL, |rctl| rctl & !RCTL_DTYP_PS);
     }
 
     fn configure_tx_descriptor_policy(&self) {
         if self.kind != IntelNicKind::PchLan {
             return;
         }
-        unsafe {
-            // Conservative e1000e PCH write-back/prefetch policy: one completed
-            // descriptor per write-back and up to 31 descriptors prefetched.
-            let mut txdctl = self.mmio.read_u32(REG_TXDCTL);
+        // Conservative e1000e PCH write-back/prefetch policy: one completed
+        // descriptor per write-back and up to 31 descriptors prefetched.
+        self.mmio.modify(REG_TXDCTL, |mut txdctl| {
             txdctl &= !(TXDCTL_PTHRESH_MASK | TXDCTL_HTHRESH_MASK | TXDCTL_WTHRESH_MASK);
-            txdctl |= TXDCTL_GRAN | 0x1F | (1 << 16);
-            self.mmio.write_u32(REG_TXDCTL, txdctl);
-        }
+            txdctl | TXDCTL_GRAN | 0x1F | (1 << 16)
+        });
     }
 
     fn read_mac(&self) -> [u8; 6] {
-        unsafe {
-            let ral = self.mmio.read_u32(REG_RAL0);
-            let rah = self.mmio.read_u32(REG_RAH0);
-            if (rah & RAH_AV) == 0 {
-                return [0; 6];
-            }
-            [
-                (ral & 0xFF) as u8,
-                ((ral >> 8) & 0xFF) as u8,
-                ((ral >> 16) & 0xFF) as u8,
-                ((ral >> 24) & 0xFF) as u8,
-                (rah & 0xFF) as u8,
-                ((rah >> 8) & 0xFF) as u8,
-            ]
+        let ral = self.mmio.read(REG_RAL0);
+        let rah = self.mmio.read(REG_RAH0);
+        if (rah & RAH_AV) == 0 {
+            return [0; 6];
         }
+        [
+            (ral & 0xFF) as u8,
+            ((ral >> 8) & 0xFF) as u8,
+            ((ral >> 16) & 0xFF) as u8,
+            ((ral >> 24) & 0xFF) as u8,
+            (rah & 0xFF) as u8,
+            ((rah >> 8) & 0xFF) as u8,
+        ]
     }
 
     fn setup_rx(&mut self) -> Result<(), ()> {
+        // SAFETY: `self.rx_desc` points to `size_of::<RxDesc>() * RX_RING_SIZE`
+        // writable bytes owned by `self.rx_desc_mem` while RX DMA is disabled.
         unsafe {
             core::ptr::write_bytes(self.rx_desc as *mut u8, 0, size_of::<RxDesc>() * RX_RING_SIZE);
         }
@@ -444,6 +410,8 @@ impl E1000Adapter {
         let mut rx_bufs: Vec<DmaRegion> = Vec::with_capacity(RX_RING_SIZE);
         for i in 0..RX_RING_SIZE {
             let buf = DmaRegion::alloc(RX_BUF_SIZE, 16).ok_or(())?;
+            // SAFETY: `i < RX_RING_SIZE`, so `self.rx_desc.add(i)` is a valid
+            // descriptor slot within `self.rx_desc_mem`.
             unsafe {
                 write_volatile(
                     self.rx_desc.add(i),
@@ -464,28 +432,26 @@ impl E1000Adapter {
 
         self.configure_legacy_rx_descriptors();
 
-        unsafe {
-            self.mmio
-                .write_u32(REG_RDBAL, self.rx_desc_mem.phys() as u32);
-            self.mmio
-                .write_u32(REG_RDBAH, (self.rx_desc_mem.phys() >> 32) as u32);
-            self.mmio
-                .write_u32(REG_RDLEN, (RX_RING_SIZE * size_of::<RxDesc>()) as u32);
-            self.mmio.write_u32(REG_RDH, 0);
-            self.mmio.write_u32(REG_RDT, (RX_RING_SIZE - 1) as u32);
+        self.mmio.write(REG_RDBAL, self.rx_desc_mem.phys() as u32);
+        self.mmio
+            .write(REG_RDBAH, (self.rx_desc_mem.phys() >> 32) as u32);
+        self.mmio
+            .write(REG_RDLEN, (RX_RING_SIZE * size_of::<RxDesc>()) as u32);
+        self.mmio.write(REG_RDH, 0);
+        self.mmio.write(REG_RDT, (RX_RING_SIZE - 1) as u32);
 
-            // Enable receiver: 2048-byte buffers, broadcast accept, strip CRC.
-            let mut rctl = self.mmio.read_u32(REG_RCTL);
-            rctl |= RCTL_EN | RCTL_BAM | RCTL_SECRC;
-            // Clear buffer size bits (00 => 2048).
-            rctl &= !RCTL_BSIZE_MASK;
-            self.mmio.write_u32(REG_RCTL, rctl);
-        }
+        // Enable receiver: 2048-byte buffers, broadcast accept, strip CRC.
+        // Clear buffer size bits (00 => 2048).
+        self.mmio.modify(REG_RCTL, |rctl| {
+            (rctl | RCTL_EN | RCTL_BAM | RCTL_SECRC) & !RCTL_BSIZE_MASK
+        });
 
         Ok(())
     }
 
     fn setup_tx(&mut self) -> Result<(), ()> {
+        // SAFETY: `self.tx_desc` points to `size_of::<TxDesc>() * TX_RING_SIZE`
+        // writable bytes owned by `self.tx_desc_mem` while TX DMA is disabled.
         unsafe {
             core::ptr::write_bytes(self.tx_desc as *mut u8, 0, size_of::<TxDesc>() * TX_RING_SIZE);
         }
@@ -493,6 +459,8 @@ impl E1000Adapter {
         let mut tx_bufs: Vec<DmaRegion> = Vec::with_capacity(TX_RING_SIZE);
         for i in 0..TX_RING_SIZE {
             let buf = DmaRegion::alloc(TX_BUF_SIZE, 16).ok_or(())?;
+            // SAFETY: `i < TX_RING_SIZE`, so `self.tx_desc.add(i)` is a valid
+            // descriptor slot within `self.tx_desc_mem`.
             unsafe {
                 write_volatile(
                     self.tx_desc.add(i),
@@ -514,25 +482,23 @@ impl E1000Adapter {
 
         self.configure_tx_descriptor_policy();
 
-        unsafe {
-            self.mmio
-                .write_u32(REG_TDBAL, self.tx_desc_mem.phys() as u32);
-            self.mmio
-                .write_u32(REG_TDBAH, (self.tx_desc_mem.phys() >> 32) as u32);
-            self.mmio
-                .write_u32(REG_TDLEN, (TX_RING_SIZE * size_of::<TxDesc>()) as u32);
-            self.mmio.write_u32(REG_TDH, 0);
-            self.mmio.write_u32(REG_TDT, 0);
+        self.mmio.write(REG_TDBAL, self.tx_desc_mem.phys() as u32);
+        self.mmio
+            .write(REG_TDBAH, (self.tx_desc_mem.phys() >> 32) as u32);
+        self.mmio
+            .write(REG_TDLEN, (TX_RING_SIZE * size_of::<TxDesc>()) as u32);
+        self.mmio.write(REG_TDH, 0);
+        self.mmio.write(REG_TDT, 0);
 
-            let mut tctl = self.mmio.read_u32(REG_TCTL);
+        self.mmio.modify(REG_TCTL, |mut tctl| {
             tctl &= !(TCTL_CT_MASK | TCTL_COLD_MASK);
             tctl |= TCTL_EN | TCTL_PSP | TCTL_RTLC;
             tctl |= 0x10 << TCTL_CT_SHIFT;
             tctl |= 0x40 << TCTL_COLD_SHIFT;
-            self.mmio.write_u32(REG_TCTL, tctl);
-            if self.kind == IntelNicKind::Legacy82540Em {
-                self.mmio.write_u32(REG_TIPG, 0x0060_200A);
-            }
+            tctl
+        });
+        if self.kind == IntelNicKind::Legacy82540Em {
+            self.mmio.write(REG_TIPG, 0x0060_200A);
         }
 
         Ok(())
@@ -548,6 +514,7 @@ impl E1000Adapter {
             }
 
             let idx = self.rx_idx;
+            // SAFETY: `idx < RX_RING_SIZE`, within `self.rx_desc_mem`.
             let desc = unsafe { read_volatile(self.rx_desc.add(idx)) };
             if (desc.status & RX_STATUS_DD) == 0 {
                 break;
@@ -559,9 +526,13 @@ impl E1000Adapter {
                 && len != 0
                 && let Some(ring_ptr) = ring_ptr
             {
+                // SAFETY: `RX_STATUS_DD` proves the NIC finished writing up to
+                // `len <= RX_BUF_SIZE` bytes into `self.rx_bufs[idx]`.
                 let data = unsafe {
                     core::slice::from_raw_parts(self.rx_bufs[idx].virt() as *const u8, len)
                 };
+                // SAFETY: `ring_ptr` was bound by the owning `NetDevice` and
+                // `poll_rx` runs under the device mutex without aliasing `ring_ptr`.
                 unsafe {
                     let ring = &mut *ring_ptr;
                     let _ = ring.push_rx_packet(data);
@@ -569,6 +540,7 @@ impl E1000Adapter {
             }
 
             // Return descriptor to NIC.
+            // SAFETY: `idx < RX_RING_SIZE`, so `status` is a valid byte field in `self.rx_desc_mem`.
             unsafe {
                 write_volatile(core::ptr::addr_of_mut!((*self.rx_desc.add(idx)).status), 0);
             }
@@ -576,9 +548,7 @@ impl E1000Adapter {
             self.rx_idx = (self.rx_idx + 1) % RX_RING_SIZE;
             let rdt = (self.rx_idx + RX_RING_SIZE - 1) % RX_RING_SIZE;
             fence(Ordering::Release);
-            unsafe {
-                self.mmio.write_u32(REG_RDT, rdt as u32);
-            }
+            self.mmio.write(REG_RDT, rdt as u32);
 
             processed += 1;
         }
@@ -593,15 +563,19 @@ impl E1000Adapter {
         }
 
         let idx = self.tx_idx;
+        // SAFETY: `idx < TX_RING_SIZE`, within `self.tx_desc_mem`.
         let cur = unsafe { read_volatile(self.tx_desc.add(idx)) };
         if (cur.status & TX_STATUS_DD) == 0 {
             return Err(());
         }
 
+        // SAFETY: `TX_STATUS_DD` proves hardware released `self.tx_bufs[idx]`,
+        // `frame.len() <= TX_BUF_SIZE`, and `frame` does not overlap DMA memory.
         unsafe {
             core::ptr::copy_nonoverlapping(frame.as_ptr(), self.tx_bufs[idx].virt(), frame.len());
         }
 
+        // SAFETY: `idx < TX_RING_SIZE`, within `self.tx_desc_mem`.
         unsafe {
             write_volatile(
                 self.tx_desc.add(idx),
@@ -619,9 +593,7 @@ impl E1000Adapter {
 
         self.tx_idx = (self.tx_idx + 1) % TX_RING_SIZE;
         fence(Ordering::Release);
-        unsafe {
-            self.mmio.write_u32(REG_TDT, self.tx_idx as u32);
-        }
+        self.mmio.write(REG_TDT, self.tx_idx as u32);
 
         Ok(())
     }

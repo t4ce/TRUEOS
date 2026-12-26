@@ -29,3 +29,6 @@ version = "0.2.2"
 [dependencies.futures-core]
 version = "0.3.31"
 default-features = false
+
+[lints]
+workspace = true

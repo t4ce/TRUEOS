@@ -87,6 +87,9 @@ impl FramePush {
     /// Raw byte view for copying into the owner-mapped frame storage block.
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: `FramePush` is `#[repr(C)]` of four `f32`/`u32` arrays and
+        // scalars totaling 80 bytes with no implicit padding, so all bytes of
+        // `self` are initialized and valid to read as `&[u8]`.
         unsafe {
             core::slice::from_raw_parts(
                 (self as *const Self) as *const u8,

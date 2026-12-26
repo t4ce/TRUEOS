@@ -12,3 +12,6 @@ alloc = []
 
 [dependencies]
 libm = { workspace = true }
+
+[lints]
+workspace = true

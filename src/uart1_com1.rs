@@ -1,3 +1,5 @@
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,6 +15,8 @@ pub(crate) fn init() {
         return;
     }
 
+    // SAFETY: Kernel runs at CPL 0 and `INITIALIZED` claims one-time setup of
+    // the legacy 16550 COM1 register window (`0x3F8..=0x3FC`).
     unsafe {
         crate::portio::outb(COM1 + 1, 0x00); // Disable UART interrupts.
         crate::portio::outb(COM1 + 3, 0x80); // Enable divisor latch access.
@@ -31,11 +35,13 @@ fn write_raw_byte(byte: u8) {
     }
 
     for _ in 0..TX_POLL_LIMIT {
+        // SAFETY: Reading COM1 Line Status Register (`0x3FD`) at CPL 0 has no memory side effects.
         let status = unsafe { crate::portio::inb(COM1 + 5) };
         if status == u8::MAX {
             return;
         }
         if (status & TX_READY) != 0 {
+            // SAFETY: LSR reported transmitter holding register empty (`TX_READY`), so writing one byte to COM1 THR (`0x3F8`) at CPL 0 is valid.
             unsafe { crate::portio::outb(COM1, byte) };
             return;
         }

@@ -2,6 +2,8 @@
 //! must only be resumed on its original carrier. No Rust reference into its
 //! active frames may be used by the parent while the continuation is running.
 
+#![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
+
 pub(super) use super::stack::Stack;
 
 /// Switch the low-address process view while retaining all host kernel and
@@ -23,6 +25,9 @@ pub(super) unsafe fn replace_address_space(next: u64) -> u64 {
     }
     let cr4 = Cr4::read_raw();
     let global = Cr4Flags::PAGE_GLOBAL.bits();
+    // SAFETY: Caller guarantees `next` names a live PML4 retaining all kernel
+    // and active stack mappings; toggling `CR4.PGE` around `CR3` flushes global
+    // translations so no host low-memory alias survives.
     unsafe {
         if cr4 & global != 0 {
             Cr4::write_raw(cr4 & !global);
@@ -89,8 +94,14 @@ impl Stack {
         entry: unsafe extern "C" fn(*mut ()) -> !,
     ) -> usize {
         // After ret, RSP is 8 modulo 16, as required on SysV function entry.
-        let top = unsafe { self.ptr().as_ptr().add(self.len() & !15).sub(8) };
-        let frame = unsafe { top.sub(64).cast::<usize>() };
+        // SAFETY: `self.len() >= 64 KiB` (page-aligned), so `add(len & !15)`
+        // and subtracting 8 + 64 bytes stay well inside the owned stack pages.
+        let (top, frame) = unsafe {
+            let top = self.ptr().as_ptr().add(self.len() & !15).sub(8);
+            (top, top.sub(64).cast::<usize>())
+        };
+        // SAFETY: `frame` is 8-byte aligned and points to 8 writable `usize`
+        // slots inside the freshly allocated, unshared stack mapping.
         unsafe {
             frame.add(0).write(0x037f_0000_1f80); // x87 control word, MXCSR
             frame.add(1).write(0); // r15
@@ -110,6 +121,8 @@ impl Stack {
 /// Caller guarantees both stacks remain valid and exclusively owned until
 /// control returns, and calls occur on the same carrier with no held lock.
 pub(super) unsafe fn swap(from: *mut usize, to: *const usize) {
+    // SAFETY: Caller upholds valid `from`/`to` stack pointer slots and pinned
+    // continuation stack ownership on the current carrier.
     unsafe { trueos_thread_context_swap(from, to) }
 }
 
@@ -127,6 +140,8 @@ mod tests {
     unsafe extern "C" fn entry(data: *mut ()) -> ! {
         let state = data.cast::<State>();
         let mut retained = [17usize; 128];
+        // SAFETY: `state` points to the parent test frame's `State`, accessed
+        // exclusively while either parent or child continuation is running.
         unsafe {
             (*state).address = retained.as_ptr() as usize;
             (*state).stage = 1;
@@ -149,12 +164,15 @@ mod tests {
             stage: 0,
             address: 0,
         };
+        // SAFETY: `stack` is freshly allocated and outlives all resumes of `entry`.
         state.child = unsafe { stack.initialize((&mut state as *mut State).cast(), entry) };
+        // SAFETY: `state.child` was initialized by `Stack::initialize` on this thread.
         unsafe { swap(&mut state.parent, &state.child) };
         assert_eq!(state.stage, 1);
         assert!(state.address >= stack.ptr().as_ptr() as usize);
         assert!(state.address < stack.ptr().as_ptr() as usize + stack.len());
         state.stage = 2;
+        // SAFETY: `state.child` is suspended at its first `swap` yield point on this thread.
         unsafe { swap(&mut state.parent, &state.child) };
         assert_eq!(state.stage, 3);
     }

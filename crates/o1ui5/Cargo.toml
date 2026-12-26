@@ -16,3 +16,6 @@ trueos-vgpu = []
 
 [dependencies]
 # Intentionally empty: core slab, hierarchy, SVG loader, and commands are pure no_std.
+
+[lints]
+workspace = true

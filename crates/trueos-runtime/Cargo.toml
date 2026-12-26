@@ -5,3 +5,6 @@ edition = "2024"
 
 [dependencies]
 trueos-io = { path = "../trueos-io" }
+
+[lints]
+workspace = true
