@@ -370,7 +370,6 @@ pub unsafe extern "C" fn ap_start(_cpu: &LimineCpu) -> ! {
 }
 
 unsafe extern "C" fn ap_start_rust(cpu: &LimineCpu) -> ! {
-    enable_sse();
     crate::microcode::apply_selected_to_current_cpu("ap");
     let lapic_id = crate::limine::mp_cpu_id(cpu);
     let slot = percpu::slot_for_lapic_id(lapic_id);
@@ -387,7 +386,6 @@ unsafe extern "C" fn ap_start_rust(cpu: &LimineCpu) -> ! {
 /// Enter a replacement generation after the FULLFORGET trampoline has already
 /// supplied a transition stack, LAPIC identity, and CPU slot.
 pub(crate) unsafe fn warm_ap_start(lapic_id: u32, cpu_index: u32) -> ! {
-    enable_sse();
     crate::microcode::apply_selected_to_current_cpu("warm-ap");
     percpu::init_ap(lapic_id, cpu_index);
     // Interrupts remain disabled across the handoff. Load the candidate IDT
@@ -486,6 +484,23 @@ pub unsafe fn enable_sse() {
         "ldmxcsr [{mxcsr_ptr}]",
         mxcsr_ptr = in(reg) &mxcsr,
         options(nostack, preserves_flags, readonly),
+    );
+}
+
+/// Record the state established by `trueos_early_enable_avx_state` without
+/// repeating its control-register and MXCSR writes. AP entry stubs already run
+/// the same assembly initializer before entering Rust.
+pub fn record_early_avx_state() {
+    const XCR0_X87_SSE_YMM: u64 = (1 << 0) | (1 << 1) | (1 << 2);
+
+    let reason = probe_xsave_avx_state();
+    let enabled = reason == SimdReason::Enabled
+        && Cr4::read().contains(Cr4Flags::OSXSAVE)
+        && unsafe { xgetbv(0) } & XCR0_X87_SSE_YMM == XCR0_X87_SSE_YMM;
+    XSAVE_AVX_ENABLED.store(enabled, Ordering::Release);
+    XSAVE_AVX_REASON.store(
+        if enabled { SimdReason::Enabled } else { SimdReason::Xcr0MissingYmm } as u8,
+        Ordering::Release,
     );
 }
 
@@ -667,11 +682,3 @@ unsafe fn xgetbv(xcr: u32) -> u64 {
     ((edx as u64) << 32) | eax as u64
 }
 
-#[inline(always)]
-pub(crate) fn long_mode_active() -> bool {
-    use x86_64::registers::model_specific::Msr;
-    const IA32_EFER: u32 = 0xC000_0080;
-    const EFER_LMA_BIT: u64 = 1 << 10;
-    let efer = unsafe { Msr::new(IA32_EFER).read() };
-    (efer & EFER_LMA_BIT) != 0
-}

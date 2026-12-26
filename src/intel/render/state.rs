@@ -3204,7 +3204,6 @@ static RENDER_FRONTIER_RASTER_PACKET: AtomicBool = AtomicBool::new(false);
 static RENDER_FRONTIER_CLIP_COUNTER: AtomicBool = AtomicBool::new(false);
 static RENDER_FRONTIER_PS_OBSERVED: AtomicBool = AtomicBool::new(false);
 static WARM_BUFFERS_MAPPED: AtomicBool = AtomicBool::new(false);
-static MEMORY_PROOF_LOGGED: AtomicBool = AtomicBool::new(false);
 static PRIMARY_STRIPE_X_PHASE: AtomicU32 = AtomicU32::new(0);
 static PRIMARY_PROBE_SEQ: AtomicU32 = AtomicU32::new(0);
 

@@ -5,14 +5,11 @@
 //! from its trusted execution context rather than accepting it from a client.
 
 use alloc::vec::Vec;
-use embassy_sync::{
-    signal::Signal,
-    watch::{Receiver as WatchReceiver, Watch},
-};
+use embassy_sync::signal::Signal;
 use heapless::Deque;
 use spin::Mutex;
 use trueos_crypto::VmxPermission::{self, MoveWindow, ResizeWindow};
-use trueos_time::{Duration, Instant, Timer};
+use trueos_time::Instant;
 
 use super::{DamageRect, DamageRegion, FrameBuffering, FrameHandle, OutputId};
 
@@ -41,8 +38,6 @@ pub(super) const STACK_PLANE_SLOT: usize = super::PRIMARY_PLANE_SLOT;
 const FIRST_LEASE_PLANE_SLOT: usize = STACK_PLANE_SLOT + 1;
 pub(super) const LEASE_PLANE_COUNT: usize = 3;
 const MAX_LEASE_PLANE_COUNT: usize = 4;
-pub(crate) const WINDOW_BROKER_SNAPSHOT_PERIOD_MS: u64 = 3_000;
-const WINDOW_BROKER_SNAPSHOT_RECEIVERS: usize = 8;
 const WINDOW_FIRST_PRESENTATION_QUEUE_CAP: usize = 32;
 /// Title metadata is broker-owned but not currently compositor-rendered.
 /// Keep it bounded and allocation-free because it is copied into snapshots.
@@ -381,74 +376,6 @@ pub(crate) struct WindowSnapshot {
     pub(crate) maximized: bool,
     pub(crate) dock_target: Option<WindowDockTarget>,
 }
-
-/// Small aggregate view accompanying a published broker snapshot.
-///
-/// `composable_windows` matches the broker-side conditions for a window to be
-/// considered by a compositor: Ready/Closing, visible, and not yet closed.
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct WindowBrokerSnapshotStats {
-    pub(crate) registry_window_slots: usize,
-    pub(crate) registry_session_slots: usize,
-    pub(crate) active_sessions: usize,
-    pub(crate) live_windows: usize,
-    pub(crate) composable_windows: usize,
-    pub(crate) pending_windows: usize,
-    pub(crate) ready_windows: usize,
-    pub(crate) closing_windows: usize,
-    pub(crate) damaged_windows: usize,
-    pub(crate) maximized_windows: usize,
-    pub(crate) windows_per_output: [usize; super::OUTPUT_COUNT],
-}
-
-/// Low-frequency, informational copy of the complete live window registry.
-///
-/// This is deliberately separate from the compositor's live snapshots.
-/// Reading it never locks or otherwise influences the broker, and stale data
-/// is expected between periodic publications.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WindowBrokerSnapshot {
-    pub(crate) update_count: u64,
-    pub(crate) published_at_ms: u64,
-    pub(crate) composition_revision: u64,
-    pub(crate) stats: WindowBrokerSnapshotStats,
-    pub(crate) windows: Vec<WindowSnapshot>,
-}
-
-impl WindowBrokerSnapshot {
-    pub(crate) const fn empty() -> Self {
-        Self {
-            update_count: 0,
-            published_at_ms: 0,
-            composition_revision: 0,
-            stats: WindowBrokerSnapshotStats {
-                registry_window_slots: 0,
-                registry_session_slots: 0,
-                active_sessions: 0,
-                live_windows: 0,
-                composable_windows: 0,
-                pending_windows: 0,
-                ready_windows: 0,
-                closing_windows: 0,
-                damaged_windows: 0,
-                maximized_windows: 0,
-                windows_per_output: [0; super::OUTPUT_COUNT],
-            },
-            windows: Vec::new(),
-        }
-    }
-
-    pub(crate) const fn has_data(&self) -> bool {
-        self.update_count != 0
-    }
-}
-
-pub(crate) type WindowBrokerSnapshotReceiver<'a> = WatchReceiver<
-    'a,
-    crate::wait::EmbassySpinRawMutex,
-    WindowBrokerSnapshot,
-    WINDOW_BROKER_SNAPSHOT_RECEIVERS,
->;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub(crate) struct WindowPlacementTransition {
@@ -1452,63 +1379,6 @@ impl WindowBroker {
         (active_sessions, live_windows)
     }
 
-    fn published_snapshot(&self, update_count: u64, published_at_ms: u64) -> WindowBrokerSnapshot {
-        let mut stats = WindowBrokerSnapshotStats {
-            registry_window_slots: self.windows.len(),
-            registry_session_slots: self.sessions.len(),
-            active_sessions: self
-                .sessions
-                .iter()
-                .filter(|session| session.active)
-                .count(),
-            ..WindowBrokerSnapshotStats::default()
-        };
-        let mut windows = Vec::new();
-        for (slot, window) in self.windows.iter().copied().enumerate() {
-            if window.state == WindowState::Closed {
-                continue;
-            }
-            let Some(snapshot) = window.snapshot(slot) else {
-                continue;
-            };
-            stats.live_windows = stats.live_windows.saturating_add(1);
-            stats.windows_per_output[snapshot.output.slot()] =
-                stats.windows_per_output[snapshot.output.slot()].saturating_add(1);
-            match snapshot.state {
-                WindowState::Pending => {
-                    stats.pending_windows = stats.pending_windows.saturating_add(1);
-                }
-                WindowState::Ready => {
-                    stats.ready_windows = stats.ready_windows.saturating_add(1);
-                }
-                WindowState::Closing => {
-                    stats.closing_windows = stats.closing_windows.saturating_add(1);
-                }
-                WindowState::Closed => {}
-            }
-            if matches!(snapshot.state, WindowState::Ready | WindowState::Closing)
-                && snapshot.placement.visible
-            {
-                stats.composable_windows = stats.composable_windows.saturating_add(1);
-            }
-            stats.damaged_windows = stats
-                .damaged_windows
-                .saturating_add(usize::from(snapshot.damage.is_some()));
-            stats.maximized_windows = stats
-                .maximized_windows
-                .saturating_add(usize::from(snapshot.maximized));
-            windows.push(snapshot);
-        }
-        windows.sort_unstable_by_key(|window| (window.output, window.placement.z, window.id));
-        WindowBrokerSnapshot {
-            update_count,
-            published_at_ms,
-            composition_revision: self.composition_revision,
-            stats,
-            windows,
-        }
-    }
-
     fn acknowledge(&mut self, id: WindowId, publish_serial: u64) -> bool {
         let Ok((slot, generation)) = unpack_handle(id.0) else {
             return false;
@@ -1660,53 +1530,11 @@ static WINDOW_FIRST_PRESENTATIONS: Mutex<
 > = Mutex::new(Deque::new());
 static WINDOW_FIRST_PRESENTATION_READY: Signal<crate::wait::EmbassySpinRawMutex, ()> =
     Signal::new();
-static WINDOW_BROKER_SNAPSHOT: Watch<
-    crate::wait::EmbassySpinRawMutex,
-    WindowBrokerSnapshot,
-    WINDOW_BROKER_SNAPSHOT_RECEIVERS,
-> = Watch::new_with(WindowBrokerSnapshot::empty());
-
-/// Return the last periodically published diagnostic copy. This operation
-/// never takes the live broker lock.
-pub(crate) fn latest_window_broker_snapshot() -> WindowBrokerSnapshot {
-    WINDOW_BROKER_SNAPSHOT
-        .try_get()
-        .unwrap_or_else(WindowBrokerSnapshot::empty)
-}
-
 /// Return fresh broker ownership counts without waiting for the diagnostic
 /// snapshot publisher. Pending and hidden windows remain live resources; only
 /// generation-safe Closed registry slots are excluded.
 pub(super) fn live_resource_counts() -> (usize, usize) {
     WINDOW_BROKER.lock().live_resource_counts()
-}
-
-/// Optionally subscribe to future diagnostic publications.
-pub(crate) fn subscribe_window_broker_snapshots() -> Option<WindowBrokerSnapshotReceiver<'static>> {
-    WINDOW_BROKER_SNAPSHOT.receiver()
-}
-
-fn publish_window_broker_snapshot_once() -> WindowBrokerSnapshot {
-    let update_count = next_serial(latest_window_broker_snapshot().update_count);
-    let published_at_ms = trueos_time::Instant::now().as_millis();
-    let snapshot = WINDOW_BROKER
-        .lock()
-        .published_snapshot(update_count, published_at_ms);
-    WINDOW_BROKER_SNAPSHOT.sender().send(snapshot.clone());
-    snapshot
-}
-
-#[trueos_executor::task(pool_size = 1)]
-pub(crate) async fn ui4_window_broker_snapshot_service_task() {
-    crate::log_info!(
-        target: "ui4";
-        "ui4 window-broker snapshot publisher online period_ms={} scope=informational access=optional\n",
-        WINDOW_BROKER_SNAPSHOT_PERIOD_MS,
-    );
-    loop {
-        let _ = publish_window_broker_snapshot_once();
-        Timer::after(Duration::from_millis(WINDOW_BROKER_SNAPSHOT_PERIOD_MS)).await;
-    }
 }
 
 pub(crate) fn begin_window_session(

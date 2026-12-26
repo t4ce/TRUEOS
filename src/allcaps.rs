@@ -72,6 +72,9 @@ pub mod probes {
     pub const MIO_BOOT_PROBE: bool = false;
     pub(crate) const GNA_PREFERRED_CORE_KIND: u8 = crate::workers::CORE_KIND_EFF;
     pub const INTEL_GPGPU_ARTIFACT_BOOT_SMOKETESTS: bool = false;
+    /// Synchronous GT register checkpoints, render-buffer readbacks and boot
+    /// EDID logs are useful when explicitly diagnosing a board bring-up path.
+    pub const INTEL_BOOT_DIAGNOSTICS: bool = false;
     /// One small, non-display Collapse5/merge arithmetic probe is started by
     /// the boot task registry and verified word-for-word after RCS retirement.
     pub const TOKIO_NET_WRITABLE_TIMEOUT_MS: u64 = 1000;
@@ -139,7 +142,7 @@ pub mod hv {
     pub const INPUT_TIMING_ENABLED: bool = true;
     // Passive cross-carrier progress/interrupt probes. No forced interrupts,
     // preemption, timeout recovery or scheduler policy changes.
-    pub const CODEX_PROGRESS_PROBES_ENABLED: bool = true;
+    pub const CODEX_PROGRESS_PROBES_ENABLED: bool = false;
     // Detailed crash snapshots publish shared atomics on every guest allocation.
     // Keep coarse heap work counters; enable this only in a diagnostic image.
     pub const HV_ALLOC_DETAIL_PROBES_ENABLED: bool = false;

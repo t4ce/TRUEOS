@@ -1243,6 +1243,9 @@ pub(crate) fn init_primary_boot_surface(dev: crate::intel::Dev) {
 /// bring-up. This is read-only: the TRUEOS loader already obtained the EDID through the
 /// active firmware display path, so probing cannot disturb the live DDI link.
 pub(super) fn log_bsp_display_metrics_probe(dev: crate::intel::Dev) {
+    if !crate::allcaps::probes::INTEL_BOOT_DIAGNOSTICS {
+        return;
+    }
     let snapshots = display_pipeline_snapshots_for_dev(dev);
     let active_target = select_compatibility_pipeline_from_snapshots(&snapshots)
         .and_then(|selection| selection.snapshot.target);

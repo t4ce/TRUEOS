@@ -42,7 +42,6 @@ mod efi;
 mod efi_img;
 mod exceptions;
 mod executor_bench;
-mod executor_cache;
 #[cfg(feature = "trueos_task_profile")]
 mod executor_task_profile;
 mod gpu;
@@ -68,7 +67,6 @@ mod pmu;
 mod portio;
 mod power;
 mod r;
-mod ram_probe;
 mod ram_usage;
 mod release_count;
 mod remote_work_wake;
@@ -158,9 +156,7 @@ pub unsafe extern "C" fn _start() -> ! {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn kmain() -> ! {
-    unsafe {
-        cpu::enable_sse();
-    }
+    cpu::record_early_avx_state();
     log_os::init_global_dispatch();
     disc::install::pxeproc::init_boot_mode();
     live_update::log_boot_mode();
@@ -178,9 +174,6 @@ pub extern "C" fn kmain() -> ! {
     );
     exceptions::init();
     cpu::verify_baseline_features();
-    if crate::log_os::flags::BOOT_INFO_LOGS {
-        crate::log!("long_mode_active: {}\n", cpu::long_mode_active());
-    }
     phys::register_memory_metadata();
     phys::init_pmm_from_limine();
     limine::prime_bootloader_caches();
@@ -244,7 +237,6 @@ pub extern "C" fn kmain() -> ! {
 
     disc::probe_once();
     efi::acpi::ensure_tables();
-    efi::log_reset_runtime_once();
 
     // Chronos awake hpet dependend
     efi::acpi::hpet::ensure();
@@ -266,34 +258,7 @@ pub extern "C" fn kmain() -> ! {
 
     if crate::allcaps::probes::MIO_BOOT_PROBE {
         mio_probe::log_boot_probe();
-    } else {
-        mio_probe::assume_ready_when_probe_disabled();
     }
-    let simd = cpu::simd_status();
-    crate::log_info!(
-        target: "boot";
-        "cpu-simd: baseline=avx2-fma-static-required avx-state={} reason={} avx2-fma={} reason={}\n",
-        if simd.avx_state_enabled { "yes" } else { "no" },
-        simd.avx_state_reason.as_str(),
-        if simd.avx2_fma_ready { "yes" } else { "no" },
-        simd.avx2_fma_reason.as_str()
-    );
-    crate::log_info!(
-        target: "boot";
-        "cpu-string-search: sse4.2=static-required pcmpestri={} hw-cpuid={} dispatch=eliminated\n",
-        if crate::r::pat::sse42_available() { "direct" } else { "disabled" },
-        if cpu::sse42_hardware_supported() { "yes" } else { "no" }
-    );
-    crate::log_info!(
-        target: "boot";
-        "cpu-sha: sha-ni=static-required hw-cpuid={} fallback=eliminated\n",
-        if cpu::sha_ni_hardware_supported() { "yes" } else { "no" }
-    );
-    crate::log_info!(
-        target: "boot";
-        "cpu-crc-ghash: pclmulqdq=static-required hw-cpuid={} crc32fast=direct polyval=direct\n",
-        if cpu::pclmulqdq_hardware_supported() { "yes" } else { "no" }
-    );
     if live_update::warm_boot_active() {
         live_update::release_warm_aps();
     } else {

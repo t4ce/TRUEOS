@@ -51,7 +51,9 @@ pub(crate) fn snapshot(slot: usize) -> Snapshot {
     }
 }
 fn observe(slot: usize, select: impl FnOnce(&Counters) -> &AtomicU64) {
-    if !crate::allcaps::hv::CODEX_PROGRESS_PROBES_ENABLED {
+    if !crate::allcaps::hv::CODEX_PROGRESS_PROBES_ENABLED
+        && !crate::gpu::render0_lock_watchdog::ENABLED
+    {
         return;
     }
     if let Some(c) = COUNTERS.get(slot) {

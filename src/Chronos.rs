@@ -1,7 +1,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 use core::arch::x86_64::{__cpuid, _mm_mfence, _rdtsc};
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use x86_64::registers::model_specific::Msr;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
@@ -15,35 +15,7 @@ const X2APIC_LVT_TIMER_TSC_DEADLINE: u64 = 0b10 << 17;
 
 static CHRONOS_AWAKE: AtomicBool = AtomicBool::new(false);
 static TSC_DEADLINE_CAP: AtomicU8 = AtomicU8::new(0); // 0=unprobed, 1=no, 2=yes
-static WATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 static LATEST_MONO_TICKS: AtomicU64 = AtomicU64::new(0);
-
-// Lock-free seqlock storage for TimeSnapshot (even SNAPSHOT_SEQ = stable, odd = writing).
-static SNAPSHOT_WRITER: AtomicBool = AtomicBool::new(false);
-static SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
-static SNAP_FIELD_SEQ: AtomicU64 = AtomicU64::new(0);
-static SNAP_FIELD_MONO_TICKS: AtomicU64 = AtomicU64::new(0);
-static SNAP_FIELD_MONO_MS: AtomicU64 = AtomicU64::new(0);
-static SNAP_FIELD_TSC: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
-pub struct TimeSnapshot {
-    pub seq: u64,
-    pub mono_ticks: u64,
-    pub mono_ms: u64,
-    pub tsc: u64,
-}
-
-impl TimeSnapshot {
-    pub const fn zero() -> Self {
-        Self {
-            seq: 0,
-            mono_ticks: 0,
-            mono_ms: 0,
-            tsc: 0,
-        }
-    }
-}
 
 #[inline(always)]
 fn read_cycle_counter() -> u64 {
@@ -51,43 +23,9 @@ fn read_cycle_counter() -> u64 {
     unsafe { _rdtsc() }
 }
 
-#[inline]
-fn capture_snapshot(seq: u64) -> TimeSnapshot {
-    let mono_ticks = embassy_time_driver::now();
-    let hz = embassy_time_driver::TICK_HZ.max(1);
-    TimeSnapshot {
-        seq,
-        mono_ticks,
-        mono_ms: mono_ticks.saturating_mul(1000) / hz,
-        tsc: read_cycle_counter(),
-    }
-}
-
-#[inline]
-fn try_publish_snapshot(snapshot: TimeSnapshot) {
-    if snapshot.mono_ticks > LATEST_MONO_TICKS.load(Ordering::Relaxed) {
-        LATEST_MONO_TICKS.fetch_max(snapshot.mono_ticks, Ordering::Release);
-    }
-
-    // Non-blocking writer claim: never spin inside an ISR if another AP is publishing.
-    if SNAPSHOT_WRITER
-        .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-        .is_err()
-    {
-        return;
-    }
-
-    let s = SNAPSHOT_SEQ.load(Ordering::Relaxed);
-    SNAPSHOT_SEQ.store(s.wrapping_add(1), Ordering::Relaxed);
-    fence(Ordering::Release);
-
-    SNAP_FIELD_SEQ.store(snapshot.seq, Ordering::Relaxed);
-    SNAP_FIELD_MONO_TICKS.store(snapshot.mono_ticks, Ordering::Relaxed);
-    SNAP_FIELD_MONO_MS.store(snapshot.mono_ms, Ordering::Relaxed);
-    SNAP_FIELD_TSC.store(snapshot.tsc, Ordering::Relaxed);
-
-    SNAPSHOT_SEQ.store(s.wrapping_add(2), Ordering::Release);
-    SNAPSHOT_WRITER.store(false, Ordering::Release);
+#[inline(always)]
+fn note_monotonic_ticks() {
+    LATEST_MONO_TICKS.fetch_max(embassy_time_driver::now(), Ordering::Release);
 }
 
 #[inline]
@@ -114,34 +52,12 @@ pub(crate) fn interrupt_install(idt: &mut InterruptDescriptorTable) {
 
 pub(crate) fn awake() {
     CHRONOS_AWAKE.store(true, Ordering::Release);
-    let seq = WATCH_SEQ.load(Ordering::Acquire);
-    try_publish_snapshot(capture_snapshot(seq));
+    note_monotonic_ticks();
 }
 
 #[inline]
 pub fn is_awake() -> bool {
     CHRONOS_AWAKE.load(Ordering::Acquire)
-}
-
-#[inline]
-pub fn latest_snapshot() -> TimeSnapshot {
-    loop {
-        let s1 = SNAPSHOT_SEQ.load(Ordering::Acquire);
-        if s1 & 1 != 0 {
-            core::hint::spin_loop();
-            continue;
-        }
-        let snap = TimeSnapshot {
-            seq: SNAP_FIELD_SEQ.load(Ordering::Relaxed),
-            mono_ticks: SNAP_FIELD_MONO_TICKS.load(Ordering::Relaxed),
-            mono_ms: SNAP_FIELD_MONO_MS.load(Ordering::Relaxed),
-            tsc: SNAP_FIELD_TSC.load(Ordering::Relaxed),
-        };
-        fence(Ordering::Acquire);
-        if SNAPSHOT_SEQ.load(Ordering::Relaxed) == s1 {
-            return snap;
-        }
-    }
 }
 
 #[inline]
@@ -218,8 +134,7 @@ pub(crate) extern "x86-interrupt" fn CHRONOS_TIMER(_stack_frame: InterruptStackF
     };
 
     crate::r::progress_probe::timer_received(slot);
-    let seq = WATCH_SEQ.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-    try_publish_snapshot(capture_snapshot(seq));
+    note_monotonic_ticks();
 
     // SAFETY: `CHRONOS_TIMER` only fires from the local x2APIC LVT timer at CPL 0;
     // writing 0 to `IA32_X2APIC_EOI` acknowledges the in-service vector.

@@ -40,7 +40,6 @@ pub fn poll_local_executor() {
     let Some(executor) = local_executor(cpu) else {
         return;
     };
-    crate::executor_cache::warm_bsp_executor(cpu, executor);
     poll_executor_on(cpu, executor);
 }
 

@@ -109,10 +109,17 @@ pub(crate) async fn gna_service_task(preferred_kind: u8) {
 }
 
 pub(super) fn boot_probe_complete() -> bool {
-    BOOT_PROBE_COMPLETE.load(Ordering::Acquire)
+    !boot_probe_enabled() || BOOT_PROBE_COMPLETE.load(Ordering::Acquire)
+}
+
+pub(super) fn boot_probe_enabled() -> bool {
+    !STOCK_REPLAY.is_empty()
 }
 
 async fn probe_and_replay(preferred_kind: u8) {
+    if !boot_probe_enabled() {
+        return;
+    }
     let slot = crate::percpu::current_slot();
     let kind = crate::workers::core_kind_for_slot(slot as u32);
     crate::log_os::service_important_line(format_args!(

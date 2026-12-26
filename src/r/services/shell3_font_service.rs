@@ -58,7 +58,6 @@ pub(crate) fn grid_cell_extent(scale: u32) -> Option<(u32, u32)> {
 }
 static FONT: spin::Once<Font> = spin::Once::new();
 static PREPARING: AtomicBool = AtomicBool::new(false);
-static NATIVE_BOOT_PREFLIGHT: spin::Once<Result<(), &'static str>> = spin::Once::new();
 type Reply = Signal<crate::wait::EmbassySpinRawMutex, Result<(), &'static str>>;
 
 struct Font {
@@ -68,45 +67,6 @@ struct Font {
 /// Edit's shader viewport selects Hex explicitly; layout remains shared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum FontFace { Raster, Hex }
-
-/// Validate native R8 rendering before building the atlas on Tiger Lake.
-pub(crate) fn laptop_native_font_preflight_required() -> bool {
-    crate::pci::experimental_tgl_9a49_active()
-}
-
-fn native_boot_preflight() -> Result<(), &'static str> {
-    if !laptop_native_font_preflight_required() { return Ok(()); }
-    // The warm task already waits for these conditions. Paper can also demand
-    // a glyph, so do not turn early demand into a cached failed GPU attempt.
-    if !crate::intel::guc_submission_ready() || crate::intel::render::warm_state().is_none() {
-        return Err("render-busy");
-    }
-    *NATIVE_BOOT_PREFLIGHT.call_once(|| {
-        crate::log_important!(target: "microfont-mask";
-            "microfont: native-r8-preflight begin target=16x16 pixels=256 scope=laptop-atlas-startup fallback=none\n");
-        match crate::intel::render::probe_native_microfont_r8() {
-            Ok(proof) => {
-                let passed = proof.passed();
-                crate::log_important!(target: "microfont-mask";
-                    "microfont: native-r8-preflight result pass={} draws={} release={} white_inside={}/64 black_outside={}/192 mismatched={} resources_released={} gpu_poll_us={} next={}\n",
-                    passed as u8, proof.completed_draws, proof.release_sequence,
-                    proof.pixels.white_inside, proof.pixels.black_outside,
-                    proof.pixels.mismatched, proof.resources_released as u8,
-                    proof.gpu_poll_us, if passed { "full-native-atlas" } else { "atlas-unavailable" });
-                if passed { Ok(()) } else { Err("microfont-native-r8-preflight-failed") }
-            }
-            Err(reason) => {
-                // An allocation/admission error is not evidence of bad shader
-                // output. Retain the precise cause and never retry uncertain
-                // GPU work just to obtain a more convenient boot result.
-                crate::log_important!(target: "microfont-mask";
-                    "microfont: native-r8-preflight error={} pass=0 action=leave-atlas-unavailable attempts=1 fallback=none\n",
-                    reason);
-                Err("microfont-native-r8-preflight-failed")
-            }
-        }
-    })
-}
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 enum CachedFace {
@@ -180,7 +140,6 @@ fn prepare_once() -> Result<(), &'static str> {
     if FONT.get().is_some() { return Ok(()); }
     let (_, height) = cell_extent_for_em(DEFAULT_UI4_FONT_SCALE, ATLAS_EM_HALF_MM)
         .ok_or("shell3-font-physical-size-unavailable")?;
-    native_boot_preflight()?;
     let alpha = build_shell3_alpha_atlas(height)?;
     alpha.glyph('?').ok_or("shell3-font-missing-question-mark")?;
     let glyphs = alpha.glyphs().count();

@@ -22,7 +22,6 @@ use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use spin::Mutex;
 use trueos_time::{Duration, Instant, Timer};
 
-const PROBE_START_DELAY_MS: u64 = 15_000;
 const VCS0_PROBE_RETRY_MS: u64 = 50;
 const TEST_RIG_SCANOUT_WIDTH: u32 = crate::intel::media::avc_encode_probe::FRAME_WIDTH as u32;
 const TEST_RIG_SCANOUT_HEIGHT: u32 = crate::intel::media::avc_encode_probe::FRAME_HEIGHT as u32;
@@ -784,7 +783,7 @@ pub(crate) async fn ui4_h264_encode_stream_task() {
         .map(|profile| profile.core_kind_name())
         .unwrap_or("unknown");
     crate::log_info!(target: "intel/media-encode";
-        "intel/media-encode: service online carrier=bsp-cooperative worker_slot={} worker_kind={} exclusive_carrier=0 feature=trueos_h264_encode_stream boot_proof=procedural-nv12-hardware-only live_source=pipe-b-wd0-xyuv8888-mirror-map-slots0-5 encode_size={}x{} target_fps={} backend=gen12-vdenc-mfx vcs0_context=retained-hwlrca+persistent-ring completion_wait=vcs0-user-interrupt+ring-ggtt-sequence saved_context_wait=timer-tick-poll output=authenticated-ssh live_high_water_cap={} pipeline=wd-capture+encode-producer->one-way-bounded-au-handoff media_egress=queue-readiness preparation=cooperative-bsp-serialized slots={} encoder_arena_cpu_maintenance=one-time-output-init+per-frame-command-result-only filesystem_writes=0 software_fallback=0 embedded_probe_asset_bytes=0 media_protocol=tme1 carrier=ssh start_delay_ms={}\n",
+        "intel/media-encode: service online carrier=bsp-cooperative worker_slot={} worker_kind={} exclusive_carrier=0 feature=trueos_h264_encode_stream initialization=on-demand live_source=pipe-b-wd0-xyuv8888-mirror-map-slots0-5 encode_size={}x{} target_fps={} backend=gen12-vdenc-mfx vcs0_context=retained-hwlrca+persistent-ring completion_wait=vcs0-user-interrupt+ring-ggtt-sequence saved_context_wait=timer-tick-poll output=authenticated-ssh live_high_water_cap={} pipeline=wd-capture+encode-producer->one-way-bounded-au-handoff media_egress=queue-readiness preparation=cooperative-bsp-serialized slots={} encoder_arena_cpu_maintenance=one-time-output-init+per-frame-command-result-only filesystem_writes=0 software_fallback=0 embedded_probe_asset_bytes=0 media_protocol=tme1 carrier=ssh\n",
         worker_slot,
         worker_kind,
         ENCODE_WIDTH,
@@ -792,10 +791,15 @@ pub(crate) async fn ui4_h264_encode_stream_task() {
         crate::allcaps::media_encode::REALTIME_HZ,
         super::h264_encode_udp::encoded_access_unit_queue_cap(),
         PREPARE_SLOT_COUNT,
-        PROBE_START_DELAY_MS,
     );
 
-    Timer::after(Duration::from_millis(PROBE_START_DELAY_MS)).await;
+    if !cfg!(feature = "trueos_h264_encode_probe") {
+        // The capability comes from the bound device and wired media path. The
+        // synthetic VCS0/AVC workloads below run only when an RDP viewer or a
+        // screen-film request wakes this task.
+        film::set_encoder_ready();
+        super::h264_encode_udp::wait_producer_work().await;
+    }
 
     let mut vcs0_probe = crate::intel::run_media_guc_vcs0_probe_once().await;
     let mut vcs0_probe_attempts = 1usize;

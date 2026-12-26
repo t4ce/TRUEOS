@@ -4,7 +4,6 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use spin::Mutex;
 use trueos_executor::{SpawnError, SpawnToken, Spawner};
 use trueos_time::{Duration as EmbassyDuration, Timer};
 
@@ -14,10 +13,6 @@ use crate::r::spawn_spec::{SpawnAttempt, TaskSpec};
 const SPAWN_SERVICE_AFTER_START_MS: u64 = 25;
 const SPAWN_SERVICE_PENDING_MS: u64 = 150;
 const SPAWN_SERVICE_IDLE_MS: u64 = 250;
-const SYSTEM_SERVICE_SNAPSHOT_PERIOD_MS: u64 = 1_000;
-
-static SYSTEM_SERVICE_SNAPSHOT: Mutex<String> = Mutex::new(String::new());
-
 /// Central task orchestrator ("FSM spawn service").
 ///
 /// Ideal-world model:
@@ -82,10 +77,7 @@ define_started_flags!(
     UI4_EDIT_LIFE_STARTED,
     UI4_LINK_SERVICE_STARTED,
     UI4_CODEX_PROMPT_SERVICE_STARTED,
-    UI4_WINDOW_BROKER_SNAPSHOT_STARTED,
     UI4_VIDEO_CONVERSION_STARTED,
-    GPGPU_UI4_PREVIEW_CONSUMER_STARTED,
-    GPGPU_UI4_SVG_PROBE_CONSUMER_STARTED,
     HW_PIC_SERVICE_STARTED,
     FALLBACK_LOGO_UI_STARTED,
     RAPLE_SERVICE_STARTED,
@@ -96,7 +88,6 @@ define_started_flags!(
     I2C_TRACKPAD_STARTED,
     USER_INPUT_RECORD_WRITER_STARTED,
     BP_AUTOSTART_STARTED,
-    FACTORY_RAM_PROBE_STARTED,
     LOGTOTCP_STARTED,
     AUDIO_HTTP_STARTED,
     HYPERV_MCP_HTTP_STARTED,
@@ -420,10 +411,6 @@ fn spawn_vmedia_service(spawner: Spawner) -> SpawnAttempt {
     } else {
         SpawnAttempt::Spawned
     }
-}
-
-fn spawn_factory_ram_probe(spawner: Spawner) -> SpawnAttempt {
-    spawn_local(spawner, |_spawner| crate::ram_probe::boot_factory_ram_probe_task())
 }
 
 fn spawn_trueosfs_mount_service(spawner: Spawner) -> SpawnAttempt {
@@ -830,10 +817,6 @@ fn spawn_ui4_codex_prompt_service_task(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_spawner| crate::ui4::ui4_codex_prompt_service_task())
 }
 
-fn spawn_ui4_window_broker_snapshot_service_task(spawner: Spawner) -> SpawnAttempt {
-    spawn_local(spawner, |_spawner| crate::ui4::ui4_window_broker_snapshot_service_task())
-}
-
 fn spawn_ui4_video_conversion_service_task(spawner: Spawner) -> SpawnAttempt {
     let Some(worker_spawner) = crate::workers::pick_background_spawner() else {
         let _ = spawner;
@@ -866,18 +849,6 @@ fn spawn_ui4_video_conversion_service_task(spawner: Spawner) -> SpawnAttempt {
     } else {
         SpawnAttempt::Spawned
     }
-}
-
-fn spawn_gpgpu_ui4_preview_consumer_service_task(spawner: Spawner) -> SpawnAttempt {
-    spawn_on_worker(spawner, |worker_spawner| {
-        crate::ui4::gpgpu_preview_consumer_service_task(worker_spawner.cpu_slot())
-    })
-}
-
-fn spawn_gpgpu_ui4_svg_probe_consumer_service_task(spawner: Spawner) -> SpawnAttempt {
-    spawn_on_worker(spawner, |worker_spawner| {
-        crate::ui4::gpgpu_svg_probe_consumer_service_task(worker_spawner.cpu_slot())
-    })
 }
 
 fn spawn_hw_pic_service(spawner: Spawner) -> SpawnAttempt {
@@ -945,6 +916,10 @@ fn spawn_gna_service(_spawner: Spawner) -> SpawnAttempt {
     spawn_on_worker_with_core_hint(preferred_kind, |_| {
         super::gna_service::gna_service_task(preferred_kind)
     })
+}
+
+fn gna_boot_probe_gate() -> bool {
+    super::gna_service::boot_probe_enabled()
 }
 
 fn spawn_voice_keyword_persistence(spawner: Spawner) -> SpawnAttempt {
@@ -1057,7 +1032,7 @@ const BP_AUTOSTART_READY: u32 =
     crate::r::readiness::BACKGROUND_AP_WORKER_READY | crate::r::readiness::VTHREAD_HW_TAG_READY;
 // Own the AtomicBool fields in a static array; an interior-mutable temporary
 // cannot be promoted behind a shared slice reference.
-const TASK_COUNT: usize = 68
+const TASK_COUNT: usize = 64
     + cfg!(feature = "trueos_h264_encode_stream") as usize
     + 2 * cfg!(feature = "legacy_vm_checkpoint") as usize;
 static TASKS: [TaskSpec; TASK_COUNT] = [
@@ -1125,7 +1100,6 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
         &VMEDIA_SERVICE_STARTED,
         spawn_vmedia_service,
     ),
-    TaskSpec::enabled("factory-ram-probe", 0, &FACTORY_RAM_PROBE_STARTED, spawn_factory_ram_probe),
     TaskSpec::enabled(
         "trueosfs-mount-service",
         0,
@@ -1376,37 +1350,11 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
     ),
 
     TaskSpec::enabled_gated(
-        "ui4-window-broker-snapshot",
-        0,
-        ui4_input_gate,
-        &UI4_WINDOW_BROKER_SNAPSHOT_STARTED,
-        spawn_ui4_window_broker_snapshot_service_task,
-    ),
-    TaskSpec::enabled_gated(
         "ui4-video-conversion-service",
         crate::r::readiness::BACKGROUND_AP_WORKER_READY,
         ui4_compositor_gate,
         &UI4_VIDEO_CONVERSION_STARTED,
         spawn_ui4_video_conversion_service_task,
-    ),
-    // Online only exposes the shared C++ presentation controller. No compute
-    // work or UI4 frame is created until a `cpp` demo or font presentation is
-    // requested.
-    TaskSpec::enabled_gated(
-        "gpgpu-ui4-preview-consumer-service",
-        crate::r::readiness::BACKGROUND_AP_WORKER_READY,
-        ui4_compositor_gate,
-        &GPGPU_UI4_PREVIEW_CONSUMER_STARTED,
-        spawn_gpgpu_ui4_preview_consumer_service_task,
-    ),
-    // Online only exposes the Shell2 control endpoint. The inline SVG probe
-    // is normalized, submitted, and assigned a UI4 frame on explicit start.
-    TaskSpec::enabled_gated(
-        "gpgpu-ui4-svg-probe-consumer-service",
-        crate::r::readiness::BACKGROUND_AP_WORKER_READY,
-        ui4_compositor_gate,
-        &GPGPU_UI4_SVG_PROBE_CONSUMER_STARTED,
-        spawn_gpgpu_ui4_svg_probe_consumer_service_task,
     ),
     TaskSpec::enabled_gated(
         "hw_pic_service",
@@ -1425,9 +1373,10 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
     TaskSpec::enabled("raple-service", 0, &RAPLE_SERVICE_STARTED, spawn_raple_service),
     TaskSpec::enabled("thermal-service", 0, &THERMAL_SERVICE_STARTED, spawn_thermal_service),
     TaskSpec::enabled("hda-service", 0, &HDA_SERVICE_STARTED, spawn_hda_service),
-    TaskSpec::enabled(
+    TaskSpec::enabled_gated(
         "gna-service",
         crate::r::readiness::BACKGROUND_AP_WORKER_READY,
+        gna_boot_probe_gate,
         &GNA_SERVICE_STARTED,
         spawn_gna_service,
     ),
@@ -1539,18 +1488,9 @@ fn format_system_service_snapshot() -> String {
     out
 }
 
-fn update_system_service_snapshot() {
-    *SYSTEM_SERVICE_SNAPSHOT.lock() = format_system_service_snapshot();
-}
-
-/// Latest one-second snapshot of the central task registry for v-layer consumers.
+/// Format the current central task registry for diagnostic consumers.
 pub fn latest_system_service_snapshot_text() -> String {
-    let snapshot = SYSTEM_SERVICE_SNAPSHOT.lock();
-    if snapshot.is_empty() {
-        drop(snapshot);
-        return format_system_service_snapshot();
-    }
-    snapshot.clone()
+    format_system_service_snapshot()
 }
 
 #[trueos_executor::task]
@@ -1560,7 +1500,6 @@ pub async fn spawn_service_task(spawner: Spawner) {
             "spawn-svc: boot-profile usb_uas_diag={}\n",
             crate::log_os::flags::USB_UAS_DIAG_PROFILE_ENABLED
         );
-        let mut next_snapshot_ms = 0u64;
         loop {
             let ready = crate::r::readiness::mask();
             let mut pending = 0usize;
@@ -1626,11 +1565,6 @@ pub async fn spawn_service_task(spawner: Spawner) {
                         );
                     }
                 }
-            }
-            let now_ms = boot_probe_ms();
-            if now_ms >= next_snapshot_ms {
-                update_system_service_snapshot();
-                next_snapshot_ms = now_ms.saturating_add(SYSTEM_SERVICE_SNAPSHOT_PERIOD_MS);
             }
             let sleep_ms = if started_any {
                 SPAWN_SERVICE_AFTER_START_MS

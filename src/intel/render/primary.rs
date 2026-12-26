@@ -7375,8 +7375,9 @@ pub(crate) fn init_fixed_render_ggtt_for_boot(dev: crate::intel::Dev) -> bool {
             WARM_BUFFERS_MAPPED.store(false, Ordering::Release);
             return false;
         }
-        log_boot_render_memory_proof(warm);
-        MEMORY_PROOF_LOGGED.store(true, Ordering::Release);
+        if crate::allcaps::probes::INTEL_BOOT_DIAGNOSTICS {
+            log_boot_render_memory_proof(warm);
+        }
         WARM_BUFFERS_MAPPED.store(true, Ordering::Release);
         let picasso_carriers_ready_count =
             usize::from(picasso_carriers_ready) * picasso_carrier_capacity();

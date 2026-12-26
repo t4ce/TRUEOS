@@ -29,8 +29,6 @@ pub(crate) mod emulator_paint;
 pub(crate) mod edit_life;
 mod edit_life_model;
 mod frame_pool;
-mod gpgpu_preview_consumer;
-mod gpgpu_svg_probe_consumer;
 #[cfg(feature = "trueos_h264_encode_stream")]
 mod h264_capture_session;
 #[cfg(feature = "trueos_h264_encode_stream")]
@@ -130,8 +128,6 @@ pub(crate) use frame_pool::{
     publish_gpgpu_video_frame_buffer, publish_resident_scene_frame_buffer, published_rgba_view,
     release_published_frame, retain_published_frame, writable_rgba_view,
 };
-pub(crate) use gpgpu_preview_consumer::gpgpu_preview_consumer_service_task;
-pub(crate) use gpgpu_svg_probe_consumer::gpgpu_svg_probe_consumer_service_task;
 #[cfg(feature = "trueos_h264_encode_stream")]
 pub(crate) use h264_encode_stream::{ui4_h264_encode_prepare_task, ui4_h264_encode_stream_task};
 #[cfg(feature = "trueos_h264_encode_stream")]
@@ -183,7 +179,7 @@ pub(crate) use window_broker::{
     replace_window_frame, restore_docked_window, retire_frame_when_released,
     set_window_escape_key_action, set_window_hit_testable, set_window_opacity,
     set_window_placement, set_window_position, set_window_state, set_window_title,
-    take_window_first_presentation, ui4_window_broker_snapshot_service_task,
+    take_window_first_presentation,
     visible_windows_for_output, wait_for_window_composition_change,
     wait_for_window_first_presentation, window_composition_revision, window_escape_key_action,
     window_frame_was_presented, window_is_closed, window_placement, window_resize_state,

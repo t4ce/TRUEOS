@@ -732,6 +732,9 @@ pub(crate) fn bringup_diagnostic_snapshot_text() -> alloc::string::String {
 }
 
 fn log_bringup_checkpoint(stage: &'static str) {
+    if !crate::allcaps::probes::INTEL_BOOT_DIAGNOSTICS {
+        return;
+    }
     let snapshot = bringup_diagnostic_snapshot_text();
     if stage == "gt-cache-init-complete" {
         GT_CACHE_BOOT_EVIDENCE.call_once(|| snapshot.clone());
