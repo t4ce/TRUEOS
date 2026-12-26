@@ -1,5 +1,6 @@
 // O1UI5 Shingle Shader v2 — Solid + Linear RGBA8 PageAtlas (BTI2).
-// One instanced draw call: draw_instanced(6, active_shingles).
+// One non-indexed draw: draw(6 * active_shingles), matching the V1 vertex-id
+// topology already proven on Render0.
 
 const NO_PARENT: u32 = 0xFFFFFFFFu;
 const MAX_PARENT_DEPTH: u32 = 32u;
@@ -52,12 +53,10 @@ const CORNERS = array<vec2<f32>, 6>(
 );
 
 @vertex
-fn vs_main(
-    @builtin(vertex_index) vid: u32,
-    @builtin(instance_index) iid: u32,
-) -> VsOut {
+fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
+    let iid = vid / 6u;
+    let corner = CORNERS[vid - iid * 6u];
     let s = shingles[iid];
-    let corner = CORNERS[vid];
 
     var p = vec3<f32>(corner * s.diag * s.scale, 0.0) + s.origin;
     var pid = s.parent;
