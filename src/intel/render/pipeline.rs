@@ -1297,7 +1297,9 @@ fn write_triangle_probe_state_with_flush(
     } else if draw.voxy_headless {
         voxy_headless_shared_binding_table_entries(draw.sampled_texture.is_some())
     } else if let Some(native) = draw.native {
-        if native.operation == TriangleNativeDrawOperation::ShingleFloor {
+        if native.operation == TriangleNativeDrawOperation::ShingleFloor
+            || native.operation == TriangleNativeDrawOperation::ShingleFloorV2
+        {
             3usize
         } else {
             4usize
@@ -2741,6 +2743,45 @@ fn validate_triangle_native_draw_contract(
             })
         {
             return Err("shingle-floor-contract");
+        }
+        return Ok(());
+    }
+    if native.operation == TriangleNativeDrawOperation::ShingleFloorV2 {
+        let [slab, frame, atlas] = native.vs_storage_bindings;
+        let expected_bytes = draw
+            .vertex_count
+            .checked_div(6)
+            .and_then(|count| count.checked_mul(64))
+            .ok_or("shingle-floor-v2-contract")?;
+        let atlas_bound = atlas.gpu_addr != 0 && atlas.byte_len != 0;
+        let atlas_valid = !atlas_bound
+            || (atlas.gpu_addr & 63 == 0 && atlas.byte_len >= 64);
+        if draw.vertex_count == 0
+            || draw.vertex_count % 6 != 0
+            || draw.vertex_format != TriangleVertexFormat::Float3
+            || draw.vertex_stride != 12
+            || draw.vertex_buffer_bytes != 0
+            || draw.vertex_gpu_addr != 0
+            || draw.index_buffer.is_some()
+            || draw.indirect_args_gpu_addr.is_some()
+            || draw.sampled_texture.is_some()
+            || draw.pbr_material.is_some()
+            || slab.gpu_addr == 0
+            || slab.gpu_addr & 63 != 0
+            || slab.byte_len < expected_bytes
+            || frame.gpu_addr == 0
+            || frame.byte_len != 96
+            || !atlas_valid
+            || native.vertex_element_count != 0
+            || native.vf_sgvs_dw1 != SHINGLE_FLOOR_VF_SGVS_VERTEX_ID
+            || native.vf_sgvs_2_dw1 != 0
+            || native.vf_sgvs_2_dw2 != 0
+            || native.vf_component_packing != [0x0000_0005, 0, 0, 0]
+            || native.vf_instancing.iter().enumerate().any(|(index, element)| {
+                usize::from(element.element_index) != index || element.enabled || element.step_rate != 0
+            })
+        {
+            return Err("shingle-floor-v2-contract");
         }
         return Ok(());
     }

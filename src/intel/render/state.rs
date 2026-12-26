@@ -158,6 +158,7 @@ struct TriangleNativeDrawContract {
 enum TriangleNativeDrawOperation {
     RetainedChurn,
     ShingleFloor,
+    ShingleFloorV2,
 }
 
 #[derive(Copy, Clone)]

@@ -166,6 +166,8 @@ pub(crate) const SAMPLED_TEXTURE_PS_SIMD16_CODE: &[u32] =
 mod generated_triangle;
 #[path = "../../crates/trueos-shader/generated_o1ui5_shingle.rs"]
 mod generated_o1ui5_shingle;
+#[path = "../../crates/trueos-shader/generated_o1ui5_shingle_v2.rs"]
+mod generated_o1ui5_shingle_v2;
 #[path = "../../picasso/picasso-retained-pbr-forward/pipeline.rs"]
 pub(crate) mod picasso_retained_pbr;
 #[path = "../../picasso/maxpix-tornado/pipeline.rs"]
@@ -215,6 +217,17 @@ pub(crate) fn o1ui5_shingle_pipeline() -> &'static TrianglePipeline {
     const _: () = assert!(generated_o1ui5_shingle::VS_COMPONENT_PACKING0 == 0xF);
     const _: () = assert!(generated_o1ui5_shingle::VS_BINDING_TABLE_ENTRIES == 3);
     generated_o1ui5_shingle::pipeline()
+}
+
+/// Offline-baked V2 shingle floor with the linear RGBA8 page-atlas path.
+pub(crate) fn o1ui5_shingle_v2_pipeline() -> &'static TrianglePipeline {
+    const _: () = assert!(
+        generated_o1ui5_shingle_v2::SOURCE_FNV1A64 == o1ui5::SHINGLE_V2_WGSL_FNV1A64
+    );
+    const _: () = assert!(generated_o1ui5_shingle_v2::VS_USES_VERTEX_ID);
+    const _: () = assert!(!generated_o1ui5_shingle_v2::VS_USES_INSTANCE_ID);
+    const _: () = assert!(generated_o1ui5_shingle_v2::VS_BINDING_TABLE_ENTRIES == 3);
+    generated_o1ui5_shingle_v2::pipeline()
 }
 
 pub(crate) fn triangle_pipeline_simd16() -> &'static TrianglePipeline {

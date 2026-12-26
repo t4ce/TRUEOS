@@ -149,6 +149,14 @@ pub(crate) enum ResidentSceneFragmentContract {
         frame_gpu_addr: u64,
         active_count: u32,
     },
+    /// V2 retained shingle slab, 96-byte frame state, and linear RGBA8 atlas.
+    ShingleFloorV2 {
+        slab_gpu_addr: u64,
+        frame_gpu_addr: u64,
+        atlas_gpu_addr: u64,
+        atlas_byte_len: u32,
+        active_count: u32,
+    },
     // scissor xyxy, cull enable, blend enable, then RGB/alpha source/dest factors.
     FixedGl([u32; 10]),
 }
@@ -166,6 +174,7 @@ const fn scene_ps_accepts_constant_color_specialization(
             fragment_contract,
             ResidentSceneFragmentContract::MicrofontMask(_)
                 | ResidentSceneFragmentContract::ShingleFloor { .. }
+                | ResidentSceneFragmentContract::ShingleFloorV2 { .. }
         )
 }
 
@@ -216,6 +225,11 @@ fn resident_scene_shader_pipeline(
             if vertex_format == TriangleVertexFormat::Float3 && vertex_stride == 12 =>
         {
             Ok(crate::intel::shader::o1ui5_shingle_pipeline())
+        }
+        (ResidentSceneFragmentContract::ShingleFloorV2 { .. }, false)
+            if vertex_format == TriangleVertexFormat::Float3 && vertex_stride == 12 =>
+        {
+            Ok(crate::intel::shader::o1ui5_shingle_v2_pipeline())
         }
         (ResidentSceneFragmentContract::FixedGl(_), true)
             if vertex_format == TriangleVertexFormat::FixedGl && vertex_stride == 64 =>
@@ -3506,7 +3520,77 @@ fn submit_resident_scene_geometry_batched(
             _ => blend_mode,
         };
         let (state_warm, state_gpu) = resident_scene_state_warm(state, warm, secondary_count)?;
-        let draw = if let ResidentSceneFragmentContract::ShingleFloor {
+        let draw = if let ResidentSceneFragmentContract::ShingleFloorV2 {
+            slab_gpu_addr,
+            frame_gpu_addr,
+            atlas_gpu_addr,
+            atlas_byte_len,
+            active_count,
+        } = scene_draw.fragment_contract
+        {
+            let mut instancing = [TriangleVfInstancingState {
+                element_index: 0,
+                enabled: false,
+                step_rate: 0,
+            }; 6];
+            for (index, state) in instancing.iter_mut().enumerate() {
+                state.element_index = index as u8;
+            }
+            TriangleDrawPrep {
+                vue_capture: false,
+                fixed_gl: None,
+                voxy_headless: false,
+                voxy_figure: false,
+                microfont_aa: false,
+                vertex_count: active_count
+                    .checked_mul(6)
+                    .ok_or("shingle-floor-v2-vertex-count")?,
+                vertex_stride: 12,
+                vertex_buffer_bytes: 0,
+                vertex_format: TriangleVertexFormat::Float3,
+                vertex_gpu_addr: 0,
+                index_buffer: None,
+                indirect_args_gpu_addr: None,
+                native: Some(TriangleNativeDrawContract {
+                    operation: TriangleNativeDrawOperation::ShingleFloorV2,
+                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+                    double_sided: true,
+                    front_face_clockwise: false,
+                    vs_storage_bindings: [
+                        TriangleStorageBufferBinding {
+                            gpu_addr: slab_gpu_addr,
+                            byte_len: active_count.saturating_mul(64).max(64),
+                        },
+                        TriangleStorageBufferBinding {
+                            gpu_addr: frame_gpu_addr,
+                            byte_len: 96,
+                        },
+                        TriangleStorageBufferBinding {
+                            gpu_addr: atlas_gpu_addr,
+                            byte_len: atlas_byte_len,
+                        },
+                    ],
+                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
+                    vf_sgvs_2_dw1: 0,
+                    vf_sgvs_2_dw2: 0,
+                    vertex_element_count: 0,
+                    vf_component_packing: [0x0000_0005, 0, 0, 0],
+                    vf_instancing: instancing,
+                }),
+                sampled_texture: None,
+                metallic_roughness_texture: None,
+                pbr_material: None,
+                emissive_factor: [0.0; 3],
+                state_gpu_addr: GPU_VA_DRAW_STATE_BASE,
+                rt_gpu_addr: render_target_gpu,
+                rt_surface_format: render_target_surface_format,
+                rt_pitch: u32::try_from(render_target_pitch)
+                    .map_err(|_| "shingle-floor-v2-pitch")?,
+                rt_samples: samples,
+                target_w: u32::try_from(target_width).map_err(|_| "shingle-floor-v2-width")?,
+                target_h: u32::try_from(target_height).map_err(|_| "shingle-floor-v2-height")?,
+            }
+        } else if let ResidentSceneFragmentContract::ShingleFloor {
             slab_gpu_addr,
             frame_gpu_addr,
             active_count,
