@@ -97,7 +97,11 @@ fi
 # Resolve both missing and stale locks before that fingerprint is taken.
 # metadata preserves existing locked versions where possible, unlike rebuilding
 # the lockfile with generate-lockfile. Do not use --no-deps: it skips resolution.
-cargo metadata --format-version 1 > /dev/null
+# Release builds must not repair the lock here, or the later --locked build
+# would only check the lockfile this step just rewrote.
+metadata_args=()
+if [ "$profile" = release ]; then metadata_args=(--locked); fi
+cargo metadata --format-version 1 "${metadata_args[@]}" > /dev/null
 if [ -n "$buildins_list" ]; then
     export TRUEOS_BUILDINS_SOURCE=${TRUEOS_BUILDINS_SOURCE:-"$root/../TRUEOS-Buildins"}
     # The adapter stages Edit's generated API reference in its private output
