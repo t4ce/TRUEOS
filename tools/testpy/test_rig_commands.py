@@ -13,6 +13,7 @@ import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
 RESOLVE = 'cargo metadata --format-version 1'
+VERIFY_LOCK = 'cargo metadata --format-version 1 --locked'
 
 
 class RigCommands(unittest.TestCase):
@@ -259,7 +260,11 @@ fi
 echo "cargo $*" >> "$TEST_ROOT/trace"
 if [[ $1 == metadata ]]; then
     if [[ ${LOCK_STATUS:-0} != 0 ]]; then exit "$LOCK_STATUS"; fi
-    echo 'resolved lock' > "$TEST_ROOT/Cargo.lock"
+    if [[ " $* " == *" --locked "* ]]; then
+        test -f "$TEST_ROOT/Cargo.lock"
+    else
+        echo 'resolved lock' > "$TEST_ROOT/Cargo.lock"
+    fi
     exit 0
 fi
 test_kernel_target=${CARGO_TARGET_DIR:-"$TEST_ROOT/tgt"}
@@ -330,14 +335,24 @@ echo runtime > "$3"
         self.assertEqual((self.root / 'tgt/pxe-current/TRUEOS.elf').read_text(), 'runtime\n')
         self.assertFalse((self.root / 'tgt/x86_64-unknown-trueos').exists())
 
-    def test_clean_release_creates_kernel_lock_before_building_apps(self):
+    def test_release_requires_committed_kernel_lock_before_building_apps(self):
         script = self.prepare_fixture('release')
         (self.root / 'Cargo.lock').unlink()
+        missing = subprocess.run(['bash', str(script), '--release'], env=self.env,
+                                 capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual((self.root / 'trace').read_text().splitlines(), [VERIFY_LOCK])
+        self.assertFalse((self.root / 'Cargo.lock').exists())
+        self.assertFalse((self.root / 'tgt/pxe-current').exists())
+
+        (self.root / 'Cargo.lock').write_text('committed lock\n')
+        (self.root / 'trace').unlink()
         result = subprocess.run(['bash', str(script), '--release'], env=self.env,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'Cargo.lock').read_text(), 'committed lock\n')
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked',
+                         [VERIFY_LOCK, 'api-reference', 'buildins', 'cargo build --release --locked',
                           'cargo boot', 'strip-all', 'bundle'])
 
     def test_failed_api_generation_stops_before_apps_and_preserves_publication(self):
@@ -349,18 +364,17 @@ echo runtime > "$3"
                                 env=dict(self.env, API_STATUS='26'),
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 26, result.stderr)
-        self.assertEqual((self.root / 'trace').read_text().splitlines(), [RESOLVE, 'api-reference'])
+        self.assertEqual((self.root / 'trace').read_text().splitlines(), [VERIFY_LOCK, 'api-reference'])
         self.assertEqual((current / 'TRUEOS.elf').read_bytes(), b'previous')
 
-    def test_failed_lock_generation_stops_before_building_apps(self):
+    def test_failed_lock_verification_stops_before_building_apps(self):
         script = self.prepare_fixture('release')
-        (self.root / 'Cargo.lock').unlink()
         result = subprocess.run(['bash', str(script), '--release'],
                                 env=dict(self.env, LOCK_STATUS='25'),
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 25, result.stderr)
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
-                         [RESOLVE])
+                         [VERIFY_LOCK])
         self.assertFalse((self.root / 'tgt/pxe-current').exists())
 
     def test_preparation_resolves_stale_lock_before_api_and_publishes_complete_kernel(self):
@@ -397,7 +411,7 @@ echo runtime > "$3"
         self.assertEqual((self.root / 'tgt/pxe-current/TRUEOS.elf').read_text(), 'runtime\n')
         self.assertEqual((self.root / 'trace').read_text().splitlines(),
                          [RESOLVE, 'api-reference', 'buildins', 'cargo build', 'cargo boot', 'strip-all', 'bundle',
-                          RESOLVE, 'api-reference', 'buildins', 'cargo build --release --locked', 'cargo boot', 'strip-all', 'bundle'])
+                          VERIFY_LOCK, 'api-reference', 'buildins', 'cargo build --release --locked', 'cargo boot', 'strip-all', 'bundle'])
 
     def test_failed_app_build_leaves_the_previous_publication_intact(self):
         script = self.prepare_fixture()

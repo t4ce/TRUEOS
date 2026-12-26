@@ -94,11 +94,11 @@ elif [ -n "${CARGO_TARGET_DIR:-}" ]; then
     kernel_target="$CARGO_TARGET_DIR"
 fi
 # The IDE API reference fingerprints Cargo.lock before invoking Cargo.
-# Resolve both missing and stale locks before that fingerprint is taken.
+# Dev builds resolve missing or stale locks before that fingerprint is taken;
 # metadata preserves existing locked versions where possible, unlike rebuilding
 # the lockfile with generate-lockfile. Do not use --no-deps: it skips resolution.
-# Release builds must not repair the lock here, or the later --locked build
-# would only check the lockfile this step just rewrote.
+# Release builds verify the committed lockfile with --locked instead of
+# rewriting it before the later --locked kernel build.
 metadata_args=()
 if [ "$profile" = release ]; then metadata_args=(--locked); fi
 cargo metadata --format-version 1 "${metadata_args[@]}" > /dev/null

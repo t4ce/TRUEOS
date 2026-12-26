@@ -74,7 +74,11 @@ class KernelOnlyPreparationTests(unittest.TestCase):
             env=environment, capture_output=True, text=True, timeout=15,
         )
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
-        if calls and calls[0] == ["cargo", "metadata", "--format-version", "1"]:
+        expected_metadata = ["cargo", "metadata", "--format-version", "1"]
+        if "--dev" not in arguments:
+            expected_metadata.append("--locked")
+        if calls and calls[0][:2] == ["cargo", "metadata"]:
+            self.assertEqual(calls[0], expected_metadata)
             calls = calls[1:]
         return result, calls
 
