@@ -7,6 +7,7 @@ use crate::net::adapter::{
 };
 use alloc::vec::Vec;
 use core::{future::Future, task::Poll};
+#[cfg(feature = "trueos_task_profile")]
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use trueos_time::{Duration, Instant, Timer};
 
@@ -18,33 +19,49 @@ const GREETING: &[u8] = b"hello from TrueOS\r\n";
 
 // Passive stage breadcrumbs: a BSP sampler can identify a blocked SSH owner
 // without taking any of the shell, terminal, or network registry locks.
+#[cfg(feature = "trueos_task_profile")]
 struct OwnerTrace {
     stage: AtomicU32,
     entered_ms: AtomicU64,
     sequence: AtomicU64,
 }
+#[cfg(feature = "trueos_task_profile")]
 static OWNER_TRACE: [OwnerTrace; crate::percpu::CPU_SLOT_LIMIT] =
     [const { OwnerTrace {
         stage: AtomicU32::new(0), entered_ms: AtomicU64::new(0),
         sequence: AtomicU64::new(0),
     } }; crate::percpu::CPU_SLOT_LIMIT];
 
+#[cfg(feature = "trueos_task_profile")]
 pub(super) struct TraceScope {
     trace: &'static OwnerTrace,
     previous_stage: u32,
     previous_entered_ms: u64,
 }
+#[cfg(not(feature = "trueos_task_profile"))]
+pub(super) struct TraceScope;
+
 impl TraceScope {
+    #[inline(always)]
     pub(super) fn enter(slot: u32, stage: u32) -> Self {
-        let trace = &OWNER_TRACE[slot as usize];
-        let previous_stage = trace.stage.load(Ordering::Relaxed);
-        let previous_entered_ms = trace.entered_ms.load(Ordering::Relaxed);
-        trace.entered_ms.store(Instant::now().as_millis(), Ordering::Relaxed);
-        trace.sequence.fetch_add(1, Ordering::Relaxed);
-        trace.stage.store(stage, Ordering::Release);
-        Self { trace, previous_stage, previous_entered_ms }
+        #[cfg(feature = "trueos_task_profile")]
+        {
+            let trace = &OWNER_TRACE[slot as usize];
+            let previous_stage = trace.stage.load(Ordering::Relaxed);
+            let previous_entered_ms = trace.entered_ms.load(Ordering::Relaxed);
+            trace.entered_ms.store(Instant::now().as_millis(), Ordering::Relaxed);
+            trace.sequence.fetch_add(1, Ordering::Relaxed);
+            trace.stage.store(stage, Ordering::Release);
+            Self { trace, previous_stage, previous_entered_ms }
+        }
+        #[cfg(not(feature = "trueos_task_profile"))]
+        {
+            let _ = (slot, stage);
+            Self
+        }
     }
 }
+#[cfg(feature = "trueos_task_profile")]
 impl Drop for TraceScope {
     fn drop(&mut self) {
         self.trace.entered_ms.store(self.previous_entered_ms, Ordering::Relaxed);
@@ -52,6 +69,7 @@ impl Drop for TraceScope {
     }
 }
 
+#[cfg(feature = "trueos_task_profile")]
 pub(crate) fn stalled_owner_lines() -> Vec<alloc::string::String> {
     let now = Instant::now().as_millis();
     OWNER_TRACE.iter().enumerate().filter_map(|(slot, trace)| {

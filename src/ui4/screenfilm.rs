@@ -35,6 +35,27 @@ pub(super) fn set_encoder_ready() {
     ENCODER_READY.store(true, Ordering::Release);
 }
 
+pub(super) fn fail_encoder_init(reason: &'static str) {
+    ENCODER_READY.store(false, Ordering::Release);
+    let Some(request) = REQUEST.lock().take() else {
+        return;
+    };
+    crate::intel::media::wd_xyuv8888::release_stream_capture();
+    let result = format!("film: {reason}");
+    crate::shell3::capture::print_line(&request.target, &result);
+    if crate::shell3::matrix_target_slot_lease(&request.target)
+        != crate::shell3::matrix_target_slot_lease(&request.origin)
+    {
+        crate::shell3::capture::print_line(&request.origin, &result);
+    }
+    crate::log_warn!(target: "intel/media-encode"; "{result}\n");
+    ADMISSION.lock().finish_film(true);
+    if let Some(capture) = &request.capture {
+        capture.stop();
+        capture.finish(&result, false);
+    }
+}
+
 pub(crate) fn request_capture_film(origin: MatrixTarget, recording: crate::shell3::capture::Recording) -> Result<(), &'static str> {
     request_film_inner(0, origin, Some(recording))
 }

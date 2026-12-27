@@ -1075,6 +1075,7 @@ pub(crate) async fn ui4_h264_encode_stream_task() {
 
     if !readiness.ready {
         STATE.store(H264EncodeStreamState::Failed as u8, Ordering::Release);
+        film::fail_encoder_init("hardware encoder is not ready");
         crate::log_error!(target: "intel/media-encode";
             "intel/media-encode: stream rejected stage=hardware-readiness reason=required-gate-failed filesystem_writes=0 software_fallback=0\n",
         );
@@ -1086,6 +1087,7 @@ pub(crate) async fn ui4_h264_encode_stream_task() {
     let Some(probe_annex_b) = crate::intel::media::avc_encode_probe::take_coded_access_unit()
     else {
         STATE.store(H264EncodeStreamState::Failed as u8, Ordering::Release);
+        film::fail_encoder_init("hardware encoder initialization failed");
         crate::log_error!(target: "intel/media-encode";
             "intel/media-encode: stream rejected stage=coded-au-handoff reason=validated-access-unit-unavailable filesystem_writes=0 software_fallback=0\n",
         );
