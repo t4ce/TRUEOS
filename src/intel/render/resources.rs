@@ -2502,6 +2502,10 @@ fn create_resident_churn_forward_with_admission(
                 }
             }
         }),
+        ps_storage_binding: TriangleStorageBufferBinding {
+            gpu_addr: 0,
+            byte_len: 0,
+        },
     };
     let (transform, transform_unavailable_reason) = if shader.bfly_geometry().is_some() {
         (None, None)

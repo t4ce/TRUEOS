@@ -152,6 +152,9 @@ struct TriangleNativeDrawContract {
     vertex_element_count: usize,
     vf_component_packing: [u32; 4],
     vf_instancing: [TriangleVfInstancingState; 6],
+    /// Raw read-only storage binding consumed by the fragment shader. Zero for
+    /// the V1 shingle path; V2 binds the linear RGBA8 atlas here.
+    ps_storage_binding: TriangleStorageBufferBinding,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]

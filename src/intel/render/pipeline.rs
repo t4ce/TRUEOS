@@ -1289,6 +1289,10 @@ fn write_triangle_probe_state_with_flush(
     let ribbon_sampled = draw.sampled_texture.is_some_and(|texture| texture.ribbon.is_some());
     let native_pbr = native_sampled && draw.pbr_material.is_some();
     let native_metallic_roughness = native_sampled && draw.metallic_roughness_texture.is_some();
+    let ps_storage_bound = draw
+        .native
+        .as_ref()
+        .is_some_and(|native| native.ps_storage_binding.byte_len != 0);
     let fixed_gl = draw.fixed_gl.is_some();
     let binding_table_entries = if draw.voxy_figure {
         5usize
@@ -1309,7 +1313,9 @@ fn write_triangle_probe_state_with_flush(
     } else {
         1usize
     };
-    let ps_binding_table_entries = if fixed_gl {
+    let ps_binding_table_entries = if ps_storage_bound {
+        3usize
+    } else if fixed_gl {
         4usize
     } else if native_pbr {
         9usize
@@ -1320,7 +1326,9 @@ fn write_triangle_probe_state_with_flush(
     } else {
         0usize
     };
-    let surface_state_count = if fixed_gl {
+    let surface_state_count = if ps_storage_bound {
+        5usize
+    } else if fixed_gl {
         3usize
     } else if native_pbr {
         10usize
@@ -1333,7 +1341,7 @@ fn write_triangle_probe_state_with_flush(
     };
     let mut cursor = shader_layout.state_region_offset_bytes as usize;
     let binding_table_offset = cursor;
-    let ps_binding_table_offset = if native_sampled || fixed_gl {
+    let ps_binding_table_offset = if native_sampled || fixed_gl || ps_storage_bound {
         crate::intel::align_up(
             binding_table_offset
                 .checked_add(binding_table_entries * core::mem::size_of::<u32>())
@@ -1348,7 +1356,7 @@ fn write_triangle_probe_state_with_flush(
         ps_binding_table_offset
             .checked_add(
                 ps_binding_table_entries
-                    .max(if native_sampled || fixed_gl {
+                    .max(if native_sampled || fixed_gl || ps_storage_bound {
                         0
                     } else {
                         binding_table_entries
@@ -1539,6 +1547,22 @@ fn write_triangle_probe_state_with_flush(
             }
             let start = surface_state_offset / 4 + (binding_index + 1) * 16;
             write_triangle_raw_buffer_surface_state(&mut dwords[start..start + 16], binding)?;
+        }
+        if native.ps_storage_binding.byte_len != 0 {
+            let start = surface_state_offset / 4 + 4 * 16;
+            write_triangle_raw_buffer_surface_state(
+                &mut dwords[start..start + 16],
+                native.ps_storage_binding,
+            )?;
+            let ps_surface_indices = [0usize, 0usize, 4usize];
+            for (entry, surface_index) in ps_surface_indices.into_iter().enumerate() {
+                let entry_offset = surface_state_offset
+                    .checked_add(surface_index * 64)
+                    .and_then(|offset| offset.checked_sub(binding_table_entry_base_offset))
+                    .ok_or("probe-state-overflow")?;
+                dwords[ps_binding_table_offset / 4 + entry] =
+                    u32::try_from(entry_offset).map_err(|_| "probe-state-overflow")?;
+            }
         }
         if !CHURN_NATIVE_SURFACE_STATE_LOGGED.swap(true, Ordering::AcqRel) {
             let binding_table =
@@ -2772,6 +2796,7 @@ fn validate_triangle_native_draw_contract(
             || frame.gpu_addr == 0
             || frame.byte_len != 96
             || !atlas_valid
+            || native.ps_storage_binding != atlas
             || native.vertex_element_count != 0
             || native.vf_sgvs_dw1 != SHINGLE_FLOOR_VF_SGVS_VERTEX_ID
             || native.vf_sgvs_2_dw1 != 0
@@ -2997,6 +3022,10 @@ mod retained_native_matrix_draw_contract_tests {
                 enabled: false,
                 step_rate: 0,
             }),
+            ps_storage_binding: TriangleStorageBufferBinding {
+                gpu_addr: 0,
+                byte_len: 0,
+            },
         }
     }
 

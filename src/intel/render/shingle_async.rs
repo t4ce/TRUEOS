@@ -605,6 +605,10 @@ fn encode_shingle_async_slot(
                 vertex_element_count: 0,
                 vf_component_packing: [0x0000_000F, 0, 0, 0],
                 vf_instancing: instancing,
+                ps_storage_binding: TriangleStorageBufferBinding {
+                    gpu_addr: 0,
+                    byte_len: 0,
+                },
             }),
             sampled_texture: None,
             metallic_roughness_texture: None,

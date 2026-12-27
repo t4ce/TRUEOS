@@ -3576,6 +3576,10 @@ fn submit_resident_scene_geometry_batched(
                     vertex_element_count: 0,
                     vf_component_packing: [0x0000_0005, 0, 0, 0],
                     vf_instancing: instancing,
+                    ps_storage_binding: TriangleStorageBufferBinding {
+                        gpu_addr: atlas_gpu_addr,
+                        byte_len: atlas_byte_len,
+                    },
                 }),
                 sampled_texture: None,
                 metallic_roughness_texture: None,
@@ -3650,6 +3654,10 @@ fn submit_resident_scene_geometry_batched(
                     vertex_element_count: 0,
                     vf_component_packing: [0x0000_000F, 0, 0, 0],
                     vf_instancing: instancing,
+                    ps_storage_binding: TriangleStorageBufferBinding {
+                        gpu_addr: 0,
+                        byte_len: 0,
+                    },
                 }),
                 sampled_texture: None,
                 metallic_roughness_texture: None,
