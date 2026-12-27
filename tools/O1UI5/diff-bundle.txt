@@ -1,6 +1,6 @@
 # O1UI5 Shingle Floor V2 — integration diff bundle
 
-## TRUEOS kernel
+## TRUEOS kernel + o1ui5
 
 diff --git a/abi/portal-cabi-v2.sha256 b/abi/portal-cabi-v2.sha256
 index 314900089..5f5ab5f61 100644
@@ -9,6 +9,41 @@ index 314900089..5f5ab5f61 100644
 @@ -1 +1 @@
 -42c64466654ce6cbceeee153a36896fc1a8c032f1824141a676ba3850ce983fd
 +dbbff7327aa95c61091a402a2df721c7eb8e4d1e73c530222711fe37cf334bd0
+diff --git a/crates/o1ui5/src/pipe.rs b/crates/o1ui5/src/pipe.rs
+index 1be7a94ed..3d41bd11f 100644
+--- a/crates/o1ui5/src/pipe.rs
++++ b/crates/o1ui5/src/pipe.rs
+@@ -201,6 +201,7 @@ pub enum ShingleSubmitError {
+     InvalidSlabGeneration,
+     ReservedBits,
+     UnalignedSlabOffset,
++    UnalignedAtlasOffset,
+     SlabTooSmall,
+     ActiveExceedsCapacity,
+     NonFinitePushConstants,
+@@ -313,7 +314,7 @@ impl ShingleFloorSubmitV2 {
+             return Err(ShingleSubmitError::AtlasPageGeometry);
+         }
+         if self.atlas_byte_offset & 63 != 0 {
+-            return Err(ShingleSubmitError::UnalignedSlabOffset);
++            return Err(ShingleSubmitError::UnalignedAtlasOffset);
+         }
+         let needed_atlas = u64::from(self.push.atlas_page_width)
+             .checked_mul(u64::from(self.push.atlas_page_height))
+@@ -491,6 +492,13 @@ mod tests {
+             Ok(())
+         );
+ 
++        let mut misaligned = submit;
++        misaligned.atlas_byte_offset = 1;
++        assert_eq!(
++            misaligned.validate(SHINGLE_V2_WGSL_FNV1A64),
++            Err(ShingleSubmitError::UnalignedAtlasOffset)
++        );
++
+         let mut too_small = submit;
+         too_small.atlas_byte_length = 256 * 256;
+         assert_eq!(
 diff --git a/crates/trueos-vm/src/vmcall.rs b/crates/trueos-vm/src/vmcall.rs
 index ba8528258..4bec905e4 100644
 --- a/crates/trueos-vm/src/vmcall.rs
@@ -22,7 +57,7 @@ index ba8528258..4bec905e4 100644
  pub const OP_BP_VGPU_UI4_PREPARED_RASTER_BATCH_V1: u32 = 0x218;
  pub const OP_BP_VGPU_RETAINED_MESH_DESTROY: u32 = 0x14E;
 diff --git a/src/gpu/vgpu.rs b/src/gpu/vgpu.rs
-index acf1eb6ca..d21e2d312 100644
+index acf1eb6ca..0bf9e321d 100644
 --- a/src/gpu/vgpu.rs
 +++ b/src/gpu/vgpu.rs
 @@ -743,6 +743,9 @@ struct BufferRecord {
@@ -87,7 +122,7 @@ index acf1eb6ca..d21e2d312 100644
              }
              if device.pending_shingle_teardown
                  && !device_has_operation_leases(device)
-@@ -5861,6 +5877,65 @@ pub(crate) fn reconcile_shingle_completions() {
+@@ -5861,6 +5877,69 @@ pub(crate) fn reconcile_shingle_completions() {
      }
  }
  
@@ -123,37 +158,41 @@ index acf1eb6ca..d21e2d312 100644
 +        return Ok(());
 +    };
 +    let imported = crate::intel::render::import_resident_render_buffer(source_phys, record_bytes);
-+    let duplicate = {
++    let (duplicate, error) = {
 +        let mut broker = BROKER.lock();
-+        if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
-+            && let Ok(record) = lookup_buffer_mut(device, buffer_handle)
++        match lookup_device_mut(&mut broker, device_handle, principal)
++            .and_then(|device| lookup_buffer_mut(device, buffer_handle))
 +        {
-+            record.in_flight = record.in_flight.saturating_sub(1);
-+            match imported {
-+                Ok(imp) => {
-+                    if record.render_import.is_none() {
-+                        record.render_import = Some(imp);
-+                        None
-+                    } else {
-+                        Some(imp)
++            Ok(record) => {
++                record.in_flight = record.in_flight.saturating_sub(1);
++                match imported {
++                    Ok(imp) => {
++                        if record.render_import.is_none() {
++                            record.render_import = Some(imp);
++                            (None, None)
++                        } else {
++                            (Some(imp), None)
++                        }
 +                    }
++                    Err(_) => (None, Some(VgpuError::OutOfMemory)),
 +                }
-+                Err(_) => return Err(VgpuError::OutOfMemory),
 +            }
-+        } else {
-+            imported.ok()
++            Err(error) => (imported.ok(), Some(error)),
 +        }
 +    };
 +    if let Some(dup) = duplicate {
 +        let _ = crate::intel::render::release_resident_render_buffer(&dup);
 +    }
-+    Ok(())
++    match error {
++        Some(error) => Err(error),
++        None => Ok(()),
++    }
 +}
 +
  /// Dedicated owner-scoped O1UI5 hardware grant. The app owns geometry and
  /// frame state; the kernel validates one small descriptor and enqueues onto
  /// Render0's async 16-slot ring without blocking on GPU retirement.
-@@ -6142,6 +6217,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
+@@ -6142,6 +6221,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
              release_sequence: async_sub.release.sequence(),
              surface: surface_handle,
              slab_buffer,
@@ -161,7 +200,7 @@ index acf1eb6ca..d21e2d312 100644
              slab_generation: submit.slab_generation,
              pixel_completed: false,
          });
-@@ -6190,6 +6266,337 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
+@@ -6190,6 +6270,337 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
      })
  }
  
@@ -499,7 +538,7 @@ index acf1eb6ca..d21e2d312 100644
  fn copy_retained_static_vertices(
      device: &VirtualDevice,
      vertex_buffer: BufferHandle,
-@@ -10201,7 +10608,10 @@ fn device_has_pending_shingle_leases(device: &VirtualDevice) -> bool {
+@@ -10201,7 +10612,10 @@ fn device_has_pending_shingle_leases(device: &VirtualDevice) -> bool {
              .buffers
              .iter()
              .filter_map(|slot| slot.record.as_ref())
@@ -562,13 +601,237 @@ index cb6f5ad6c..5158ba4d3 100644
          OP_BP_VGPU_UI4_PREPARED_RASTER_BATCH_V1 => {
              let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
              let batch = request_payload(vm_id, req_len)
+diff --git a/src/intel/render/primary.rs b/src/intel/render/primary.rs
+index 1fa32693c..4db341069 100644
+--- a/src/intel/render/primary.rs
++++ b/src/intel/render/primary.rs
+@@ -241,6 +241,91 @@ fn resident_scene_shader_pipeline(
+     }
+ }
+ 
++#[derive(Copy, Clone, Debug, Eq, PartialEq)]
++pub(crate) enum ShingleFloorKind {
++    V1,
++    V2,
++}
++
++impl ShingleFloorKind {
++    pub(crate) const fn frame_push_len(self) -> usize {
++        match self {
++            Self::V1 => 80,
++            Self::V2 => 96,
++        }
++    }
++}
++
++fn shingle_floor_native_contract(
++    kind: ShingleFloorKind,
++    slab_gpu_addr: u64,
++    frame_gpu_addr: u64,
++    atlas_gpu_addr: u64,
++    atlas_byte_len: u32,
++    active_count: u32,
++) -> TriangleNativeDrawContract {
++    let mut instancing = [TriangleVfInstancingState {
++        element_index: 0,
++        enabled: false,
++        step_rate: 0,
++    }; 6];
++    for (index, state) in instancing.iter_mut().enumerate() {
++        state.element_index = index as u8;
++    }
++    let (operation, frame_byte_len, third_binding, ps_binding, vf_component_packing) = match kind {
++        ShingleFloorKind::V1 => (
++            TriangleNativeDrawOperation::ShingleFloor,
++            80u32,
++            TriangleStorageBufferBinding {
++                gpu_addr: 0,
++                byte_len: 0,
++            },
++            TriangleStorageBufferBinding {
++                gpu_addr: 0,
++                byte_len: 0,
++            },
++            [0x0000_000F, 0, 0, 0],
++        ),
++        ShingleFloorKind::V2 => (
++            TriangleNativeDrawOperation::ShingleFloorV2,
++            96u32,
++            TriangleStorageBufferBinding {
++                gpu_addr: atlas_gpu_addr,
++                byte_len: atlas_byte_len,
++            },
++            TriangleStorageBufferBinding {
++                gpu_addr: atlas_gpu_addr,
++                byte_len: atlas_byte_len,
++            },
++            [0x0000_0005, 0, 0, 0],
++        ),
++    };
++    TriangleNativeDrawContract {
++        operation,
++        hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
++        double_sided: true,
++        front_face_clockwise: false,
++        vs_storage_bindings: [
++            TriangleStorageBufferBinding {
++                gpu_addr: slab_gpu_addr,
++                byte_len: active_count.saturating_mul(64).max(64),
++            },
++            TriangleStorageBufferBinding {
++                gpu_addr: frame_gpu_addr,
++                byte_len: frame_byte_len,
++            },
++            third_binding,
++        ],
++        vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
++        vf_sgvs_2_dw1: 0,
++        vf_sgvs_2_dw2: 0,
++        vertex_element_count: 0,
++        vf_component_packing,
++        vf_instancing: instancing,
++        ps_storage_binding: ps_binding,
++    }
++}
++
+ #[cfg(test)]
+ mod resident_scene_shader_pipeline_tests {
+     use super::{
+@@ -3528,14 +3613,6 @@ fn submit_resident_scene_geometry_batched(
+             active_count,
+         } = scene_draw.fragment_contract
+         {
+-            let mut instancing = [TriangleVfInstancingState {
+-                element_index: 0,
+-                enabled: false,
+-                step_rate: 0,
+-            }; 6];
+-            for (index, state) in instancing.iter_mut().enumerate() {
+-                state.element_index = index as u8;
+-            }
+             TriangleDrawPrep {
+                 vue_capture: false,
+                 fixed_gl: None,
+@@ -3551,36 +3628,14 @@ fn submit_resident_scene_geometry_batched(
+                 vertex_gpu_addr: 0,
+                 index_buffer: None,
+                 indirect_args_gpu_addr: None,
+-                native: Some(TriangleNativeDrawContract {
+-                    operation: TriangleNativeDrawOperation::ShingleFloorV2,
+-                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+-                    double_sided: true,
+-                    front_face_clockwise: false,
+-                    vs_storage_bindings: [
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: slab_gpu_addr,
+-                            byte_len: active_count.saturating_mul(64).max(64),
+-                        },
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: frame_gpu_addr,
+-                            byte_len: 96,
+-                        },
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: atlas_gpu_addr,
+-                            byte_len: atlas_byte_len,
+-                        },
+-                    ],
+-                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
+-                    vf_sgvs_2_dw1: 0,
+-                    vf_sgvs_2_dw2: 0,
+-                    vertex_element_count: 0,
+-                    vf_component_packing: [0x0000_0005, 0, 0, 0],
+-                    vf_instancing: instancing,
+-                    ps_storage_binding: TriangleStorageBufferBinding {
+-                        gpu_addr: atlas_gpu_addr,
+-                        byte_len: atlas_byte_len,
+-                    },
+-                }),
++                native: Some(shingle_floor_native_contract(
++                    ShingleFloorKind::V2,
++                    slab_gpu_addr,
++                    frame_gpu_addr,
++                    atlas_gpu_addr,
++                    atlas_byte_len,
++                    active_count,
++                )),
+                 sampled_texture: None,
+                 metallic_roughness_texture: None,
+                 pbr_material: None,
+@@ -3600,14 +3655,6 @@ fn submit_resident_scene_geometry_batched(
+             active_count,
+         } = scene_draw.fragment_contract
+         {
+-            let mut instancing = [TriangleVfInstancingState {
+-                element_index: 0,
+-                enabled: false,
+-                step_rate: 0,
+-            }; 6];
+-            for (index, state) in instancing.iter_mut().enumerate() {
+-                state.element_index = index as u8;
+-            }
+             TriangleDrawPrep {
+                 vue_capture: false,
+                 fixed_gl: None,
+@@ -3623,42 +3670,14 @@ fn submit_resident_scene_geometry_batched(
+                 vertex_gpu_addr: 0,
+                 index_buffer: None,
+                 indirect_args_gpu_addr: None,
+-                native: Some(TriangleNativeDrawContract {
+-                    operation: TriangleNativeDrawOperation::ShingleFloor,
+-                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+-                    // O1UI5 authoring order is screen-space clockwise under
+-                    // the Y-flipped orthographic projection. Shingles have no
+-                    // exterior/interior distinction, so keep both windings.
+-                    double_sided: true,
+-                    front_face_clockwise: false,
+-                    vs_storage_bindings: [
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: slab_gpu_addr,
+-                            byte_len: active_count.saturating_mul(64).max(64),
+-                        },
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: frame_gpu_addr,
+-                            byte_len: 80,
+-                        },
+-                        TriangleStorageBufferBinding {
+-                            gpu_addr: 0,
+-                            byte_len: 0,
+-                        },
+-                    ],
+-                    // Zero VF inputs still carry @builtin(vertex_index): use
+-                    // Mesa's zero-count SGVS encoding (element 0, component
+-                    // 2, enable) on top of the constant-filled dummy element.
+-                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
+-                    vf_sgvs_2_dw1: 0,
+-                    vf_sgvs_2_dw2: 0,
+-                    vertex_element_count: 0,
+-                    vf_component_packing: [0x0000_000F, 0, 0, 0],
+-                    vf_instancing: instancing,
+-                    ps_storage_binding: TriangleStorageBufferBinding {
+-                        gpu_addr: 0,
+-                        byte_len: 0,
+-                    },
+-                }),
++                native: Some(shingle_floor_native_contract(
++                    ShingleFloorKind::V1,
++                    slab_gpu_addr,
++                    frame_gpu_addr,
++                    0,
++                    0,
++                    active_count,
++                )),
+                 sampled_texture: None,
+                 metallic_roughness_texture: None,
+                 pbr_material: None,
 diff --git a/src/intel/render/shingle_async.rs b/src/intel/render/shingle_async.rs
-index 93526287e..ef7493a6c 100644
+index 93526287e..6682fd0a9 100644
 --- a/src/intel/render/shingle_async.rs
 +++ b/src/intel/render/shingle_async.rs
-@@ -435,12 +435,18 @@ fn encode_shingle_async_slot(
+@@ -434,13 +434,20 @@ fn encode_shingle_async_slot(
+     warm: RenderWarmState,
      pool: ShingleAsyncPool,
      slot_idx: usize,
++    kind: ShingleFloorKind,
      slab_gpu_addr: u64,
 -    frame_push_bytes: &[u8; 80],
 +    frame_push_bytes: &[u8],
@@ -579,14 +842,14 @@ index 93526287e..ef7493a6c 100644
      destination: crate::intel::gpgpu::GpgpuRgba8Surface,
      render_target_gpu: u64,
  ) -> Result<(usize, usize), &'static str> {
-+    let frame_push_len = frame_push_bytes.len();
-+    if frame_push_len != 80 && frame_push_len != 96 {
++    let frame_push_len = kind.frame_push_len();
++    if frame_push_bytes.len() != frame_push_len {
 +        return Err("shingle-async-frame-len");
 +    }
      let target_w = u32::try_from(destination.width).map_err(|_| "shingle-async-width")?;
      let target_h = u32::try_from(destination.height).map_err(|_| "shingle-async-height")?;
      let rt_pitch = u32::try_from(destination.pitch_bytes).map_err(|_| "shingle-async-pitch")?;
-@@ -451,13 +457,13 @@ fn encode_shingle_async_slot(
+@@ -451,13 +458,13 @@ fn encode_shingle_async_slot(
              SURFACE_FORMAT_R8G8B8A8_UNORM
          };
  
@@ -604,91 +867,91 @@ index 93526287e..ef7493a6c 100644
  
      // Secondary 0: fullscreen clear using immutable CLEAR_TRIANGLE in pool header.
      let (clear_warm, clear_state_gpu) = pool.clear_state_warm(warm, slot_idx);
-@@ -560,10 +566,29 @@ fn encode_shingle_async_slot(
-             state.element_index = index as u8;
-         }
+@@ -551,19 +558,20 @@ fn encode_shingle_async_slot(
+ 
+     // Secondary 1: O1UI5 shingle draw (skipped when active_count == 0).
+     let draw_sec_gpu = if active_count > 0 {
+-        let mut instancing = [TriangleVfInstancingState {
+-            element_index: 0,
+-            enabled: false,
+-            step_rate: 0,
+-        }; 6];
+-        for (index, state) in instancing.iter_mut().enumerate() {
+-            state.element_index = index as u8;
+-        }
          let (draw_warm, draw_state_gpu) = pool.draw_state_warm(warm, slot_idx);
 -        let draw_contract = ResidentSceneFragmentContract::ShingleFloor {
 -            slab_gpu_addr,
 -            frame_gpu_addr: pool.frame_push_gpu(slot_idx),
 -            active_count,
-+        let v2 = frame_push_len == 96;
-+        let draw_contract = if v2 {
-+            ResidentSceneFragmentContract::ShingleFloorV2 {
++        let draw_contract = match kind {
++            ShingleFloorKind::V1 => ResidentSceneFragmentContract::ShingleFloor {
++                slab_gpu_addr,
++                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
++                active_count,
++            },
++            ShingleFloorKind::V2 => ResidentSceneFragmentContract::ShingleFloorV2 {
 +                slab_gpu_addr,
 +                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
 +                atlas_gpu_addr,
 +                atlas_byte_len,
 +                active_count,
-+            }
-+        } else {
-+            ResidentSceneFragmentContract::ShingleFloor {
-+                slab_gpu_addr,
-+                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
-+                active_count,
-+            }
-+        };
-+        let atlas_binding = TriangleStorageBufferBinding {
-+            gpu_addr: atlas_gpu_addr,
-+            byte_len: atlas_byte_len,
-+        };
-+        let zero_binding = TriangleStorageBufferBinding {
-+            gpu_addr: 0,
-+            byte_len: 0,
++            },
          };
          let draw = TriangleDrawPrep {
              vue_capture: false,
-@@ -581,7 +606,11 @@ fn encode_shingle_async_slot(
+@@ -580,36 +588,14 @@ fn encode_shingle_async_slot(
+             vertex_gpu_addr: 0,
              index_buffer: None,
              indirect_args_gpu_addr: None,
-             native: Some(TriangleNativeDrawContract {
+-            native: Some(TriangleNativeDrawContract {
 -                operation: TriangleNativeDrawOperation::ShingleFloor,
-+                operation: if v2 {
-+                    TriangleNativeDrawOperation::ShingleFloorV2
-+                } else {
-+                    TriangleNativeDrawOperation::ShingleFloor
-+                },
-                 hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
-                 double_sided: true,
-                 front_face_clockwise: false,
-@@ -592,23 +621,21 @@ fn encode_shingle_async_slot(
-                     },
-                     TriangleStorageBufferBinding {
-                         gpu_addr: pool.frame_push_gpu(slot_idx),
+-                hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+-                double_sided: true,
+-                front_face_clockwise: false,
+-                vs_storage_bindings: [
+-                    TriangleStorageBufferBinding {
+-                        gpu_addr: slab_gpu_addr,
+-                        byte_len: active_count.saturating_mul(64).max(64),
+-                    },
+-                    TriangleStorageBufferBinding {
+-                        gpu_addr: pool.frame_push_gpu(slot_idx),
 -                        byte_len: 80,
 -                    },
 -                    TriangleStorageBufferBinding {
 -                        gpu_addr: 0,
 -                        byte_len: 0,
-+                            byte_len: frame_push_len as u32,
-                     },
-+                        if v2 { atlas_binding } else { zero_binding },
-                 ],
-                 vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
-                 vf_sgvs_2_dw1: 0,
-                 vf_sgvs_2_dw2: 0,
-                 vertex_element_count: 0,
+-                    },
+-                ],
+-                vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
+-                vf_sgvs_2_dw1: 0,
+-                vf_sgvs_2_dw2: 0,
+-                vertex_element_count: 0,
 -                vf_component_packing: [0x0000_000F, 0, 0, 0],
-+                    vf_component_packing: if v2 {
-+                        [0x0000_0005, 0, 0, 0]
-+                    } else {
-+                        [0x0000_000F, 0, 0, 0]
-+                    },
-                 vf_instancing: instancing,
+-                vf_instancing: instancing,
 -                ps_storage_binding: TriangleStorageBufferBinding {
 -                    gpu_addr: 0,
 -                    byte_len: 0,
 -                },
-+                    ps_storage_binding: if v2 { atlas_binding } else { zero_binding },
-             }),
+-            }),
++            native: Some(shingle_floor_native_contract(
++                kind,
++                slab_gpu_addr,
++                pool.frame_push_gpu(slot_idx),
++                atlas_gpu_addr,
++                atlas_byte_len,
++                active_count,
++            )),
              sampled_texture: None,
              metallic_roughness_texture: None,
-@@ -950,13 +977,18 @@ fn poll_shingle_async_retire_only() {
+             pbr_material: None,
+@@ -950,13 +936,19 @@ fn poll_shingle_async_retire_only() {
      poll_shingle_wave_locked(&mut ring, dev, warm, pool, false);
  }
  
 -pub(crate) fn submit_shingle_floor_async(
 +fn submit_shingle_floor_async_inner(
++    kind: ShingleFloorKind,
      slab_gpu_addr: u64,
 -    frame_push_bytes: &[u8; 80],
 +    frame_push_bytes: &[u8],
@@ -698,14 +961,17 @@ index 93526287e..ef7493a6c 100644
      clear_rgba: [u8; 4],
      destination: crate::intel::gpgpu::GpgpuRgba8Surface,
  ) -> Result<ShingleAsyncSubmission, &'static str> {
-+    if frame_push_bytes.len() != 80 && frame_push_bytes.len() != 96 {
++    if frame_push_bytes.len() != kind.frame_push_len() {
 +        return Err("shingle-async-frame-len");
 +    }
      if SHINGLE_ASYNC_QUARANTINED.load(Ordering::Acquire) {
          return Err("render-quarantined");
      }
-@@ -1004,6 +1036,8 @@ pub(crate) fn submit_shingle_floor_async(
+@@ -1002,8 +994,11 @@ pub(crate) fn submit_shingle_floor_async(
+         warm,
+         pool,
          slot_idx,
++        kind,
          slab_gpu_addr,
          frame_push_bytes,
 +        atlas_gpu_addr,
@@ -713,7 +979,7 @@ index 93526287e..ef7493a6c 100644
          active_count,
          clear_rgba,
          destination,
-@@ -1061,6 +1095,44 @@ pub(crate) fn submit_shingle_floor_async(
+@@ -1061,6 +1056,46 @@ pub(crate) fn submit_shingle_floor_async(
      })
  }
  
@@ -725,6 +991,7 @@ index 93526287e..ef7493a6c 100644
 +    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
 +) -> Result<ShingleAsyncSubmission, &'static str> {
 +    submit_shingle_floor_async_inner(
++        ShingleFloorKind::V1,
 +        slab_gpu_addr,
 +        frame_push_bytes,
 +        0,
@@ -745,6 +1012,7 @@ index 93526287e..ef7493a6c 100644
 +    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
 +) -> Result<ShingleAsyncSubmission, &'static str> {
 +    submit_shingle_floor_async_inner(
++        ShingleFloorKind::V2,
 +        slab_gpu_addr,
 +        frame_push_bytes,
 +        atlas_gpu_addr,
@@ -997,7 +1265,7 @@ index adb1ba9..edbc978 100644
 ## TRUEOS-Blueprints OSM
 
 diff --git a/apps/osm/main.rs b/apps/osm/main.rs
-index 19a9483b..a96fc9c7 100644
+index 19a9483b..438db76f 100644
 --- a/apps/osm/main.rs
 +++ b/apps/osm/main.rs
 @@ -141,13 +141,18 @@ async fn run_ui() -> Result<()> {
@@ -1041,16 +1309,23 @@ index 19a9483b..a96fc9c7 100644
  
      trueos::logl::log_record(
          trueos::logl::level::IMPORTANT,
-@@ -230,7 +242,7 @@ async fn run_ui() -> Result<()> {
+@@ -230,7 +242,14 @@ async fn run_ui() -> Result<()> {
              {
                  let held = event.buttons_down & DRAG_BUTTONS != 0;
                  if held || event.buttons_released & DRAG_BUTTONS != 0 {
 -                    navigated |= map.pan(event.x as i32 - x, event.y as i32 - y);
-+                    navigated |= map.pan(event.x as i32 - x, y - event.y as i32);
++                    let middle_pan = event.buttons_down & POINTER_BUTTON_MIDDLE != 0
++                        || event.buttons_released & POINTER_BUTTON_MIDDLE != 0;
++                    let vertical = if middle_pan {
++                        y - event.y as i32
++                    } else {
++                        event.y as i32 - y
++                    };
++                    navigated |= map.pan(event.x as i32 - x, vertical);
                  }
                  drag = held.then_some((source, event.x as i32, event.y as i32));
              }
-@@ -309,8 +321,10 @@ async fn run_ui() -> Result<()> {
+@@ -309,8 +328,10 @@ async fn run_ui() -> Result<()> {
          loop {
              match loader.completions.try_recv() {
                  Ok(completion) => match completion.image {
@@ -1063,7 +1338,7 @@ index 19a9483b..a96fc9c7 100644
                              discarded += 1;
                          }
                      }
-@@ -334,6 +348,40 @@ async fn run_ui() -> Result<()> {
+@@ -334,6 +355,39 @@ async fn run_ui() -> Result<()> {
              }
          }
  
@@ -1086,8 +1361,7 @@ index 19a9483b..a96fc9c7 100644
 +                    match device.write_buffer(atlas, lease.byte_offset, &raw[..lease.byte_len]) {
 +                        Ok(written) if written == lease.byte_len => {
 +                            if !shingle.commit_tile_upload(key, lease) {
-+                                let _ = surface.discard();
-+                                return Err(anyhow::anyhow!("atlas page commit failed"));
++                                still_pending.push((key, tile));
 +                            }
 +                        }
 +                        Ok(_) | Err(_) => {
@@ -1104,7 +1378,7 @@ index 19a9483b..a96fc9c7 100644
          let generation = shingle.generation_index();
          let generation_bytes = ShingleMap::generation_byte_len();
          if let Some((offset, bytes)) = shingle.take_dirty_span() {
-@@ -360,7 +408,7 @@ async fn run_ui() -> Result<()> {
+@@ -360,7 +414,7 @@ async fn run_ui() -> Result<()> {
              }
          }
  
@@ -1113,7 +1387,7 @@ index 19a9483b..a96fc9c7 100644
          match device.write_buffer(slab, FRAME_OFFSET, submit.push.as_bytes()) {
              Ok(written) if written == FRAME_BYTES => {}
              Ok(_) => {
-@@ -372,7 +420,13 @@ async fn run_ui() -> Result<()> {
+@@ -372,7 +426,13 @@ async fn run_ui() -> Result<()> {
                  return Err(anyhow::anyhow!("frame upload: {code}"));
              }
          }
@@ -1128,7 +1402,7 @@ index 19a9483b..a96fc9c7 100644
              Ok(point) => point,
              Err(vgpu::ERR_BUSY) => {
                  vsys::sleep_ms(1);
-@@ -383,6 +437,7 @@ async fn run_ui() -> Result<()> {
+@@ -383,6 +443,7 @@ async fn run_ui() -> Result<()> {
              }
          };
          shingle.commit_submitted(point.value);
@@ -1137,7 +1411,7 @@ index 19a9483b..a96fc9c7 100644
          loop {
              match frame.publish(Damage::full(width, height)) {
 diff --git a/apps/osm/shingle_map.rs b/apps/osm/shingle_map.rs
-index 407eac92..302cc388 100644
+index 407eac92..f95e5ec2 100644
 --- a/apps/osm/shingle_map.rs
 +++ b/apps/osm/shingle_map.rs
 @@ -2,29 +2,44 @@
@@ -1209,7 +1483,7 @@ index 407eac92..302cc388 100644
      pub fn new(map: Map, width: u32, height: u32) -> Self {
          let mut state = Self {
              ring: SlabRing::new(),
-+            atlas: PageAtlas::<ATLAS_PAGES>::new_256(),
++            atlas: PageAtlas::<ATLAS_PAGES>::new(ATLAS_PAGE_EDGE, ATLAS_PAGE_EDGE),
              width,
              height,
              visible: 0,

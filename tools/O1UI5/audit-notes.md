@@ -108,3 +108,17 @@ what the code does per call.
   an error and releases the import.
 - Rename the atlas alignment error and deduplicate the OSM page-edge constant.
 - Decide explicitly whether vertical pan inversion is middle-button only.
+
+## Status after cleanup
+
+- Shared `ShingleFloorKind` and `shingle_floor_native_contract` are wired into
+  both the sync and async paths.
+- The async encoder now takes the explicit kind instead of the 96-byte magic
+  length.
+- `ensure_shingle_render_import` now returns an error and releases the import
+  if the post-import BROKER lookup fails.
+- `UnalignedAtlasOffset` was added; the OSM page-edge constant is no longer
+  duplicated.
+- OSM vertical pan inversion is now middle-button only; primary drag keeps the
+  original vertical direction.
+- OSM atlas commit failure no longer exits the app; the tile is retried.

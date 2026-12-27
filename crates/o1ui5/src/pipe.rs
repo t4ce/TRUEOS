@@ -201,6 +201,7 @@ pub enum ShingleSubmitError {
     InvalidSlabGeneration,
     ReservedBits,
     UnalignedSlabOffset,
+    UnalignedAtlasOffset,
     SlabTooSmall,
     ActiveExceedsCapacity,
     NonFinitePushConstants,
@@ -313,7 +314,7 @@ impl ShingleFloorSubmitV2 {
             return Err(ShingleSubmitError::AtlasPageGeometry);
         }
         if self.atlas_byte_offset & 63 != 0 {
-            return Err(ShingleSubmitError::UnalignedSlabOffset);
+            return Err(ShingleSubmitError::UnalignedAtlasOffset);
         }
         let needed_atlas = u64::from(self.push.atlas_page_width)
             .checked_mul(u64::from(self.push.atlas_page_height))
@@ -489,6 +490,13 @@ mod tests {
         assert_eq!(
             submit.validate(SHINGLE_V2_WGSL_FNV1A64),
             Ok(())
+        );
+
+        let mut misaligned = submit;
+        misaligned.atlas_byte_offset = 1;
+        assert_eq!(
+            misaligned.validate(SHINGLE_V2_WGSL_FNV1A64),
+            Err(ShingleSubmitError::UnalignedAtlasOffset)
         );
 
         let mut too_small = submit;

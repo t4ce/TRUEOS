@@ -241,6 +241,91 @@ fn resident_scene_shader_pipeline(
     }
 }
 
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(crate) enum ShingleFloorKind {
+    V1,
+    V2,
+}
+
+impl ShingleFloorKind {
+    pub(crate) const fn frame_push_len(self) -> usize {
+        match self {
+            Self::V1 => 80,
+            Self::V2 => 96,
+        }
+    }
+}
+
+fn shingle_floor_native_contract(
+    kind: ShingleFloorKind,
+    slab_gpu_addr: u64,
+    frame_gpu_addr: u64,
+    atlas_gpu_addr: u64,
+    atlas_byte_len: u32,
+    active_count: u32,
+) -> TriangleNativeDrawContract {
+    let mut instancing = [TriangleVfInstancingState {
+        element_index: 0,
+        enabled: false,
+        step_rate: 0,
+    }; 6];
+    for (index, state) in instancing.iter_mut().enumerate() {
+        state.element_index = index as u8;
+    }
+    let (operation, frame_byte_len, third_binding, ps_binding, vf_component_packing) = match kind {
+        ShingleFloorKind::V1 => (
+            TriangleNativeDrawOperation::ShingleFloor,
+            80u32,
+            TriangleStorageBufferBinding {
+                gpu_addr: 0,
+                byte_len: 0,
+            },
+            TriangleStorageBufferBinding {
+                gpu_addr: 0,
+                byte_len: 0,
+            },
+            [0x0000_000F, 0, 0, 0],
+        ),
+        ShingleFloorKind::V2 => (
+            TriangleNativeDrawOperation::ShingleFloorV2,
+            96u32,
+            TriangleStorageBufferBinding {
+                gpu_addr: atlas_gpu_addr,
+                byte_len: atlas_byte_len,
+            },
+            TriangleStorageBufferBinding {
+                gpu_addr: atlas_gpu_addr,
+                byte_len: atlas_byte_len,
+            },
+            [0x0000_0005, 0, 0, 0],
+        ),
+    };
+    TriangleNativeDrawContract {
+        operation,
+        hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+        double_sided: true,
+        front_face_clockwise: false,
+        vs_storage_bindings: [
+            TriangleStorageBufferBinding {
+                gpu_addr: slab_gpu_addr,
+                byte_len: active_count.saturating_mul(64).max(64),
+            },
+            TriangleStorageBufferBinding {
+                gpu_addr: frame_gpu_addr,
+                byte_len: frame_byte_len,
+            },
+            third_binding,
+        ],
+        vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
+        vf_sgvs_2_dw1: 0,
+        vf_sgvs_2_dw2: 0,
+        vertex_element_count: 0,
+        vf_component_packing,
+        vf_instancing: instancing,
+        ps_storage_binding: ps_binding,
+    }
+}
+
 #[cfg(test)]
 mod resident_scene_shader_pipeline_tests {
     use super::{
@@ -3528,14 +3613,6 @@ fn submit_resident_scene_geometry_batched(
             active_count,
         } = scene_draw.fragment_contract
         {
-            let mut instancing = [TriangleVfInstancingState {
-                element_index: 0,
-                enabled: false,
-                step_rate: 0,
-            }; 6];
-            for (index, state) in instancing.iter_mut().enumerate() {
-                state.element_index = index as u8;
-            }
             TriangleDrawPrep {
                 vue_capture: false,
                 fixed_gl: None,
@@ -3551,36 +3628,14 @@ fn submit_resident_scene_geometry_batched(
                 vertex_gpu_addr: 0,
                 index_buffer: None,
                 indirect_args_gpu_addr: None,
-                native: Some(TriangleNativeDrawContract {
-                    operation: TriangleNativeDrawOperation::ShingleFloorV2,
-                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
-                    double_sided: true,
-                    front_face_clockwise: false,
-                    vs_storage_bindings: [
-                        TriangleStorageBufferBinding {
-                            gpu_addr: slab_gpu_addr,
-                            byte_len: active_count.saturating_mul(64).max(64),
-                        },
-                        TriangleStorageBufferBinding {
-                            gpu_addr: frame_gpu_addr,
-                            byte_len: 96,
-                        },
-                        TriangleStorageBufferBinding {
-                            gpu_addr: atlas_gpu_addr,
-                            byte_len: atlas_byte_len,
-                        },
-                    ],
-                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
-                    vf_sgvs_2_dw1: 0,
-                    vf_sgvs_2_dw2: 0,
-                    vertex_element_count: 0,
-                    vf_component_packing: [0x0000_0005, 0, 0, 0],
-                    vf_instancing: instancing,
-                    ps_storage_binding: TriangleStorageBufferBinding {
-                        gpu_addr: atlas_gpu_addr,
-                        byte_len: atlas_byte_len,
-                    },
-                }),
+                native: Some(shingle_floor_native_contract(
+                    ShingleFloorKind::V2,
+                    slab_gpu_addr,
+                    frame_gpu_addr,
+                    atlas_gpu_addr,
+                    atlas_byte_len,
+                    active_count,
+                )),
                 sampled_texture: None,
                 metallic_roughness_texture: None,
                 pbr_material: None,
@@ -3600,14 +3655,6 @@ fn submit_resident_scene_geometry_batched(
             active_count,
         } = scene_draw.fragment_contract
         {
-            let mut instancing = [TriangleVfInstancingState {
-                element_index: 0,
-                enabled: false,
-                step_rate: 0,
-            }; 6];
-            for (index, state) in instancing.iter_mut().enumerate() {
-                state.element_index = index as u8;
-            }
             TriangleDrawPrep {
                 vue_capture: false,
                 fixed_gl: None,
@@ -3623,42 +3670,14 @@ fn submit_resident_scene_geometry_batched(
                 vertex_gpu_addr: 0,
                 index_buffer: None,
                 indirect_args_gpu_addr: None,
-                native: Some(TriangleNativeDrawContract {
-                    operation: TriangleNativeDrawOperation::ShingleFloor,
-                    hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
-                    // O1UI5 authoring order is screen-space clockwise under
-                    // the Y-flipped orthographic projection. Shingles have no
-                    // exterior/interior distinction, so keep both windings.
-                    double_sided: true,
-                    front_face_clockwise: false,
-                    vs_storage_bindings: [
-                        TriangleStorageBufferBinding {
-                            gpu_addr: slab_gpu_addr,
-                            byte_len: active_count.saturating_mul(64).max(64),
-                        },
-                        TriangleStorageBufferBinding {
-                            gpu_addr: frame_gpu_addr,
-                            byte_len: 80,
-                        },
-                        TriangleStorageBufferBinding {
-                            gpu_addr: 0,
-                            byte_len: 0,
-                        },
-                    ],
-                    // Zero VF inputs still carry @builtin(vertex_index): use
-                    // Mesa's zero-count SGVS encoding (element 0, component
-                    // 2, enable) on top of the constant-filled dummy element.
-                    vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
-                    vf_sgvs_2_dw1: 0,
-                    vf_sgvs_2_dw2: 0,
-                    vertex_element_count: 0,
-                    vf_component_packing: [0x0000_000F, 0, 0, 0],
-                    vf_instancing: instancing,
-                    ps_storage_binding: TriangleStorageBufferBinding {
-                        gpu_addr: 0,
-                        byte_len: 0,
-                    },
-                }),
+                native: Some(shingle_floor_native_contract(
+                    ShingleFloorKind::V1,
+                    slab_gpu_addr,
+                    frame_gpu_addr,
+                    0,
+                    0,
+                    active_count,
+                )),
                 sampled_texture: None,
                 metallic_roughness_texture: None,
                 pbr_material: None,

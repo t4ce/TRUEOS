@@ -5909,31 +5909,35 @@ fn ensure_shingle_render_import(
         return Ok(());
     };
     let imported = crate::intel::render::import_resident_render_buffer(source_phys, record_bytes);
-    let duplicate = {
+    let (duplicate, error) = {
         let mut broker = BROKER.lock();
-        if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
-            && let Ok(record) = lookup_buffer_mut(device, buffer_handle)
+        match lookup_device_mut(&mut broker, device_handle, principal)
+            .and_then(|device| lookup_buffer_mut(device, buffer_handle))
         {
-            record.in_flight = record.in_flight.saturating_sub(1);
-            match imported {
-                Ok(imp) => {
-                    if record.render_import.is_none() {
-                        record.render_import = Some(imp);
-                        None
-                    } else {
-                        Some(imp)
+            Ok(record) => {
+                record.in_flight = record.in_flight.saturating_sub(1);
+                match imported {
+                    Ok(imp) => {
+                        if record.render_import.is_none() {
+                            record.render_import = Some(imp);
+                            (None, None)
+                        } else {
+                            (Some(imp), None)
+                        }
                     }
+                    Err(_) => (None, Some(VgpuError::OutOfMemory)),
                 }
-                Err(_) => return Err(VgpuError::OutOfMemory),
             }
-        } else {
-            imported.ok()
+            Err(error) => (imported.ok(), Some(error)),
         }
     };
     if let Some(dup) = duplicate {
         let _ = crate::intel::render::release_resident_render_buffer(&dup);
     }
-    Ok(())
+    match error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// Dedicated owner-scoped O1UI5 hardware grant. The app owns geometry and
