@@ -743,6 +743,9 @@ struct BufferRecord {
     shingle_gen_timeline: [u64; 2],
     /// Byte length of each shingle generation when tracked by async submits.
     shingle_gen_bytes: usize,
+    /// Render0 async atlas timeline point for an optional V2 atlas buffer
+    /// (0 = idle). Cleared only after the owning wave fully retires.
+    shingle_atlas_timeline: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -1157,6 +1160,8 @@ struct PendingShingleSubmission {
     release_sequence: u64,
     surface: SurfaceHandle,
     slab_buffer: BufferHandle,
+    /// Optional V2 linear RGBA8 atlas retained until the owning wave retires.
+    atlas_buffer: Option<BufferHandle>,
     slab_generation: u8,
     /// True once `render_timeline <= pixel_retired` has already advanced the
     /// queue timeline and cleared the slab generation reuse gate. Surface
@@ -1822,6 +1827,7 @@ pub(crate) fn create_buffer(
             render_import: None,
             shingle_gen_timeline: [0; 2],
             shingle_gen_bytes: 0,
+            shingle_atlas_timeline: 0,
         },
     ))
 }
@@ -1969,6 +1975,7 @@ pub(crate) fn create_vvideo_mem(
             render_import: None,
             shingle_gen_timeline: [0; 2],
             shingle_gen_bytes: 0,
+            shingle_atlas_timeline: 0,
         },
     ))
 }
@@ -2577,9 +2584,12 @@ pub(crate) fn destroy_buffer(
             .iter()
             .filter_map(|slot| slot.record.as_ref())
             .flat_map(|queue| queue.shingle_pending.iter())
-            .any(|pending| pending.slab_buffer == buffer_handle);
+            .any(|pending| {
+                pending.slab_buffer == buffer_handle || pending.atlas_buffer == Some(buffer_handle)
+            });
         if record.in_flight != 0
             || record.shingle_gen_timeline.iter().any(|&t| t != 0)
+            || record.shingle_atlas_timeline != 0
             || queued_ref
         {
             return Err(VgpuError::Busy);
@@ -5827,6 +5837,12 @@ pub(crate) fn reconcile_shingle_completions() {
                     let removed = surface_slot.record.take().expect("checked surface");
                     device.memory_used = device.memory_used.saturating_sub(removed.bytes);
                 }
+                if let Some(atlas_buffer) = done.atlas_buffer
+                    && let Ok(record) = lookup_buffer_mut(device, atlas_buffer)
+                    && record.shingle_atlas_timeline <= wave_retired
+                {
+                    record.shingle_atlas_timeline = 0;
+                }
             }
             if device.pending_shingle_teardown
                 && !device_has_operation_leases(device)
@@ -5859,6 +5875,65 @@ pub(crate) fn reconcile_shingle_completions() {
             }
         }
     }
+}
+
+/// Import a dedicated shingle-slab or atlas DMA buffer into Render0's PPGTT.
+/// The import is idempotent and never unmaped while a shingle queue lease can
+/// still reference the returned GPUVA.
+fn ensure_shingle_render_import(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    buffer_handle: BufferHandle,
+    required_usage: u32,
+) -> Result<(), VgpuError> {
+    let need_import = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        let record = lookup_buffer_mut(device, buffer_handle)?;
+        if record.usage & required_usage != required_usage {
+            return Err(VgpuError::PermissionDenied);
+        }
+        if record.render_import.is_none() {
+            let BufferBacking::Dma { phys: source_phys, .. } = &record.backing else {
+                return Err(VgpuError::Unsupported);
+            };
+            let source_phys = *source_phys;
+            let record_bytes = record.bytes;
+            record.in_flight = record.in_flight.saturating_add(1);
+            Some((source_phys, record_bytes))
+        } else {
+            None
+        }
+    };
+    let Some((source_phys, record_bytes)) = need_import else {
+        return Ok(());
+    };
+    let imported = crate::intel::render::import_resident_render_buffer(source_phys, record_bytes);
+    let duplicate = {
+        let mut broker = BROKER.lock();
+        if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal)
+            && let Ok(record) = lookup_buffer_mut(device, buffer_handle)
+        {
+            record.in_flight = record.in_flight.saturating_sub(1);
+            match imported {
+                Ok(imp) => {
+                    if record.render_import.is_none() {
+                        record.render_import = Some(imp);
+                        None
+                    } else {
+                        Some(imp)
+                    }
+                }
+                Err(_) => return Err(VgpuError::OutOfMemory),
+            }
+        } else {
+            imported.ok()
+        }
+    };
+    if let Some(dup) = duplicate {
+        let _ = crate::intel::render::release_resident_render_buffer(&dup);
+    }
+    Ok(())
 }
 
 /// Dedicated owner-scoped O1UI5 hardware grant. The app owns geometry and
@@ -6142,6 +6217,7 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
             release_sequence: async_sub.release.sequence(),
             surface: surface_handle,
             slab_buffer,
+            atlas_buffer: None,
             slab_generation: submit.slab_generation,
             pixel_completed: false,
         });
@@ -6168,6 +6244,337 @@ pub(crate) fn submit_ui4_shingle_floor_v1(
         submit.capacity,
         submit.active_count.saturating_mul(6),
         slab_buffer.raw(),
+        width,
+        height,
+        point.value,
+        async_sub.timeline,
+        async_sub.release.sequence(),
+        async_sub.queue_depth,
+        enqueue_us,
+    );
+    Ok(Ui4SurfaceIndexedCompletion {
+        window_id,
+        surface: SurfaceInfo {
+            handle: surface_handle,
+            bytes,
+            width,
+            height,
+            pitch,
+        },
+        release: async_sub.release,
+        point,
+    })
+}
+
+/// Owner-scoped O1UI5 V2 hardware grant with an optional linear RGBA8 page
+/// atlas. The kernel validates the same slab contract as V1 plus the atlas
+/// buffer bounds, imports both buffers into Render0, and enqueues onto the
+/// same async 16-slot ring.
+pub(crate) fn submit_ui4_shingle_floor_v2(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    queue_handle: QueueHandle,
+    surface_handle: SurfaceHandle,
+    slab_buffer: BufferHandle,
+    atlas_buffer: Option<BufferHandle>,
+    submit: o1ui5::ShingleFloorSubmitV2,
+) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
+    let enqueue_started = crate::chronos::monotonic_nanos();
+    submit
+        .validate(o1ui5::SHINGLE_V2_WGSL_FNV1A64)
+        .map_err(|_| VgpuError::Unsupported)?;
+    let slab_len = usize::try_from(submit.slab_byte_length).map_err(|_| VgpuError::Unsupported)?;
+    let frame_offset = slab_len.checked_mul(2).ok_or(VgpuError::Unsupported)?;
+    let required = frame_offset
+        .checked_add(core::mem::size_of::<o1ui5::FramePushV2>())
+        .ok_or(VgpuError::Unsupported)?;
+    let expected_slab_offset = usize::from(submit.slab_generation)
+        .checked_mul(slab_len)
+        .ok_or(VgpuError::Unsupported)?;
+    if submit.slab_byte_offset != expected_slab_offset as u64
+        || submit.slab_byte_offset as usize > frame_offset
+    {
+        return Err(VgpuError::Unsupported);
+    }
+    let mut frame_push_bytes = [0u8; 96];
+    frame_push_bytes.copy_from_slice(submit.push.as_bytes());
+    let slab_gen = usize::from(submit.slab_generation);
+
+    let has_atlas = submit.push.atlas_page_count != 0;
+    let atlas_buffer = if has_atlas {
+        Some(atlas_buffer.ok_or(VgpuError::Unsupported)?)
+    } else {
+        if atlas_buffer.is_some() {
+            return Err(VgpuError::Unsupported);
+        }
+        None
+    };
+    let atlas_byte_offset =
+        usize::try_from(submit.atlas_byte_offset).map_err(|_| VgpuError::Unsupported)?;
+    let atlas_byte_length =
+        usize::try_from(submit.atlas_byte_length).map_err(|_| VgpuError::Unsupported)?;
+    let atlas_byte_len =
+        u32::try_from(atlas_byte_length).map_err(|_| VgpuError::Unsupported)?;
+
+    reconcile_shingle_completions();
+
+    ensure_shingle_render_import(
+        principal,
+        device_handle,
+        slab_buffer,
+        BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE,
+    )?;
+    if let Some(atlas_buffer) = atlas_buffer {
+        ensure_shingle_render_import(
+            principal,
+            device_handle,
+            atlas_buffer,
+            BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE,
+        )?;
+    }
+
+    let retired = crate::intel::render::shingle_async_completed_timeline();
+    let (
+        window_id,
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+        slab_gpu,
+        atlas_gpu,
+    ) = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        let prepared = (|| -> Result<_, VgpuError> {
+            ensure_live(device)?;
+            if !device.capabilities.contains(Capabilities::RENDER)
+                || !device.capabilities.contains(Capabilities::PRESENT)
+                || device.picasso_setup_in_flight
+                || device.voxy_stream_in_flight
+            {
+                return Err(VgpuError::Busy);
+            }
+            {
+                let queue = lookup_queue_mut(device, queue_handle)?;
+                if queue.class != QueueClass::Render
+                    || queue.in_flight != 0
+                    || queue.shingle_pending.len() >= MAX_SHINGLE_QUEUE_INFLIGHT
+                {
+                    return Err(VgpuError::Busy);
+                }
+            }
+            let surface_epoch = device.epoch;
+            let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
+                let surface = lookup_surface_mut(device, surface_handle)?;
+                if surface.epoch != surface_epoch || surface.in_flight != 1 {
+                    return Err(VgpuError::Busy);
+                }
+                surface.in_flight = 2;
+                (
+                    surface.window_id,
+                    surface.phys,
+                    surface.producer_gpu,
+                    surface.bytes,
+                    surface.width,
+                    surface.height,
+                    surface.pitch,
+                )
+            };
+
+            let required_usage = BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE;
+            let record = lookup_buffer_mut(device, slab_buffer)?;
+            if record.usage & required_usage != required_usage
+                || record.epoch != surface_epoch
+                || record.in_flight != 0
+                || record.requested_bytes < required
+            {
+                return Err(VgpuError::PermissionDenied);
+            }
+            if record.shingle_gen_timeline[slab_gen] > retired {
+                return Err(VgpuError::Busy);
+            }
+            let BufferBacking::Dma { virt, .. } = &record.backing else {
+                return Err(VgpuError::Unsupported);
+            };
+            crate::intel::dma_flush(unsafe { virt.add(frame_offset) }, 96);
+            let frame_bytes =
+                unsafe { core::slice::from_raw_parts(virt.add(frame_offset), 96) };
+            if frame_bytes != &frame_push_bytes {
+                return Err(VgpuError::Unsupported);
+            }
+            let base = record
+                .render_import
+                .as_ref()
+                .ok_or(VgpuError::OutOfMemory)?
+                .gpu_base();
+            let slab_gpu = base
+                .checked_add(submit.slab_byte_offset)
+                .ok_or(VgpuError::Unsupported)?;
+
+            let atlas_gpu = if let Some(atlas_buffer) = atlas_buffer {
+                let atlas_record = lookup_buffer(device, atlas_buffer)?;
+                if atlas_record.usage & required_usage != required_usage
+                    || atlas_record.epoch != surface_epoch
+                    || atlas_record.in_flight != 0
+                {
+                    return Err(VgpuError::PermissionDenied);
+                }
+                let atlas_end = atlas_byte_offset
+                    .checked_add(atlas_byte_length)
+                    .ok_or(VgpuError::Unsupported)?;
+                if atlas_record.requested_bytes < atlas_end {
+                    return Err(VgpuError::PermissionDenied);
+                }
+                let atlas_base = atlas_record
+                    .render_import
+                    .as_ref()
+                    .ok_or(VgpuError::OutOfMemory)?
+                    .gpu_base();
+                atlas_base
+                    .checked_add(submit.atlas_byte_offset)
+                    .ok_or(VgpuError::Unsupported)?
+            } else {
+                0
+            };
+            Ok((
+                window_id, phys, producer_gpu, bytes, width, height, pitch, slab_gpu, atlas_gpu,
+            ))
+        })();
+        if prepared.is_err() {
+            rollback_shingle_device_leases(device, queue_handle, surface_handle, slab_buffer);
+        }
+        prepared
+    }?;
+
+    let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+    )
+    .ok_or_else(|| {
+        rollback_shingle_submission_lease(
+            principal,
+            device_handle,
+            queue_handle,
+            surface_handle,
+            slab_buffer,
+        );
+        VgpuError::Unsupported
+    })?;
+
+    let async_sub = match crate::intel::render::submit_shingle_floor_async_v2(
+        slab_gpu,
+        &frame_push_bytes,
+        atlas_gpu,
+        atlas_byte_len,
+        submit.active_count,
+        [10, 11, 14, 255],
+        destination,
+    ) {
+        Ok(sub) => sub,
+        Err("render-busy" | "render-storage-busy") => {
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Busy);
+        }
+        Err("render-quarantined") => {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                device.lost = true;
+                if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
+                    queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+                }
+                if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+                    surface.in_flight = 3;
+                }
+            }
+            return Err(VgpuError::DeviceLost);
+        }
+        Err(reason) => {
+            let enqueue_us =
+                crate::chronos::monotonic_nanos().saturating_sub(enqueue_started) / 1_000;
+            crate::log_error!(target: "vgpu";
+                "vgpu: shingle floor v2 rejected stage=async-enqueue error={} expected_draws=1 completed_draws=0 enqueue_us={} target_phys=0x{:X} target_bytes=0x{:X} action=lease-rollback-no-gpu-submission\n",
+                reason,
+                enqueue_us,
+                phys,
+                bytes,
+            );
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Unsupported);
+        }
+    };
+
+    let point = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        if let Ok(record) = lookup_buffer_mut(device, slab_buffer) {
+            record.shingle_gen_bytes = slab_len;
+            record.shingle_gen_timeline[slab_gen] = async_sub.timeline;
+        }
+        if let Some(atlas_buffer) = atlas_buffer
+            && let Ok(record) = lookup_buffer_mut(device, atlas_buffer)
+        {
+            record.shingle_atlas_timeline = record.shingle_atlas_timeline.max(async_sub.timeline);
+        }
+        if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+            surface.shingle_retire_timeline = async_sub.timeline;
+        }
+        let queue = lookup_queue_mut(device, queue_handle)?;
+        queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
+        let queue_timeline = queue.timeline.submitted;
+        queue.shingle_pending.push(PendingShingleSubmission {
+            queue_timeline,
+            render_timeline: async_sub.timeline,
+            release_sequence: async_sub.release.sequence(),
+            surface: surface_handle,
+            slab_buffer,
+            atlas_buffer,
+            slab_generation: submit.slab_generation,
+            pixel_completed: false,
+        });
+        PENDING_SHINGLE_BROKER_COUNT.fetch_add(1, Ordering::AcqRel);
+        TimelinePoint {
+            queue: queue_handle,
+            value: queue_timeline,
+            physical_serial: async_sub.release.sequence(),
+            physical_publish_sequence: async_sub.release.sequence(),
+        }
+    };
+    let enqueue_us = crate::chronos::monotonic_nanos().saturating_sub(enqueue_started) / 1_000;
+    crate::log_rate_limited!(
+        target: "vgpu";
+        level: crate::log_os::LogLevel::Info;
+        first: 8;
+        every: 60;
+        "vgpu: shingle floor v2 enqueued principal={:?} owner=Blueprint pkg=fnv1a64:{:016X} gen={} phys=0x{:X} active={}/{} verts={} inst=1 draws=1 buffer={} atlas={} atlas_bytes={} target={}x{} timeline={} render_timeline={} render_release={} qdepth={} enqueue_us={} path=o1ui5-shingle-floor-v2->async-render0->ui4\n",
+        principal,
+        o1ui5::SHINGLE_V2_WGSL_FNV1A64,
+        submit.slab_generation,
+        slab_gpu,
+        submit.active_count,
+        submit.capacity,
+        submit.active_count.saturating_mul(6),
+        slab_buffer.raw(),
+        atlas_buffer.map_or(0, |buffer| buffer.raw()),
+        atlas_byte_len,
         width,
         height,
         point.value,
@@ -10201,7 +10608,10 @@ fn device_has_pending_shingle_leases(device: &VirtualDevice) -> bool {
             .buffers
             .iter()
             .filter_map(|slot| slot.record.as_ref())
-            .any(|record| record.shingle_gen_timeline.iter().any(|&t| t != 0))
+            .any(|record| {
+                record.shingle_gen_timeline.iter().any(|&t| t != 0)
+                    || record.shingle_atlas_timeline != 0
+            })
 }
 
 fn device_has_only_pending_shingle_leases(device: &VirtualDevice) -> bool {

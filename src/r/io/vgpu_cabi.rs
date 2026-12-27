@@ -1145,6 +1145,60 @@ pub(crate) fn broker_ui4_shingle_floor_submit_v1(
     })
 }
 
+pub(crate) fn broker_ui4_shingle_floor_submit_v2(
+    principal: Principal,
+    device: u64,
+    queue: u64,
+    request: v::vgpu::ShingleFloorSubmitRequestV2,
+) -> Result<v::vgpu::TimelinePoint, i32> {
+    let owner = ui4_owner(principal)?;
+    let atlas_buffer = if request.atlas_buffer == 0 {
+        None
+    } else {
+        Some(BufferHandle::from_raw(request.atlas_buffer))
+    };
+    let completed = vgpu::submit_ui4_shingle_floor_v2(
+        principal,
+        DeviceHandle::from_raw(device),
+        QueueHandle::from_raw(queue),
+        SurfaceHandle::from_raw(request.surface),
+        BufferHandle::from_raw(request.slab_buffer),
+        atlas_buffer,
+        o1ui5::ShingleFloorSubmitV2 {
+            shader_package_digest: request.shader_package_digest,
+            slab_generation: request.slab_generation,
+            reserved: request.reserved,
+            slab_byte_offset: request.slab_byte_offset,
+            slab_byte_length: request.slab_byte_length,
+            active_count: request.active_count,
+            capacity: request.capacity,
+            atlas_byte_offset: request.atlas_byte_offset,
+            atlas_byte_length: request.atlas_byte_length,
+            push: o1ui5::FramePushV2 {
+                view_proj: request.view_proj,
+                viewport: request.viewport,
+                time_sec: request.time_sec,
+                shingle_count: request.push_shingle_count,
+                atlas_page_width: request.atlas_page_width,
+                atlas_page_height: request.atlas_page_height,
+                atlas_page_count: request.atlas_page_count,
+                atlas_flags: request.atlas_flags,
+            },
+        },
+    )
+    .map_err(|error| error.errno())?;
+    crate::ui4::blueprint_ui4::complete_vgpu_resident_surface_submission(
+        owner,
+        completed.window_id,
+        completed.surface.handle.raw(),
+        completed.release,
+    )?;
+    Ok(v::vgpu::TimelinePoint {
+        value: completed.point.value,
+        physical_serial: completed.point.physical_serial,
+    })
+}
+
 /// Private producer allocation, exact retirement, then tightly packed RGBA8
 /// readback. The imported surface has no compositor window.
 fn render_offscreen_rgba8(
@@ -2132,6 +2186,42 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_shingle_floor_submit_v1(
         )
     } else {
         broker_ui4_shingle_floor_submit_v1(direct_principal(), device, queue, request)
+    };
+    match result {
+        Ok(point) => {
+            unsafe { out_point.write(point) };
+            0
+        }
+        Err(rc) => rc,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_shingle_floor_submit_v2(
+    device: u64,
+    queue: u64,
+    request: *const v::vgpu::ShingleFloorSubmitRequestV2,
+    out_point: *mut v::vgpu::TimelinePoint,
+) -> i32 {
+    if request.is_null() || out_point.is_null() {
+        return -14;
+    }
+    let request = unsafe { request.read() };
+    let payload = unsafe {
+        core::slice::from_raw_parts(
+            (&request as *const v::vgpu::ShingleFloorSubmitRequestV2).cast::<u8>(),
+            core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>(),
+        )
+    };
+    let result = if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        guest_record(
+            trueos_vm::vmcall::OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V2,
+            device,
+            queue,
+            payload,
+        )
+    } else {
+        broker_ui4_shingle_floor_submit_v2(direct_principal(), device, queue, request)
     };
     match result {
         Ok(point) => {

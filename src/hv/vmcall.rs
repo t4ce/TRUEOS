@@ -189,6 +189,7 @@ pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V2: u32 = 0x179; // payload RetainedF
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V3: u32 = 0x17A; // payload RetainedFrameSubmitV3 -> TimelinePoint
 pub const OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V4: u32 = 0x17D; // payload RetainedFrameSubmitV4 -> TimelinePoint
 pub const OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V1: u32 = 0x23D; // payload ShingleFloorSubmitRequestV1 -> TimelinePoint
+pub const OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V2: u32 = 0x23E; // payload ShingleFloorSubmitRequestV2 -> TimelinePoint
 const _: () = {
     assert!(OP_BP_VGPU_UI4_INDEXED_BATCH_SUBMIT_V2 == 0x14C);
     assert!(OP_BP_VGPU_RETAINED_MESH_CREATE == 0x14D);
@@ -203,6 +204,8 @@ const _: () = {
     assert!(core::mem::size_of::<v::vgpu::RetainedFrameSubmitV2>() <= PAYLOAD_CAP);
     assert!(core::mem::size_of::<v::vgpu::RetainedFrameSubmitV3>() <= PAYLOAD_CAP);
     assert!(core::mem::size_of::<v::vgpu::RetainedFrameSubmitV4>() <= PAYLOAD_CAP);
+    assert!(core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV1>() <= PAYLOAD_CAP);
+    assert!(core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>() <= PAYLOAD_CAP);
 };
 pub const OP_BP_CLIPBOARD_COMMAND_V1: u32 = 0x230;
 pub const OP_BP_UI4_HULL_TEXT_RUNS_V1: u32 = 0x235;
@@ -1947,6 +1950,29 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
                 });
             let result = request.ok_or(-22).and_then(|request| {
                 crate::r::io::vgpu_cabi::broker_ui4_shingle_floor_submit_v1(
+                    principal, arg0, arg1, request,
+                )
+            });
+            match result {
+                Ok(point) => write_record_response(vm_id, seq, 0, &point),
+                Err(rc) => write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0),
+            }
+            DispatchOutcome::Resume
+        }
+        OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V2 => {
+            let principal = crate::gpu::vgpu::Principal::HullGuest(vm_id as u16);
+            let request = request_payload(vm_id, req_len)
+                .filter(|payload| {
+                    payload.len()
+                        == core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>()
+                })
+                .map(|payload| unsafe {
+                    core::ptr::read_unaligned(
+                        payload.as_ptr().cast::<v::vgpu::ShingleFloorSubmitRequestV2>(),
+                    )
+                });
+            let result = request.ok_or(-22).and_then(|request| {
+                crate::r::io::vgpu_cabi::broker_ui4_shingle_floor_submit_v2(
                     principal, arg0, arg1, request,
                 )
             });
