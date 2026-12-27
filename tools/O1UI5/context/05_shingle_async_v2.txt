@@ -1,0 +1,227 @@
+    Ok(())
+}
+
+fn encode_shingle_async_slot(
+    warm: RenderWarmState,
+    pool: ShingleAsyncPool,
+    slot_idx: usize,
+    slab_gpu_addr: u64,
+    frame_push_bytes: &[u8],
+    atlas_gpu_addr: u64,
+    atlas_byte_len: u32,
+    active_count: u32,
+    clear_rgba: [u8; 4],
+    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
+    render_target_gpu: u64,
+) -> Result<(usize, usize), &'static str> {
+    let frame_push_len = frame_push_bytes.len();
+    if frame_push_len != 80 && frame_push_len != 96 {
+        return Err("shingle-async-frame-len");
+    }
+    let target_w = u32::try_from(destination.width).map_err(|_| "shingle-async-width")?;
+    let target_h = u32::try_from(destination.height).map_err(|_| "shingle-async-height")?;
+    let rt_pitch = u32::try_from(destination.pitch_bytes).map_err(|_| "shingle-async-pitch")?;
+    let rt_surface_format =
+        if destination.storage_order == crate::intel::gpgpu::GpgpuRgba8StorageOrder::Bgra {
+            SURFACE_FORMAT_B8G8R8A8_UNORM
+        } else {
+            SURFACE_FORMAT_R8G8B8A8_UNORM
+        };
+
+    // Copy per-slot immutable FramePush (80 or 96 bytes) so subsequent
+    // submissions can overwrite the client's staging tail immediately.
+    let frame_push_virt = pool.frame_push_virt(slot_idx);
+    unsafe {
+        core::ptr::copy_nonoverlapping(frame_push_bytes.as_ptr(), frame_push_virt, frame_push_len);
+    }
+    crate::intel::dma_flush(frame_push_virt, frame_push_len);
+
+    // Secondary 0: fullscreen clear using immutable CLEAR_TRIANGLE in pool header.
+    let (clear_warm, clear_state_gpu) = pool.clear_state_warm(warm, slot_idx);
+    let clear_draw = TriangleDrawPrep {
+        vue_capture: false,
+        fixed_gl: None,
+        voxy_headless: false,
+        voxy_figure: false,
+        microfont_aa: false,
+        vertex_count: 3,
+        vertex_stride: TRIANGLE_DRAW_VERTEX_STRIDE as u32,
+        vertex_buffer_bytes: core::mem::size_of::<[[f32; 3]; 3]>() as u32,
+        vertex_format: TriangleVertexFormat::Float3,
+        vertex_gpu_addr: pool.clear_vertex_gpu(),
+        index_buffer: None,
+        indirect_args_gpu_addr: None,
+        native: None,
+        sampled_texture: None,
+        metallic_roughness_texture: None,
+        pbr_material: None,
+        emissive_factor: [0.0; 3],
+        state_gpu_addr: clear_state_gpu,
+        rt_gpu_addr: render_target_gpu,
+        rt_surface_format,
+        rt_samples: 1,
+        rt_pitch,
+        target_w,
+        target_h,
+    };
+    let clear_pipeline = resident_scene_shader_pipeline(
+        ResidentSceneFragmentContract::ConstantRgba,
+        false,
+        clear_draw.vertex_format,
+        clear_draw.vertex_stride,
+    )?;
+    let clear_shader_layout = upload_triangle_shader_pipeline_at(
+        clear_warm,
+        clear_pipeline,
+        Some(clear_rgba),
+        clear_state_gpu,
+        false,
+    )?;
+    let clear_probe_state = write_triangle_probe_state_unflushed(
+        clear_warm,
+        clear_draw,
+        clear_shader_layout,
+        TriangleBlendProbeMode::MesaZeroedState,
+        BackendProbeMode::MesaLike,
+        [0.0, 0.0],
+    )?;
+    crate::intel::dma_flush(clear_warm.draw_state_virt, clear_probe_state.used_bytes as usize);
+    let clear_sec = unsafe {
+        core::slice::from_raw_parts_mut(
+            pool.clear_sec_virt(slot_idx).cast::<u32>(),
+            SHINGLE_CLEAR_SEC_BYTES / core::mem::size_of::<u32>(),
+        )
+    };
+    clear_sec.fill(0);
+    let clear_encoded_bytes = encode_triangle_probe_batch(
+        "resident-scene",
+        &mut clear_sec[RESIDENT_SECONDARY_ENTRY_PREFIX_DWORDS..],
+        clear_warm,
+        clear_draw,
+        TriangleBlendProbeMode::MesaZeroedState,
+        None,
+        clear_pipeline,
+        clear_shader_layout,
+        clear_probe_state,
+        GPU_VA_RESULT_BASE,
+        resident_secondary_marker(RCS_EXEC_RESULT_DRAW_PRE3D, 0)?,
+        resident_secondary_marker(RCS_EXEC_RESULT_DRAW_POST3D, 0)?,
+        resident_secondary_marker(RCS_EXEC_RESULT_DONE, 0)?,
+        TriangleBatchMode::Draw,
+        resident_point_width_raw(0),
+        resident_line_width_raw(0.0).ok_or("shingle-async-line-width")?,
+        false,
+        StreamoutProofExperiment::HeaderAndPositionSlots01,
+        TRIANGLE_DEFAULT_FRONT_END_CONTRACT,
+        [0.0, 0.0],
+        BackendProbeMode::MesaLike,
+        PostDrawSyncVariant::LightCsNoPostSync,
+    )?;
+    let clear_sec_bytes = finish_resident_secondary_breadcrumbs(
+        clear_sec,
+        clear_encoded_bytes,
+        0,
+        GPU_VA_RESULT_BASE,
+        clear_warm.device_id,
+    )?;
+    crate::intel::dma_flush(pool.clear_sec_virt(slot_idx), clear_sec_bytes);
+
+    // Secondary 1: O1UI5 shingle draw (skipped when active_count == 0).
+    let draw_sec_gpu = if active_count > 0 {
+        let mut instancing = [TriangleVfInstancingState {
+            element_index: 0,
+            enabled: false,
+            step_rate: 0,
+        }; 6];
+        for (index, state) in instancing.iter_mut().enumerate() {
+            state.element_index = index as u8;
+        }
+        let (draw_warm, draw_state_gpu) = pool.draw_state_warm(warm, slot_idx);
+        let v2 = frame_push_len == 96;
+        let draw_contract = if v2 {
+            ResidentSceneFragmentContract::ShingleFloorV2 {
+                slab_gpu_addr,
+                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
+                atlas_gpu_addr,
+                atlas_byte_len,
+                active_count,
+            }
+        } else {
+            ResidentSceneFragmentContract::ShingleFloor {
+                slab_gpu_addr,
+                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
+                active_count,
+            }
+        };
+        let atlas_binding = TriangleStorageBufferBinding {
+            gpu_addr: atlas_gpu_addr,
+            byte_len: atlas_byte_len,
+        };
+        let zero_binding = TriangleStorageBufferBinding {
+            gpu_addr: 0,
+            byte_len: 0,
+        };
+        let draw = TriangleDrawPrep {
+            vue_capture: false,
+            fixed_gl: None,
+            voxy_headless: false,
+            voxy_figure: false,
+            microfont_aa: false,
+            vertex_count: active_count
+                .checked_mul(6)
+                .ok_or("shingle-floor-vertex-count")?,
+            vertex_stride: 12,
+            vertex_buffer_bytes: 0,
+            vertex_format: TriangleVertexFormat::Float3,
+            vertex_gpu_addr: 0,
+            index_buffer: None,
+            indirect_args_gpu_addr: None,
+            native: Some(TriangleNativeDrawContract {
+                operation: if v2 {
+                    TriangleNativeDrawOperation::ShingleFloorV2
+                } else {
+                    TriangleNativeDrawOperation::ShingleFloor
+                },
+                hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
+                double_sided: true,
+                front_face_clockwise: false,
+                vs_storage_bindings: [
+                    TriangleStorageBufferBinding {
+                        gpu_addr: slab_gpu_addr,
+                        byte_len: active_count.saturating_mul(64).max(64),
+        active_count,
+        clear_rgba,
+        destination,
+    )
+}
+
+pub(crate) fn submit_shingle_floor_async_v2(
+    slab_gpu_addr: u64,
+    frame_push_bytes: &[u8; 96],
+    atlas_gpu_addr: u64,
+    atlas_byte_len: u32,
+    active_count: u32,
+    clear_rgba: [u8; 4],
+    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
+) -> Result<ShingleAsyncSubmission, &'static str> {
+    submit_shingle_floor_async_inner(
+        slab_gpu_addr,
+        frame_push_bytes,
+        atlas_gpu_addr,
+        atlas_byte_len,
+        active_count,
+        clear_rgba,
+        destination,
+    )
+}
+
+#[cfg(test)]
+mod shingle_async_tests {
+    use super::*;
+
+    #[test]
+    fn slot_pool_layout_is_aligned_and_disjoint() {
+        assert_eq!(SHINGLE_ASYNC_SLOTS, 16);
+        assert_eq!(SHINGLE_MAX_WAVE_SLOTS, 8);
+        assert!(SHINGLE_PRIMARY_BATCH_OFFSET + SHINGLE_PRIMARY_BATCH_BYTES <= SHINGLE_CLEAR_SEC_OFFSET);
+        assert!(SHINGLE_CLEAR_SEC_OFFSET + SHINGLE_CLEAR_SEC_BYTES <= SHINGLE_DRAW_SEC_OFFSET);

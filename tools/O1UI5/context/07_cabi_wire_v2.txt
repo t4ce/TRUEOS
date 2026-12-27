@@ -1,0 +1,180 @@
+    pub fn submit_ui4_shingle_floor_v2(
+        self,
+        queue: Queue,
+        surface: Ui4Surface,
+        slab_buffer: Buffer,
+        atlas_buffer: Option<Buffer>,
+        submit: &o1ui5::ShingleFloorSubmitV2,
+    ) -> Result<TimelinePoint, i32> {
+        submit
+            .validate(o1ui5::SHINGLE_V2_WGSL_FNV1A64)
+            .map_err(|_| ERR_UNSUPPORTED)?;
+        if queue.device != self || surface.device != self {
+            return Err(ERR_BAD_HANDLE);
+        }
+        let has_atlas = submit.push.atlas_page_count != 0;
+        if !has_atlas && atlas_buffer.is_some() {
+            return Err(ERR_UNSUPPORTED);
+        }
+        if has_atlas && atlas_buffer.is_none() {
+            return Err(ERR_UNSUPPORTED);
+        }
+        let mut surface = surface;
+        let request = ShingleFloorSubmitRequestV2 {
+            surface: surface.surface.0,
+            slab_buffer: slab_buffer.0,
+            atlas_buffer: atlas_buffer.map_or(0, |buffer| buffer.0),
+            shader_package_digest: submit.shader_package_digest,
+            slab_generation: submit.slab_generation,
+            reserved: submit.reserved,
+            slab_byte_offset: submit.slab_byte_offset,
+            slab_byte_length: submit.slab_byte_length,
+            active_count: submit.active_count,
+            capacity: submit.capacity,
+            atlas_byte_offset: submit.atlas_byte_offset,
+            atlas_byte_length: submit.atlas_byte_length,
+            view_proj: submit.push.view_proj,
+            viewport: submit.push.viewport,
+            time_sec: submit.push.time_sec,
+            push_shingle_count: submit.push.shingle_count,
+            atlas_page_width: submit.push.atlas_page_width,
+            atlas_page_height: submit.push.atlas_page_height,
+            atlas_page_count: submit.push.atlas_page_count,
+            atlas_flags: submit.push.atlas_flags,
+        };
+        let mut point = TimelinePoint::default();
+        rc_result(unsafe {
+            vcabi::trueos_cabi_vgpu_ui4_shingle_floor_submit_v2(
+                self.0,
+                queue.handle,
+                &request,
+                &mut point,
+            )
+        })?;
+        surface.live = false;
+        Ok(point)
+    }
+
+    pub fn submit_ui4_prepared_raster_batch_v1(
+        self,
+        queue: Queue,
+        surface: Ui4Surface,
+        pipeline: RenderPipeline,
+        vertex_buffer: Buffer,
+        index_buffer: Buffer,
+        mut batch: PreparedRasterBatchV1,
+    ) -> Result<TimelinePoint, i32> {
+        if queue.device != self
+            || surface.device != self
+pub struct ShingleFloorSubmitRequestV2 {
+    pub surface: u64,
+    pub slab_buffer: u64,
+    pub atlas_buffer: u64,
+    pub shader_package_digest: u64,
+    pub slab_generation: u8,
+    pub reserved: [u8; 7],
+    pub slab_byte_offset: u64,
+    pub slab_byte_length: u64,
+    pub active_count: u32,
+    pub capacity: u32,
+    pub atlas_byte_offset: u64,
+    pub atlas_byte_length: u64,
+    pub view_proj: [[f32; 4]; 4],
+    pub viewport: [f32; 2],
+    pub time_sec: f32,
+    pub push_shingle_count: u32,
+    pub atlas_page_width: u32,
+    pub atlas_page_height: u32,
+    pub atlas_page_count: u32,
+    pub atlas_flags: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<ShingleFloorSubmitRequestV2>() == 176);
+
+        completed.release,
+    )?;
+    Ok(v::vgpu::TimelinePoint {
+        value: completed.point.value,
+        physical_serial: completed.point.physical_serial,
+    })
+}
+
+pub(crate) fn broker_ui4_shingle_floor_submit_v2(
+    principal: Principal,
+    device: u64,
+    queue: u64,
+    request: v::vgpu::ShingleFloorSubmitRequestV2,
+) -> Result<v::vgpu::TimelinePoint, i32> {
+    let owner = ui4_owner(principal)?;
+    let atlas_buffer = if request.atlas_buffer == 0 {
+        None
+    } else {
+        Some(BufferHandle::from_raw(request.atlas_buffer))
+    };
+    let completed = vgpu::submit_ui4_shingle_floor_v2(
+        principal,
+        DeviceHandle::from_raw(device),
+        QueueHandle::from_raw(queue),
+        SurfaceHandle::from_raw(request.surface),
+        BufferHandle::from_raw(request.slab_buffer),
+        atlas_buffer,
+        o1ui5::ShingleFloorSubmitV2 {
+            shader_package_digest: request.shader_package_digest,
+            slab_generation: request.slab_generation,
+            reserved: request.reserved,
+            slab_byte_offset: request.slab_byte_offset,
+            slab_byte_length: request.slab_byte_length,
+            active_count: request.active_count,
+            capacity: request.capacity,
+            atlas_byte_offset: request.atlas_byte_offset,
+            atlas_byte_length: request.atlas_byte_length,
+            push: o1ui5::FramePushV2 {
+                view_proj: request.view_proj,
+                viewport: request.viewport,
+                time_sec: request.time_sec,
+                shingle_count: request.push_shingle_count,
+                atlas_page_width: request.atlas_page_width,
+                atlas_page_height: request.atlas_page_height,
+                atlas_page_count: request.atlas_page_count,
+                atlas_flags: request.atlas_flags,
+            },
+        },
+    )
+    .map_err(|error| error.errno())?;
+    crate::ui4::blueprint_ui4::complete_vgpu_resident_surface_submission(
+        owner,
+        completed.window_id,
+        completed.surface.handle.raw(),
+        completed.release,
+    )?;
+pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_shingle_floor_submit_v2(
+    device: u64,
+    queue: u64,
+    request: *const v::vgpu::ShingleFloorSubmitRequestV2,
+    out_point: *mut v::vgpu::TimelinePoint,
+) -> i32 {
+    if request.is_null() || out_point.is_null() {
+        return -14;
+    }
+    let request = unsafe { request.read() };
+    let payload = unsafe {
+        core::slice::from_raw_parts(
+            (&request as *const v::vgpu::ShingleFloorSubmitRequestV2).cast::<u8>(),
+            core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>(),
+        )
+    };
+    let result = if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        guest_record(
+            trueos_vm::vmcall::OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V2,
+            device,
+            queue,
+            payload,
+        )
+    } else {
+        broker_ui4_shingle_floor_submit_v2(direct_principal(), device, queue, request)
+    };
+    match result {
+        Ok(point) => {
+            unsafe { out_point.write(point) };
+            0
+        }

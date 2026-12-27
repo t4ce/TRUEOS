@@ -1,0 +1,288 @@
+pub(crate) fn submit_ui4_shingle_floor_v2(
+    principal: Principal,
+    device_handle: DeviceHandle,
+    queue_handle: QueueHandle,
+    surface_handle: SurfaceHandle,
+    slab_buffer: BufferHandle,
+    atlas_buffer: Option<BufferHandle>,
+    submit: o1ui5::ShingleFloorSubmitV2,
+) -> Result<Ui4SurfaceIndexedCompletion, VgpuError> {
+    let enqueue_started = crate::chronos::monotonic_nanos();
+    submit
+        .validate(o1ui5::SHINGLE_V2_WGSL_FNV1A64)
+        .map_err(|_| VgpuError::Unsupported)?;
+    let slab_len = usize::try_from(submit.slab_byte_length).map_err(|_| VgpuError::Unsupported)?;
+    let frame_offset = slab_len.checked_mul(2).ok_or(VgpuError::Unsupported)?;
+    let required = frame_offset
+        .checked_add(core::mem::size_of::<o1ui5::FramePushV2>())
+        .ok_or(VgpuError::Unsupported)?;
+    let expected_slab_offset = usize::from(submit.slab_generation)
+        .checked_mul(slab_len)
+        .ok_or(VgpuError::Unsupported)?;
+    if submit.slab_byte_offset != expected_slab_offset as u64
+        || submit.slab_byte_offset as usize > frame_offset
+    {
+        return Err(VgpuError::Unsupported);
+    }
+    let mut frame_push_bytes = [0u8; 96];
+    frame_push_bytes.copy_from_slice(submit.push.as_bytes());
+    let slab_gen = usize::from(submit.slab_generation);
+
+    let has_atlas = submit.push.atlas_page_count != 0;
+    let atlas_buffer = if has_atlas {
+        Some(atlas_buffer.ok_or(VgpuError::Unsupported)?)
+    } else {
+        if atlas_buffer.is_some() {
+            return Err(VgpuError::Unsupported);
+        }
+        None
+    };
+    let atlas_byte_offset =
+        usize::try_from(submit.atlas_byte_offset).map_err(|_| VgpuError::Unsupported)?;
+    let atlas_byte_length =
+        usize::try_from(submit.atlas_byte_length).map_err(|_| VgpuError::Unsupported)?;
+    let atlas_byte_len =
+        u32::try_from(atlas_byte_length).map_err(|_| VgpuError::Unsupported)?;
+
+    reconcile_shingle_completions();
+
+    ensure_shingle_render_import(
+        principal,
+        device_handle,
+        slab_buffer,
+        BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE,
+    )?;
+    if let Some(atlas_buffer) = atlas_buffer {
+        ensure_shingle_render_import(
+            principal,
+            device_handle,
+            atlas_buffer,
+            BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE,
+        )?;
+    }
+
+    let retired = crate::intel::render::shingle_async_completed_timeline();
+    let (
+        window_id,
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+        slab_gpu,
+        atlas_gpu,
+    ) = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        let prepared = (|| -> Result<_, VgpuError> {
+            ensure_live(device)?;
+            if !device.capabilities.contains(Capabilities::RENDER)
+                || !device.capabilities.contains(Capabilities::PRESENT)
+                || device.picasso_setup_in_flight
+                || device.voxy_stream_in_flight
+            {
+                return Err(VgpuError::Busy);
+            }
+            {
+                let queue = lookup_queue_mut(device, queue_handle)?;
+                if queue.class != QueueClass::Render
+                    || queue.in_flight != 0
+                    || queue.shingle_pending.len() >= MAX_SHINGLE_QUEUE_INFLIGHT
+                {
+                    return Err(VgpuError::Busy);
+                }
+            }
+            let surface_epoch = device.epoch;
+            let (window_id, phys, producer_gpu, bytes, width, height, pitch) = {
+                let surface = lookup_surface_mut(device, surface_handle)?;
+                if surface.epoch != surface_epoch || surface.in_flight != 1 {
+                    return Err(VgpuError::Busy);
+                }
+                surface.in_flight = 2;
+                (
+                    surface.window_id,
+                    surface.phys,
+                    surface.producer_gpu,
+                    surface.bytes,
+                    surface.width,
+                    surface.height,
+                    surface.pitch,
+                )
+            };
+
+            let required_usage = BUFFER_USAGE_MAP_WRITE | BUFFER_USAGE_STORAGE;
+            let record = lookup_buffer_mut(device, slab_buffer)?;
+            if record.usage & required_usage != required_usage
+                || record.epoch != surface_epoch
+                || record.in_flight != 0
+                || record.requested_bytes < required
+            {
+                return Err(VgpuError::PermissionDenied);
+            }
+            if record.shingle_gen_timeline[slab_gen] > retired {
+                return Err(VgpuError::Busy);
+            }
+            let BufferBacking::Dma { virt, .. } = &record.backing else {
+                return Err(VgpuError::Unsupported);
+            };
+            crate::intel::dma_flush(unsafe { virt.add(frame_offset) }, 96);
+            let frame_bytes =
+                unsafe { core::slice::from_raw_parts(virt.add(frame_offset), 96) };
+            if frame_bytes != &frame_push_bytes {
+                return Err(VgpuError::Unsupported);
+            }
+            let base = record
+                .render_import
+                .as_ref()
+                .ok_or(VgpuError::OutOfMemory)?
+                .gpu_base();
+            let slab_gpu = base
+                .checked_add(submit.slab_byte_offset)
+                .ok_or(VgpuError::Unsupported)?;
+
+            let atlas_gpu = if let Some(atlas_buffer) = atlas_buffer {
+                let atlas_record = lookup_buffer(device, atlas_buffer)?;
+                if atlas_record.usage & required_usage != required_usage
+                    || atlas_record.epoch != surface_epoch
+                    || atlas_record.in_flight != 0
+                {
+                    return Err(VgpuError::PermissionDenied);
+                }
+                let atlas_end = atlas_byte_offset
+                    .checked_add(atlas_byte_length)
+                    .ok_or(VgpuError::Unsupported)?;
+                if atlas_record.requested_bytes < atlas_end {
+                    return Err(VgpuError::PermissionDenied);
+                }
+                let atlas_base = atlas_record
+                    .render_import
+                    .as_ref()
+                    .ok_or(VgpuError::OutOfMemory)?
+                    .gpu_base();
+                atlas_base
+                    .checked_add(submit.atlas_byte_offset)
+                    .ok_or(VgpuError::Unsupported)?
+            } else {
+                0
+            };
+            Ok((
+                window_id, phys, producer_gpu, bytes, width, height, pitch, slab_gpu, atlas_gpu,
+            ))
+        })();
+        if prepared.is_err() {
+            rollback_shingle_device_leases(device, queue_handle, surface_handle, slab_buffer);
+        }
+        prepared
+    }?;
+
+    let destination = crate::intel::gpgpu::GpgpuRgba8Surface::new(
+        phys,
+        producer_gpu,
+        bytes,
+        width,
+        height,
+        pitch,
+    )
+    .ok_or_else(|| {
+        rollback_shingle_submission_lease(
+            principal,
+            device_handle,
+            queue_handle,
+            surface_handle,
+            slab_buffer,
+        );
+        VgpuError::Unsupported
+    })?;
+
+    let async_sub = match crate::intel::render::submit_shingle_floor_async_v2(
+        slab_gpu,
+        &frame_push_bytes,
+        atlas_gpu,
+        atlas_byte_len,
+        submit.active_count,
+        [10, 11, 14, 255],
+        destination,
+    ) {
+        Ok(sub) => sub,
+        Err("render-busy" | "render-storage-busy") => {
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Busy);
+        }
+        Err("render-quarantined") => {
+            let mut broker = BROKER.lock();
+            if let Ok(device) = lookup_device_mut(&mut broker, device_handle, principal) {
+                device.lost = true;
+                if let Ok(queue) = lookup_queue_mut(device, queue_handle) {
+                    queue.timeline.failures = queue.timeline.failures.saturating_add(1);
+                }
+                if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+                    surface.in_flight = 3;
+                }
+            }
+            return Err(VgpuError::DeviceLost);
+        }
+        Err(reason) => {
+            let enqueue_us =
+                crate::chronos::monotonic_nanos().saturating_sub(enqueue_started) / 1_000;
+            crate::log_error!(target: "vgpu";
+                "vgpu: shingle floor v2 rejected stage=async-enqueue error={} expected_draws=1 completed_draws=0 enqueue_us={} target_phys=0x{:X} target_bytes=0x{:X} action=lease-rollback-no-gpu-submission\n",
+                reason,
+                enqueue_us,
+                phys,
+                bytes,
+            );
+            rollback_shingle_submission_lease(
+                principal,
+                device_handle,
+                queue_handle,
+                surface_handle,
+                slab_buffer,
+            );
+            return Err(VgpuError::Unsupported);
+        }
+    };
+
+    let point = {
+        let mut broker = BROKER.lock();
+        let device = lookup_device_mut(&mut broker, device_handle, principal)?;
+        ensure_live(device)?;
+        if let Ok(record) = lookup_buffer_mut(device, slab_buffer) {
+            record.shingle_gen_bytes = slab_len;
+            record.shingle_gen_timeline[slab_gen] = async_sub.timeline;
+        }
+        if let Some(atlas_buffer) = atlas_buffer
+            && let Ok(record) = lookup_buffer_mut(device, atlas_buffer)
+        {
+            record.shingle_atlas_timeline = record.shingle_atlas_timeline.max(async_sub.timeline);
+        }
+        if let Ok(surface) = lookup_surface_mut(device, surface_handle) {
+            surface.shingle_retire_timeline = async_sub.timeline;
+        }
+        let queue = lookup_queue_mut(device, queue_handle)?;
+        queue.timeline.submitted = queue.timeline.submitted.wrapping_add(1).max(1);
+        let queue_timeline = queue.timeline.submitted;
+        queue.shingle_pending.push(PendingShingleSubmission {
+            queue_timeline,
+            render_timeline: async_sub.timeline,
+            release_sequence: async_sub.release.sequence(),
+            surface: surface_handle,
+            slab_buffer,
+            atlas_buffer,
+            slab_generation: submit.slab_generation,
+            pixel_completed: false,
+        });
+        PENDING_SHINGLE_BROKER_COUNT.fetch_add(1, Ordering::AcqRel);
+        TimelinePoint {
+            queue: queue_handle,
+            value: queue_timeline,
+            physical_serial: async_sub.release.sequence(),
+            physical_publish_sequence: async_sub.release.sequence(),
+        }
+    };

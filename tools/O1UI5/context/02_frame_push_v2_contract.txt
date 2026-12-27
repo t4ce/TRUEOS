@@ -1,0 +1,226 @@
+        }
+    }
+}
+
+/// 96-byte frame state for the V2 shader with an optional linear RGBA8 atlas.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct FramePushV2 {
+    pub view_proj: [[f32; 4]; 4],
+    pub viewport: [f32; 2],
+    pub time_sec: f32,
+    pub shingle_count: u32,
+    pub atlas_page_width: u32,
+    pub atlas_page_height: u32,
+    pub atlas_page_count: u32,
+    pub atlas_flags: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<FramePushV2>() == 96);
+
+impl FramePushV2 {
+    /// Pixel-exact orthographic projection with atlas dimensions.
+    pub fn ortho(
+        width: f32,
+        height: f32,
+        time_sec: f32,
+        shingle_count: u32,
+        atlas: AtlasLayout,
+    ) -> Self {
+        let w = if width > 0.0 { width } else { 1.0 };
+        let h = if height > 0.0 { height } else { 1.0 };
+        let view_proj = [
+            [2.0 / w, 0.0, 0.0, 0.0],
+            [0.0, -2.0 / h, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [-1.0, 1.0, 0.0, 1.0],
+        ];
+        Self {
+            view_proj,
+            viewport: [w, h],
+            time_sec,
+            shingle_count,
+            atlas_page_width: atlas.page_width,
+            atlas_page_height: atlas.page_height,
+            atlas_page_count: atlas.page_count,
+            atlas_flags: 0,
+        }
+    }
+
+    pub fn is_finite(&self) -> bool {
+        self.view_proj
+            .iter()
+            .flatten()
+            .all(|value| value.is_finite())
+            && self.viewport.iter().all(|value| value.is_finite())
+            && self.viewport[0] > 0.0
+            && self.viewport[1] > 0.0
+            && self.time_sec.is_finite()
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        unsafe {
+            core::slice::from_raw_parts(
+                (self as *const Self) as *const u8,
+                core::mem::size_of::<Self>(),
+            )
+        }
+    }
+}
+
+/// One fail-closed, owner-scoped submission across the Blueprint vGPU grant.
+///
+/// The slab generation remains in owner-mapped PPGTT memory. No shingle bytes
+/// are copied by this descriptor; only the selected generation, bounds, and
+/// 80-byte vertex-shader push value cross the boundary.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct ShingleFloorSubmitV1 {
+    pub shader_package_digest: u64,
+    pub slab_generation: u8,
+    pub reserved: [u8; 7],
+    pub slab_byte_offset: u64,
+    pub slab_byte_length: u64,
+    pub active_count: u32,
+    pub capacity: u32,
+    pub push: FramePush,
+}
+
+// FramePush contains f32, so this wire value deliberately is not Eq/PartialEq.
+const _: () = assert!(core::mem::size_of::<ShingleFloorSubmitV1>() == 120);
+const _: () = assert!((core::mem::align_of::<ShingleFloorSubmitV1>() & 7) == 0);
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum ShingleSubmitError {
+    UntrustedShaderPackage,
+    InvalidSlabGeneration,
+    ReservedBits,
+    UnalignedSlabOffset,
+    SlabTooSmall,
+    ActiveExceedsCapacity,
+    NonFinitePushConstants,
+    CountMismatch,
+    AtlasUnusedMismatch,
+    AtlasPageGeometry,
+    AtlasByteRange,
+}
+
+impl ShingleFloorSubmitV1 {
+    /// Validate in both the Blueprint wrapper and the kernel broker. Success on
+    /// one side never substitutes for validation on the other.
+    pub fn validate(&self, admitted_digest: u64) -> Result<(), ShingleSubmitError> {
+        if self.shader_package_digest != admitted_digest {
+            return Err(ShingleSubmitError::UntrustedShaderPackage);
+        }
+        if self.slab_generation > 1 {
+            return Err(ShingleSubmitError::InvalidSlabGeneration);
+        }
+        if self.reserved != [0; 7] {
+            return Err(ShingleSubmitError::ReservedBits);
+        }
+        if self.slab_byte_offset & 63 != 0 {
+            return Err(ShingleSubmitError::UnalignedSlabOffset);
+        }
+        if self.capacity == 0 || self.active_count > self.capacity {
+            return Err(ShingleSubmitError::ActiveExceedsCapacity);
+        }
+        if self.push.shingle_count != self.active_count {
+            return Err(ShingleSubmitError::CountMismatch);
+        }
+        let needed_bytes = u64::from(self.capacity)
+            .checked_mul(SHINGLE_ABI_STRIDE_BYTES as u64)
+            .ok_or(ShingleSubmitError::SlabTooSmall)?;
+        if self.slab_byte_length < needed_bytes {
+            return Err(ShingleSubmitError::SlabTooSmall);
+        }
+        if !self.push.is_finite() {
+            return Err(ShingleSubmitError::NonFinitePushConstants);
+        }
+        Ok(())
+    }
+}
+
+/// Fail-closed V2 submission carrying an optional linear RGBA8 page atlas.
+#[repr(C)]
+#[derive(Copy, Clone, Debug)]
+pub struct ShingleFloorSubmitV2 {
+    pub shader_package_digest: u64,
+    pub slab_generation: u8,
+    pub reserved: [u8; 7],
+    pub slab_byte_offset: u64,
+    pub slab_byte_length: u64,
+    pub active_count: u32,
+    pub capacity: u32,
+    pub atlas_byte_offset: u64,
+    pub atlas_byte_length: u64,
+    pub push: FramePushV2,
+}
+
+const _: () = assert!(core::mem::size_of::<ShingleFloorSubmitV2>() == 152);
+const _: () = assert!((core::mem::align_of::<ShingleFloorSubmitV2>() & 7) == 0);
+
+impl ShingleFloorSubmitV2 {
+    pub fn validate(&self, admitted_digest: u64) -> Result<(), ShingleSubmitError> {
+        if self.shader_package_digest != admitted_digest {
+            return Err(ShingleSubmitError::UntrustedShaderPackage);
+        }
+        if self.slab_generation > 1 {
+            return Err(ShingleSubmitError::InvalidSlabGeneration);
+        }
+        if self.reserved != [0; 7] {
+            return Err(ShingleSubmitError::ReservedBits);
+        }
+        if self.slab_byte_offset & 63 != 0 {
+            return Err(ShingleSubmitError::UnalignedSlabOffset);
+        }
+        if self.capacity == 0 || self.active_count > self.capacity {
+            return Err(ShingleSubmitError::ActiveExceedsCapacity);
+        }
+        if self.push.shingle_count != self.active_count {
+            return Err(ShingleSubmitError::CountMismatch);
+        }
+        let needed_slab = u64::from(self.capacity)
+            .checked_mul(SHINGLE_ABI_STRIDE_BYTES as u64)
+            .ok_or(ShingleSubmitError::SlabTooSmall)?;
+        if self.slab_byte_length < needed_slab {
+            return Err(ShingleSubmitError::SlabTooSmall);
+        }
+        if !self.push.is_finite() {
+            return Err(ShingleSubmitError::NonFinitePushConstants);
+        }
+
+        if self.push.atlas_page_count == 0 {
+            if self.push.atlas_page_width != 0
+                || self.push.atlas_page_height != 0
+                || self.push.atlas_flags != 0
+                || self.atlas_byte_offset != 0
+                || self.atlas_byte_length != 0
+            {
+                return Err(ShingleSubmitError::AtlasUnusedMismatch);
+            }
+            return Ok(());
+        }
+
+        if self.push.atlas_page_width == 0
+            || self.push.atlas_page_height == 0
+            || self.push.atlas_flags != 0
+        {
+            return Err(ShingleSubmitError::AtlasPageGeometry);
+        }
+        if self.atlas_byte_offset & 63 != 0 {
+            return Err(ShingleSubmitError::UnalignedSlabOffset);
+        }
+        let needed_atlas = u64::from(self.push.atlas_page_width)
+            .checked_mul(u64::from(self.push.atlas_page_height))
+            .and_then(|texels| texels.checked_mul(u64::from(self.push.atlas_page_count)))
+            .and_then(|texels| texels.checked_mul(4))
+            .ok_or(ShingleSubmitError::AtlasByteRange)?;
+        if self.atlas_byte_length < needed_atlas {
+            return Err(ShingleSubmitError::AtlasByteRange);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
