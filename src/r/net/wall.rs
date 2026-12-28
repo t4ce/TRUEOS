@@ -138,7 +138,12 @@ impl Caller {
 }
 
 pub(crate) fn scope(address: IpAddr) -> Scope {
-    if address.to_canonical().is_loopback() {
+    if address.to_canonical().is_loopback()
+        || matches!(
+            address,
+            IpAddr::V4(address) if crate::net::adapter::is_local_machine_ipv4(address.octets())
+        )
+    {
         Scope::Local
     } else {
         Scope::Network

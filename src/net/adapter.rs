@@ -64,6 +64,7 @@ const INTERNAL_NETBENCH_MAX_PENDING: usize = 8;
 const INTERNAL_NETBENCH_MAX_CONCURRENT_PER_NIC: usize = 4;
 
 static INTERNAL_NETBENCH_NEXT_ID: AtomicU32 = AtomicU32::new(1);
+static PRIMARY_LOCAL_IPV4: AtomicU32 = AtomicU32::new(0);
 static INTERNAL_NETBENCH_REQS: spin::Mutex<Vec<InternalNetbenchRequest>> =
     spin::Mutex::new(Vec::new());
 static NET_TX_TAP_TCP_LAST_LOG_NS: AtomicU64 = AtomicU64::new(0);
@@ -333,6 +334,19 @@ pub fn ipv4_at(index: usize) -> Option<[u8; 4]> {
     services
         .get(index)
         .and_then(|s| s.lock().local_ipv4.map(|ip| ip.octets()))
+}
+
+pub fn is_local_machine_ipv4(addr: [u8; 4]) -> bool {
+    let packed = PRIMARY_LOCAL_IPV4.load(Ordering::Relaxed);
+    packed != 0 && packed == u32::from_le_bytes(addr)
+}
+
+fn publish_primary_ipv4(device_index: usize, address: Option<Ipv4Address>) {
+    if device_index == crate::net::primary_device_index() {
+        if let Some(address) = address {
+            PRIMARY_LOCAL_IPV4.store(u32::from_le_bytes(address.octets()), Ordering::Relaxed);
+        }
+    }
 }
 
 pub fn ipv6_link_local_at(index: usize) -> Option<[u8; 16]> {
@@ -2354,6 +2368,7 @@ impl NetService {
                 "net: ax201 initial dev={} ipv4=192.168.178.66/24 gw=192.168.178.1 dhcp=enabled ssh=admitted\n",
                 device_index);
         }
+        publish_primary_ipv4(service.device_index, service.local_ipv4);
         service
     }
 
@@ -5418,6 +5433,7 @@ impl NetService {
 
                 self.local_ipv4 = Some(config.address.address());
                 self.router_ipv4 = config.router;
+                publish_primary_ipv4(self.device_index, self.local_ipv4);
 
                 if let Some(router) = config.router {
                     let r = router.octets();
@@ -5581,6 +5597,7 @@ impl NetService {
                     );
                     self.local_ipv4 = Some(fallback_ip);
                     self.router_ipv4 = Some(fallback_gw);
+                    publish_primary_ipv4(self.device_index, self.local_ipv4);
                     self.dhcp_dns = [[0u8; 4]; DHCP_DNS_MAX];
                     self.dhcp_dns_count = 0;
                     let ip_o = fallback_ip.octets();
