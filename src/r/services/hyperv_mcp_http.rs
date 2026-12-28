@@ -49,7 +49,7 @@ pub fn handle_mcp_request(body: &str) -> (u16, String) {
         "tools/list" => (
             200,
             format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
+                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
             ),
         ),
         "tools/call" => handle_tool_call(id, body),
@@ -82,6 +82,23 @@ fn tool_ok(id: &str, payload_json: &str) -> (u16, String) {
     )
 }
 
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str(r#"\""#),
+            '\\' => out.push_str(r#"\\"#),
+            '\n' => out.push_str(r#"\n"#),
+            '\r' => out.push_str(r#"\r"#),
+            '\t' => out.push_str(r#"\t"#),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
     let Some(name) = extract_json_str(body, "name") else {
         return (
@@ -92,6 +109,18 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
         );
     };
     match name {
+        "predict" => {
+            let Some(input) = extract_json_str(body, "input") else {
+                return (
+                    400,
+                    format!(
+                        r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"missing input"}}}}"#
+                    ),
+                );
+            };
+            let payload = format!(r#"{{"prediction":{}}}"#, json_string(input));
+            tool_ok(id, &payload)
+        }
         "probe" => {
             let p = hyperv_mcp_service::probe();
             let payload = format!(
