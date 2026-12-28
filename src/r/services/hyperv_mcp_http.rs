@@ -249,6 +249,72 @@ fn extract_json_id(json: &str) -> Option<&str> {
     (len > 0).then_some(&rest[..len])
 }
 
+#[derive(Debug)]
+enum HttpParse<'a> {
+    Incomplete,
+    Request {
+        method: &'a str,
+        path: &'a str,
+        body: &'a [u8],
+    },
+    BadRequest(&'static str),
+}
+
+/// Parse one HTTP/1.x request out of the accumulated receive buffer.
+///
+/// The previous code dispatched the moment `\r\n\r\n` appeared, which treated a
+/// split TCP write (headers in one segment, JSON-RPC body in the next) as an
+/// empty body and returned 400 before the client had sent anything. Read the
+/// full `Content-Length` body instead.
+fn parse_http_request(rx: &[u8]) -> HttpParse<'_> {
+    let Some(sep) = rx.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return HttpParse::Incomplete;
+    };
+    let header_end = sep + 4;
+    let headers = match core::str::from_utf8(&rx[..sep]) {
+        Ok(headers) => headers,
+        Err(_) => return HttpParse::BadRequest("invalid header encoding"),
+    };
+
+    let mut lines = headers.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_ascii_whitespace();
+    let method = parts.next().unwrap_or("");
+    let path = parts.next().unwrap_or("");
+
+    let mut content_length = None;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            content_length = value.trim().parse::<usize>().ok();
+        }
+    }
+
+    match method {
+        "GET" => HttpParse::Request {
+            method,
+            path,
+            body: &[],
+        },
+        "POST" => {
+            let Some(len) = content_length else {
+                return HttpParse::BadRequest("missing content-length");
+            };
+            if rx.len() < header_end + len {
+                return HttpParse::Incomplete;
+            }
+            HttpParse::Request {
+                method,
+                path,
+                body: &rx[header_end..header_end + len],
+            }
+        }
+        _ => HttpParse::BadRequest("unsupported method"),
+    }
+}
+
 /// Async entry point for the loopback HTTP/MCP service (spawned by `spawn_service`).
 #[trueos_executor::task]
 pub async fn hyperv_mcp_http_task() {
@@ -333,29 +399,46 @@ pub async fn hyperv_mcp_http_task() {
                     }
                     rx.extend_from_slice(data.as_slice());
 
-                    let body_opt = rx
-                        .windows(4)
-                        .position(|w| w == b"\r\n\r\n")
-                        .map(|sep| &rx[sep + 4..]);
-                    if let Some(body_bytes) = body_opt {
-                        let body = core::str::from_utf8(body_bytes).unwrap_or("");
-                        let (status, json) = handle_mcp_request(body);
-                        let reason = match status {
-                            200 => "OK",
-                            202 => "Accepted",
-                            400 => "Bad Request",
-                            404 => "Not Found",
-                            _ => "Error",
-                        };
-                        let resp = format!(
-                            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                            json.len(),
-                            json
-                        );
-                        let _ = vnet.send_tcp_all(handle, resp.as_bytes());
-                        let _ = vnet.submit(api::Command::Close { handle });
-                        sessions.remove(idx);
-                    }
+                    let (status, json) = match parse_http_request(rx) {
+                        HttpParse::Incomplete => continue,
+                        HttpParse::BadRequest(reason) => {
+                            (
+                                400,
+                                format!(
+                                    r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":-32600,"message":"{reason}"}}}}"#
+                                ),
+                            )
+                        }
+                        HttpParse::Request {
+                            method: "GET",
+                            path: _,
+                            body: _,
+                        } => (405, String::new()),
+                        HttpParse::Request {
+                            method: _,
+                            path: _,
+                            body,
+                        } => {
+                            let body = core::str::from_utf8(body).unwrap_or("");
+                            handle_mcp_request(body)
+                        }
+                    };
+                    let reason = match status {
+                        200 => "OK",
+                        202 => "Accepted",
+                        400 => "Bad Request",
+                        404 => "Not Found",
+                        405 => "Method Not Allowed",
+                        _ => "Error",
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        json.len(),
+                        json
+                    );
+                    let _ = vnet.send_tcp_all(handle, resp.as_bytes());
+                    let _ = vnet.submit(api::Command::Close { handle });
+                    sessions.remove(idx);
                 }
                 api::Event::Closed { handle, .. } => {
                     if listener == Some(handle) {
@@ -371,5 +454,55 @@ pub async fn hyperv_mcp_http_task() {
         }
 
         Timer::after(Duration::from_millis(POLL_MS)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HttpParse, parse_http_request};
+
+    #[test]
+    fn post_waits_for_the_full_content_length_body() {
+        let head = b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n";
+        let body = br#"{"jsonrpc":"2.0"}"#;
+        assert_eq!(body.len(), 17);
+
+        assert!(matches!(parse_http_request(head), HttpParse::Incomplete));
+
+        let mut full = head.to_vec();
+        full.extend_from_slice(body);
+        match parse_http_request(&full) {
+            HttpParse::Request {
+                method,
+                path,
+                body: parsed,
+            } => {
+                assert_eq!(method, "POST");
+                assert_eq!(path, "/mcp");
+                assert_eq!(parsed, body);
+            }
+            other => panic!("expected a parsed request, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn get_needs_no_body() {
+        let head = b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        match parse_http_request(head) {
+            HttpParse::Request { method, body, .. } => {
+                assert_eq!(method, "GET");
+                assert!(body.is_empty());
+            }
+            other => panic!("expected GET request, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn post_without_content_length_is_rejected() {
+        let head = b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        assert!(matches!(
+            parse_http_request(head),
+            HttpParse::BadRequest("missing content-length")
+        ));
     }
 }
