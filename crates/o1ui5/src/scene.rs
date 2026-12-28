@@ -10,6 +10,7 @@ pub const NO_PARENT: u32 = u32::MAX;
 pub const SHINGLE_KIND_SOLID_OPAQUE: u32 = 0;
 pub const SHINGLE_KIND_ATLAS_OPAQUE_NEAREST: u32 = 1;
 pub const SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR: u32 = 2;
+pub const SHINGLE_KIND_ATLAS_PREMUL: u32 = 3;
 pub const SHINGLE_KIND_MASK: u32 = 0xFF;
 
 /// Hard cycle guard for parent-chain traversal (mirrors shader safety bound).
@@ -120,7 +121,9 @@ impl Shingle {
     #[inline(always)]
     pub const fn is_atlas_backed(&self) -> bool {
         let kind = self.kind();
-        kind == SHINGLE_KIND_ATLAS_OPAQUE_NEAREST || kind == SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR
+        kind == SHINGLE_KIND_ATLAS_OPAQUE_NEAREST
+            || kind == SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR
+            || kind == SHINGLE_KIND_ATLAS_PREMUL
     }
 
     #[inline(always)]

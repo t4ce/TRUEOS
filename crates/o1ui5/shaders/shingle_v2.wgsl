@@ -8,6 +8,7 @@ const MAX_PARENT_DEPTH: u32 = 32u;
 const KIND_SOLID_OPAQUE: u32 = 0u;
 const KIND_ATLAS_OPAQUE_NEAREST: u32 = 1u;
 const KIND_ATLAS_OPAQUE_BILINEAR: u32 = 2u;
+const KIND_ATLAS_PREMUL: u32 = 3u;
 
 struct Shingle {
     origin: vec3<f32>,
@@ -77,7 +78,8 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     let page_texels = page_w * page_h;
 
     let atlas_valid = (req_kind == KIND_ATLAS_OPAQUE_NEAREST
-        || req_kind == KIND_ATLAS_OPAQUE_BILINEAR)
+        || req_kind == KIND_ATLAS_OPAQUE_BILINEAR
+        || req_kind == KIND_ATLAS_PREMUL)
         && frame.atlas_page_count > 0u
         && s.atlas_page < frame.atlas_page_count
         && uv_w > 0u
@@ -134,10 +136,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let span_x = f32(max_x - min_x + 1u);
     let span_y = f32(max_y - min_y + 1u);
 
-    if kind == KIND_ATLAS_OPAQUE_NEAREST {
+    if kind == KIND_ATLAS_OPAQUE_NEAREST || kind == KIND_ATLAS_PREMUL {
         let rx = clamp(u32(floor(uv.x * span_x)), 0u, max_x - min_x);
         let ry = clamp(u32(floor(uv.y * span_y)), 0u, max_y - min_y);
         let tex = fetch_texel(page_base, row_stride, total_texels, min_x + rx, min_y + ry);
+        if kind == KIND_ATLAS_PREMUL {
+            return vec4<f32>(tex.rgb * in.color.rgb, tex.a * in.color.a);
+        }
         return vec4<f32>(tex.rgb * in.color.rgb, 1.0);
     }
 

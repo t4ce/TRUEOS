@@ -1,5 +1,5 @@
 shader: MESA_SHADER_VERTEX
-source_blake3: {0xaef9c6cb, 0x6ef45039, 0x0ba6a2f9, 0x00ddf772, 0xb067859c, 0x45894a94, 0x192e693a, 0x8b14cb96}
+source_blake3: {0x7ee5aaf3, 0xc529d3d2, 0x5b2c4321, 0x87b2b333, 0xb43c021b, 0x44c21a1b, 0x8bb496f9, 0x1f5e07f7}
 num_ssbos: 2
 outputs_written: 0,32-35
 system_values_read: 0x00000000'00000000'00000000'00005000
@@ -20,661 +20,661 @@ decl_function vs_main () (entrypoint)
 
 impl vs_main {
     block b0:     // preds:
-    32    %6745 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %6740 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %6735 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %6747 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %6742 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %6737 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
     32       %0 = load_const (0x00000000)
-    32    %5901 = @load_input (%0 (0x0)) (base=0, range=0, component=1, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
-    32    %5899 = @load_input (%0 (0x0)) (base=0, range=0, component=0, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
-    32       %3 = iadd %5901, %5899
-    32    %5523 = load_const (0x00000001)
-    32     %857 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
-    32     %861 = @resource_intel (%857 (0xdeaddead), %5523 (0x1), %0 (0x0), %0 (0x0)) (desc_set=0, binding=0, resource_intel=0, resource_block_intel=-1)
-    32    %5731 = load_const (0x00000002)
-    32    %1239 = @resource_intel (%857 (0xdeaddead), %5731 (0x2), %0 (0x0), %0 (0x0)) (desc_set=0, binding=1, resource_intel=0, resource_block_intel=-1)
+    32    %5903 = @load_input (%0 (0x0)) (base=0, range=0, component=1, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
+    32    %5901 = @load_input (%0 (0x0)) (base=0, range=0, component=0, dest_type=invalid, io location=UNKNOWN slots=1 no_validate)
+    32       %3 = iadd %5903, %5901
+    32    %5525 = load_const (0x00000001)
+    32     %859 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
+    32     %863 = @resource_intel (%859 (0xdeaddead), %5525 (0x1), %0 (0x0), %0 (0x0)) (desc_set=0, binding=0, resource_intel=0, resource_block_intel=-1)
+    32    %5733 = load_const (0x00000002)
+    32    %1241 = @resource_intel (%859 (0xdeaddead), %5733 (0x2), %0 (0x0), %0 (0x0)) (desc_set=0, binding=1, resource_intel=0, resource_block_intel=-1)
     32      %11 = load_const (0xaaaaaaab = -1431655765 = 2863311531)
     32      %12 = umul_high %3, %11 (0xaaaaaaab)
-    32      %14 = ushr %12, %5731 (0x2)
+    32      %14 = ushr %12, %5733 (0x2)
     32      %10 = load_const (0x00000006)
-    32    %6437 = imul_32x16 %14, %10 (0x6)
-    32      %16 = ineg %6437
+    32    %6439 = imul_32x16 %14, %10 (0x6)
+    32      %16 = ineg %6439
     32      %17 = iadd %3, %16
     32      %20 = load_const (0x00000003)
     32      %21 = ieq32 %17, %20 (0x3)
-    32      %19 = ieq32 %17, %5523 (0x1)
+    32      %19 = ieq32 %17, %5525 (0x1)
     32      %22 = ior %19, %21
     32      %23 = load_const (0x00000004)
     32      %24 = ieq32 %17, %23 (0x4)
     32      %25 = ior %22, %24
-    32      %26 = ieq32 %17, %5731 (0x2)
+    32      %26 = ieq32 %17, %5733 (0x2)
     32      %27 = ior %26, %24
     32      %28 = load_const (0x00000005)
     32      %29 = ieq32 %17, %28 (0x5)
     32      %30 = ior %27, %29
-    32    %5894 = load_const (0x00000010 = 16)
-    32     %868 = ishl %14, %10 (0x6)
-    32    %5895 = iadd %5894 (0x10), %868
-    32x4   %962 = @load_ssbo (%861, %5895) (access=readonly|reorderable, align_mul=64, align_offset=16, offset_shift=0)
+    32    %5896 = load_const (0x00000010 = 16)
+    32     %870 = ishl %14, %10 (0x6)
+    32    %5897 = iadd %5896 (0x10), %870
+    32x4   %964 = @load_ssbo (%863, %5897) (access=readonly|reorderable, align_mul=64, align_offset=16, offset_shift=0)
     32      %31 = b2f32 %25
-    32      %52 = fmul %31, %962.x
+    32      %52 = fmul %31, %964.x
     32      %32 = b2f32 %30
-    32      %53 = fmul %32, %962.y
-    32x4   %878 = @load_ssbo (%861, %868) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-    32    %6371 = ffma %52, %962.z, %878.x
-                  @store_reg (%6371, %6735) (base=0, wrmask=x, legacy_fsat=0)
-    32    %6372 = ffma %53, %962.w, %878.y
-                  @store_reg (%6372, %6740) (base=0, wrmask=x, legacy_fsat=0)
-    32    %5746 = load_const (0x0000004c = 76)
-    32    %1251 = @load_ssbo (%1239, %5746 (0x4c)) (access=readonly|reorderable, align_mul=1073741824, align_offset=76, offset_shift=0)
-    32      %65 = ult32 %878.w, %1251
+    32      %53 = fmul %32, %964.y
+    32x4   %880 = @load_ssbo (%863, %870) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+    32    %6373 = ffma %52, %964.z, %880.x
+                  @store_reg (%6373, %6737) (base=0, wrmask=x, legacy_fsat=0)
+    32    %6374 = ffma %53, %964.w, %880.y
+                  @store_reg (%6374, %6742) (base=0, wrmask=x, legacy_fsat=0)
+    32    %5748 = load_const (0x0000004c = 76)
+    32    %1253 = @load_ssbo (%1241, %5748 (0x4c)) (access=readonly|reorderable, align_mul=1073741824, align_offset=76, offset_shift=0)
+    32      %65 = ult32 %880.w, %1253
     32      %59 = load_const (0xffffffff = -1 = 4294967295)
-    32      %60 = ine32 %878.w, %59 (0xffffffff)
+    32      %60 = ine32 %880.w, %59 (0xffffffff)
     32      %66 = iand %60, %65
                   // succs: b1 b95
     if %66 {
         block b1:     // preds: b0
-        32    %1283 = ishl %878.w, %10 (0x6)
-        32    %5892 = load_const (0x00000018 = 24)
-        32    %5879 = iadd %5892 (0x18), %1283
-        32x2  %1377 = @load_ssbo (%861, %5879) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-        32x4  %1293 = @load_ssbo (%861, %1283) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-        32    %6844 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-        32    %6373 = ffma %6844, %1377.x, %1293.x
-                      @store_reg (%6373, %6735) (base=0, wrmask=x, legacy_fsat=0)
-        32    %6843 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-        32    %6374 = ffma %6843, %1377.y, %1293.y
-                      @store_reg (%6374, %6740) (base=0, wrmask=x, legacy_fsat=0)
-        32      %78 = fadd %878.z, %1293.z
-                      @store_reg (%78, %6745) (base=0, wrmask=x, legacy_fsat=0)
-        32      %80 = ult32 %1293.w, %1251
-        32      %79 = ine32 %1293.w, %59 (0xffffffff)
+        32    %1285 = ishl %880.w, %10 (0x6)
+        32    %5894 = load_const (0x00000018 = 24)
+        32    %5881 = iadd %5894 (0x18), %1285
+        32x2  %1379 = @load_ssbo (%863, %5881) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+        32x4  %1295 = @load_ssbo (%863, %1285) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+        32    %6846 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+        32    %6375 = ffma %6846, %1379.x, %1295.x
+                      @store_reg (%6375, %6737) (base=0, wrmask=x, legacy_fsat=0)
+        32    %6845 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+        32    %6376 = ffma %6845, %1379.y, %1295.y
+                      @store_reg (%6376, %6742) (base=0, wrmask=x, legacy_fsat=0)
+        32      %78 = fadd %880.z, %1295.z
+                      @store_reg (%78, %6747) (base=0, wrmask=x, legacy_fsat=0)
+        32      %80 = ult32 %1295.w, %1253
+        32      %79 = ine32 %1295.w, %59 (0xffffffff)
         32      %81 = iand %79, %80
                       // succs: b2 b93
         if %81 {
             block b2:     // preds: b1
-            32    %1409 = ishl %1293.w, %10 (0x6)
-            32    %5875 = iadd %5892 (0x18), %1409
-            32x2  %1503 = @load_ssbo (%861, %5875) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-            32x4  %1419 = @load_ssbo (%861, %1409) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-            32    %6842 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %6375 = ffma %6842, %1503.x, %1419.x
-                          @store_reg (%6375, %6735) (base=0, wrmask=x, legacy_fsat=0)
-            32    %6841 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %6376 = ffma %6841, %1503.y, %1419.y
-                          @store_reg (%6376, %6740) (base=0, wrmask=x, legacy_fsat=0)
-            32    %6840 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32      %93 = fadd %6840, %1419.z
-                          @store_reg (%93, %6745) (base=0, wrmask=x, legacy_fsat=0)
-            32      %95 = ult32 %1419.w, %1251
-            32      %94 = ine32 %1419.w, %59 (0xffffffff)
+            32    %1411 = ishl %1295.w, %10 (0x6)
+            32    %5877 = iadd %5894 (0x18), %1411
+            32x2  %1505 = @load_ssbo (%863, %5877) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+            32x4  %1421 = @load_ssbo (%863, %1411) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+            32    %6844 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %6377 = ffma %6844, %1505.x, %1421.x
+                          @store_reg (%6377, %6737) (base=0, wrmask=x, legacy_fsat=0)
+            32    %6843 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %6378 = ffma %6843, %1505.y, %1421.y
+                          @store_reg (%6378, %6742) (base=0, wrmask=x, legacy_fsat=0)
+            32    %6842 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32      %93 = fadd %6842, %1421.z
+                          @store_reg (%93, %6747) (base=0, wrmask=x, legacy_fsat=0)
+            32      %95 = ult32 %1421.w, %1253
+            32      %94 = ine32 %1421.w, %59 (0xffffffff)
             32      %96 = iand %94, %95
                           // succs: b3 b91
             if %96 {
                 block b3:     // preds: b2
-                32    %1535 = ishl %1419.w, %10 (0x6)
-                32    %5871 = iadd %5892 (0x18), %1535
-                32x2  %1629 = @load_ssbo (%861, %5871) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                32x4  %1545 = @load_ssbo (%861, %1535) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                32    %6839 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                32    %6377 = ffma %6839, %1629.x, %1545.x
-                              @store_reg (%6377, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                32    %6838 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                32    %6378 = ffma %6838, %1629.y, %1545.y
-                              @store_reg (%6378, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                32    %6837 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                32     %108 = fadd %6837, %1545.z
-                              @store_reg (%108, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                32     %110 = ult32 %1545.w, %1251
-                32     %109 = ine32 %1545.w, %59 (0xffffffff)
+                32    %1537 = ishl %1421.w, %10 (0x6)
+                32    %5873 = iadd %5894 (0x18), %1537
+                32x2  %1631 = @load_ssbo (%863, %5873) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                32x4  %1547 = @load_ssbo (%863, %1537) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                32    %6841 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                32    %6379 = ffma %6841, %1631.x, %1547.x
+                              @store_reg (%6379, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                32    %6840 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                32    %6380 = ffma %6840, %1631.y, %1547.y
+                              @store_reg (%6380, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                32    %6839 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                32     %108 = fadd %6839, %1547.z
+                              @store_reg (%108, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                32     %110 = ult32 %1547.w, %1253
+                32     %109 = ine32 %1547.w, %59 (0xffffffff)
                 32     %111 = iand %109, %110
                               // succs: b4 b89
                 if %111 {
                     block b4:     // preds: b3
-                    32    %1661 = ishl %1545.w, %10 (0x6)
-                    32    %5867 = iadd %5892 (0x18), %1661
-                    32x2  %1755 = @load_ssbo (%861, %5867) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                    32x4  %1671 = @load_ssbo (%861, %1661) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                    32    %6836 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                    32    %6379 = ffma %6836, %1755.x, %1671.x
-                                  @store_reg (%6379, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                    32    %6835 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                    32    %6380 = ffma %6835, %1755.y, %1671.y
-                                  @store_reg (%6380, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                    32    %6834 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                    32     %123 = fadd %6834, %1671.z
-                                  @store_reg (%123, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                    32     %125 = ult32 %1671.w, %1251
-                    32     %124 = ine32 %1671.w, %59 (0xffffffff)
+                    32    %1663 = ishl %1547.w, %10 (0x6)
+                    32    %5869 = iadd %5894 (0x18), %1663
+                    32x2  %1757 = @load_ssbo (%863, %5869) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                    32x4  %1673 = @load_ssbo (%863, %1663) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                    32    %6838 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    32    %6381 = ffma %6838, %1757.x, %1673.x
+                                  @store_reg (%6381, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                    32    %6837 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    32    %6382 = ffma %6837, %1757.y, %1673.y
+                                  @store_reg (%6382, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                    32    %6836 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                    32     %123 = fadd %6836, %1673.z
+                                  @store_reg (%123, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                    32     %125 = ult32 %1673.w, %1253
+                    32     %124 = ine32 %1673.w, %59 (0xffffffff)
                     32     %126 = iand %124, %125
                                   // succs: b5 b87
                     if %126 {
                         block b5:     // preds: b4
-                        32    %1787 = ishl %1671.w, %10 (0x6)
-                        32    %5863 = iadd %5892 (0x18), %1787
-                        32x2  %1881 = @load_ssbo (%861, %5863) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                        32x4  %1797 = @load_ssbo (%861, %1787) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                        32    %6833 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                        32    %6381 = ffma %6833, %1881.x, %1797.x
-                                      @store_reg (%6381, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                        32    %6832 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                        32    %6382 = ffma %6832, %1881.y, %1797.y
-                                      @store_reg (%6382, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                        32    %6831 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                        32     %138 = fadd %6831, %1797.z
-                                      @store_reg (%138, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                        32     %140 = ult32 %1797.w, %1251
-                        32     %139 = ine32 %1797.w, %59 (0xffffffff)
+                        32    %1789 = ishl %1673.w, %10 (0x6)
+                        32    %5865 = iadd %5894 (0x18), %1789
+                        32x2  %1883 = @load_ssbo (%863, %5865) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                        32x4  %1799 = @load_ssbo (%863, %1789) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                        32    %6835 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        32    %6383 = ffma %6835, %1883.x, %1799.x
+                                      @store_reg (%6383, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                        32    %6834 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        32    %6384 = ffma %6834, %1883.y, %1799.y
+                                      @store_reg (%6384, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                        32    %6833 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                        32     %138 = fadd %6833, %1799.z
+                                      @store_reg (%138, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                        32     %140 = ult32 %1799.w, %1253
+                        32     %139 = ine32 %1799.w, %59 (0xffffffff)
                         32     %141 = iand %139, %140
                                       // succs: b6 b85
                         if %141 {
                             block b6:     // preds: b5
-                            32    %1913 = ishl %1797.w, %10 (0x6)
-                            32    %5859 = iadd %5892 (0x18), %1913
-                            32x2  %2007 = @load_ssbo (%861, %5859) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                            32x4  %1923 = @load_ssbo (%861, %1913) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                            32    %6830 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                            32    %6383 = ffma %6830, %2007.x, %1923.x
-                                          @store_reg (%6383, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                            32    %6829 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                            32    %6384 = ffma %6829, %2007.y, %1923.y
-                                          @store_reg (%6384, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                            32    %6828 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                            32     %153 = fadd %6828, %1923.z
-                                          @store_reg (%153, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                            32     %155 = ult32 %1923.w, %1251
-                            32     %154 = ine32 %1923.w, %59 (0xffffffff)
+                            32    %1915 = ishl %1799.w, %10 (0x6)
+                            32    %5861 = iadd %5894 (0x18), %1915
+                            32x2  %2009 = @load_ssbo (%863, %5861) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                            32x4  %1925 = @load_ssbo (%863, %1915) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                            32    %6832 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            32    %6385 = ffma %6832, %2009.x, %1925.x
+                                          @store_reg (%6385, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                            32    %6831 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            32    %6386 = ffma %6831, %2009.y, %1925.y
+                                          @store_reg (%6386, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                            32    %6830 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                            32     %153 = fadd %6830, %1925.z
+                                          @store_reg (%153, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                            32     %155 = ult32 %1925.w, %1253
+                            32     %154 = ine32 %1925.w, %59 (0xffffffff)
                             32     %156 = iand %154, %155
                                           // succs: b7 b83
                             if %156 {
                                 block b7:     // preds: b6
-                                32    %2039 = ishl %1923.w, %10 (0x6)
-                                32    %5855 = iadd %5892 (0x18), %2039
-                                32x2  %2133 = @load_ssbo (%861, %5855) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                32x4  %2049 = @load_ssbo (%861, %2039) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                32    %6827 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                32    %6385 = ffma %6827, %2133.x, %2049.x
-                                              @store_reg (%6385, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                32    %6826 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                32    %6386 = ffma %6826, %2133.y, %2049.y
-                                              @store_reg (%6386, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                32    %6825 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                32     %168 = fadd %6825, %2049.z
-                                              @store_reg (%168, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                32     %170 = ult32 %2049.w, %1251
-                                32     %169 = ine32 %2049.w, %59 (0xffffffff)
+                                32    %2041 = ishl %1925.w, %10 (0x6)
+                                32    %5857 = iadd %5894 (0x18), %2041
+                                32x2  %2135 = @load_ssbo (%863, %5857) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                32x4  %2051 = @load_ssbo (%863, %2041) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                32    %6829 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                32    %6387 = ffma %6829, %2135.x, %2051.x
+                                              @store_reg (%6387, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                32    %6828 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                32    %6388 = ffma %6828, %2135.y, %2051.y
+                                              @store_reg (%6388, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                32    %6827 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                32     %168 = fadd %6827, %2051.z
+                                              @store_reg (%168, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                32     %170 = ult32 %2051.w, %1253
+                                32     %169 = ine32 %2051.w, %59 (0xffffffff)
                                 32     %171 = iand %169, %170
                                               // succs: b8 b81
                                 if %171 {
                                     block b8:     // preds: b7
-                                    32    %2165 = ishl %2049.w, %10 (0x6)
-                                    32    %5851 = iadd %5892 (0x18), %2165
-                                    32x2  %2259 = @load_ssbo (%861, %5851) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                    32x4  %2175 = @load_ssbo (%861, %2165) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                    32    %6824 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                    32    %6387 = ffma %6824, %2259.x, %2175.x
-                                                  @store_reg (%6387, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                    32    %6823 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                    32    %6388 = ffma %6823, %2259.y, %2175.y
-                                                  @store_reg (%6388, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                    32    %6822 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                    32     %183 = fadd %6822, %2175.z
-                                                  @store_reg (%183, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                    32     %185 = ult32 %2175.w, %1251
-                                    32     %184 = ine32 %2175.w, %59 (0xffffffff)
+                                    32    %2167 = ishl %2051.w, %10 (0x6)
+                                    32    %5853 = iadd %5894 (0x18), %2167
+                                    32x2  %2261 = @load_ssbo (%863, %5853) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                    32x4  %2177 = @load_ssbo (%863, %2167) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                    32    %6826 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    32    %6389 = ffma %6826, %2261.x, %2177.x
+                                                  @store_reg (%6389, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                    32    %6825 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    32    %6390 = ffma %6825, %2261.y, %2177.y
+                                                  @store_reg (%6390, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                    32    %6824 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                    32     %183 = fadd %6824, %2177.z
+                                                  @store_reg (%183, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                    32     %185 = ult32 %2177.w, %1253
+                                    32     %184 = ine32 %2177.w, %59 (0xffffffff)
                                     32     %186 = iand %184, %185
                                                   // succs: b9 b79
                                     if %186 {
                                         block b9:     // preds: b8
-                                        32    %2291 = ishl %2175.w, %10 (0x6)
-                                        32    %5847 = iadd %5892 (0x18), %2291
-                                        32x2  %2385 = @load_ssbo (%861, %5847) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                        32x4  %2301 = @load_ssbo (%861, %2291) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                        32    %6821 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                        32    %6389 = ffma %6821, %2385.x, %2301.x
-                                                      @store_reg (%6389, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                        32    %6820 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                        32    %6390 = ffma %6820, %2385.y, %2301.y
-                                                      @store_reg (%6390, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                        32    %6819 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                        32     %198 = fadd %6819, %2301.z
-                                                      @store_reg (%198, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                        32     %200 = ult32 %2301.w, %1251
-                                        32     %199 = ine32 %2301.w, %59 (0xffffffff)
+                                        32    %2293 = ishl %2177.w, %10 (0x6)
+                                        32    %5849 = iadd %5894 (0x18), %2293
+                                        32x2  %2387 = @load_ssbo (%863, %5849) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                        32x4  %2303 = @load_ssbo (%863, %2293) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                        32    %6823 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        32    %6391 = ffma %6823, %2387.x, %2303.x
+                                                      @store_reg (%6391, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                        32    %6822 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        32    %6392 = ffma %6822, %2387.y, %2303.y
+                                                      @store_reg (%6392, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                        32    %6821 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                        32     %198 = fadd %6821, %2303.z
+                                                      @store_reg (%198, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                        32     %200 = ult32 %2303.w, %1253
+                                        32     %199 = ine32 %2303.w, %59 (0xffffffff)
                                         32     %201 = iand %199, %200
                                                       // succs: b10 b77
                                         if %201 {
                                             block b10:    // preds: b9
-                                            32    %2417 = ishl %2301.w, %10 (0x6)
-                                            32    %5843 = iadd %5892 (0x18), %2417
-                                            32x2  %2511 = @load_ssbo (%861, %5843) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                            32x4  %2427 = @load_ssbo (%861, %2417) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                            32    %6818 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                            32    %6391 = ffma %6818, %2511.x, %2427.x
-                                                          @store_reg (%6391, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                            32    %6817 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                            32    %6392 = ffma %6817, %2511.y, %2427.y
-                                                          @store_reg (%6392, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                            32    %6816 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                            32     %213 = fadd %6816, %2427.z
-                                                          @store_reg (%213, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                            32     %215 = ult32 %2427.w, %1251
-                                            32     %214 = ine32 %2427.w, %59 (0xffffffff)
+                                            32    %2419 = ishl %2303.w, %10 (0x6)
+                                            32    %5845 = iadd %5894 (0x18), %2419
+                                            32x2  %2513 = @load_ssbo (%863, %5845) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                            32x4  %2429 = @load_ssbo (%863, %2419) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                            32    %6820 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            32    %6393 = ffma %6820, %2513.x, %2429.x
+                                                          @store_reg (%6393, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                            32    %6819 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            32    %6394 = ffma %6819, %2513.y, %2429.y
+                                                          @store_reg (%6394, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                            32    %6818 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                            32     %213 = fadd %6818, %2429.z
+                                                          @store_reg (%213, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                            32     %215 = ult32 %2429.w, %1253
+                                            32     %214 = ine32 %2429.w, %59 (0xffffffff)
                                             32     %216 = iand %214, %215
                                                           // succs: b11 b75
                                             if %216 {
                                                 block b11:    // preds: b10
-                                                32    %2543 = ishl %2427.w, %10 (0x6)
-                                                32    %5839 = iadd %5892 (0x18), %2543
-                                                32x2  %2637 = @load_ssbo (%861, %5839) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                32x4  %2553 = @load_ssbo (%861, %2543) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                32    %6815 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                32    %6393 = ffma %6815, %2637.x, %2553.x
-                                                              @store_reg (%6393, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                32    %6814 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                32    %6394 = ffma %6814, %2637.y, %2553.y
-                                                              @store_reg (%6394, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                32    %6813 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                32     %228 = fadd %6813, %2553.z
-                                                              @store_reg (%228, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                32     %230 = ult32 %2553.w, %1251
-                                                32     %229 = ine32 %2553.w, %59 (0xffffffff)
+                                                32    %2545 = ishl %2429.w, %10 (0x6)
+                                                32    %5841 = iadd %5894 (0x18), %2545
+                                                32x2  %2639 = @load_ssbo (%863, %5841) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                32x4  %2555 = @load_ssbo (%863, %2545) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                32    %6817 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                32    %6395 = ffma %6817, %2639.x, %2555.x
+                                                              @store_reg (%6395, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                32    %6816 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                32    %6396 = ffma %6816, %2639.y, %2555.y
+                                                              @store_reg (%6396, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                32    %6815 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                32     %228 = fadd %6815, %2555.z
+                                                              @store_reg (%228, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                32     %230 = ult32 %2555.w, %1253
+                                                32     %229 = ine32 %2555.w, %59 (0xffffffff)
                                                 32     %231 = iand %229, %230
                                                               // succs: b12 b73
                                                 if %231 {
                                                     block b12:    // preds: b11
-                                                    32    %2669 = ishl %2553.w, %10 (0x6)
-                                                    32    %5835 = iadd %5892 (0x18), %2669
-                                                    32x2  %2763 = @load_ssbo (%861, %5835) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                    32x4  %2679 = @load_ssbo (%861, %2669) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                    32    %6812 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                    32    %6395 = ffma %6812, %2763.x, %2679.x
-                                                                  @store_reg (%6395, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                    32    %6811 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                    32    %6396 = ffma %6811, %2763.y, %2679.y
-                                                                  @store_reg (%6396, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                    32    %6810 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                    32     %243 = fadd %6810, %2679.z
-                                                                  @store_reg (%243, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                    32     %245 = ult32 %2679.w, %1251
-                                                    32     %244 = ine32 %2679.w, %59 (0xffffffff)
+                                                    32    %2671 = ishl %2555.w, %10 (0x6)
+                                                    32    %5837 = iadd %5894 (0x18), %2671
+                                                    32x2  %2765 = @load_ssbo (%863, %5837) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                    32x4  %2681 = @load_ssbo (%863, %2671) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                    32    %6814 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    32    %6397 = ffma %6814, %2765.x, %2681.x
+                                                                  @store_reg (%6397, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                    32    %6813 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    32    %6398 = ffma %6813, %2765.y, %2681.y
+                                                                  @store_reg (%6398, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                    32    %6812 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                    32     %243 = fadd %6812, %2681.z
+                                                                  @store_reg (%243, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                    32     %245 = ult32 %2681.w, %1253
+                                                    32     %244 = ine32 %2681.w, %59 (0xffffffff)
                                                     32     %246 = iand %244, %245
                                                                   // succs: b13 b71
                                                     if %246 {
                                                         block b13:    // preds: b12
-                                                        32    %2795 = ishl %2679.w, %10 (0x6)
-                                                        32    %5831 = iadd %5892 (0x18), %2795
-                                                        32x2  %2889 = @load_ssbo (%861, %5831) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                        32x4  %2805 = @load_ssbo (%861, %2795) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                        32    %6809 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                        32    %6397 = ffma %6809, %2889.x, %2805.x
-                                                                      @store_reg (%6397, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                        32    %6808 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                        32    %6398 = ffma %6808, %2889.y, %2805.y
-                                                                      @store_reg (%6398, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                        32    %6807 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                        32     %258 = fadd %6807, %2805.z
-                                                                      @store_reg (%258, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                        32     %260 = ult32 %2805.w, %1251
-                                                        32     %259 = ine32 %2805.w, %59 (0xffffffff)
+                                                        32    %2797 = ishl %2681.w, %10 (0x6)
+                                                        32    %5833 = iadd %5894 (0x18), %2797
+                                                        32x2  %2891 = @load_ssbo (%863, %5833) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                        32x4  %2807 = @load_ssbo (%863, %2797) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                        32    %6811 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        32    %6399 = ffma %6811, %2891.x, %2807.x
+                                                                      @store_reg (%6399, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                        32    %6810 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        32    %6400 = ffma %6810, %2891.y, %2807.y
+                                                                      @store_reg (%6400, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                        32    %6809 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                        32     %258 = fadd %6809, %2807.z
+                                                                      @store_reg (%258, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                        32     %260 = ult32 %2807.w, %1253
+                                                        32     %259 = ine32 %2807.w, %59 (0xffffffff)
                                                         32     %261 = iand %259, %260
                                                                       // succs: b14 b69
                                                         if %261 {
                                                             block b14:    // preds: b13
-                                                            32    %2921 = ishl %2805.w, %10 (0x6)
-                                                            32    %5827 = iadd %5892 (0x18), %2921
-                                                            32x2  %3015 = @load_ssbo (%861, %5827) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                            32x4  %2931 = @load_ssbo (%861, %2921) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                            32    %6806 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                            32    %6399 = ffma %6806, %3015.x, %2931.x
-                                                                          @store_reg (%6399, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                            32    %6805 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                            32    %6400 = ffma %6805, %3015.y, %2931.y
-                                                                          @store_reg (%6400, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                            32    %6804 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                            32     %273 = fadd %6804, %2931.z
-                                                                          @store_reg (%273, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                            32     %275 = ult32 %2931.w, %1251
-                                                            32     %274 = ine32 %2931.w, %59 (0xffffffff)
+                                                            32    %2923 = ishl %2807.w, %10 (0x6)
+                                                            32    %5829 = iadd %5894 (0x18), %2923
+                                                            32x2  %3017 = @load_ssbo (%863, %5829) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                            32x4  %2933 = @load_ssbo (%863, %2923) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                            32    %6808 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            32    %6401 = ffma %6808, %3017.x, %2933.x
+                                                                          @store_reg (%6401, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                            32    %6807 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            32    %6402 = ffma %6807, %3017.y, %2933.y
+                                                                          @store_reg (%6402, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                            32    %6806 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                            32     %273 = fadd %6806, %2933.z
+                                                                          @store_reg (%273, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                            32     %275 = ult32 %2933.w, %1253
+                                                            32     %274 = ine32 %2933.w, %59 (0xffffffff)
                                                             32     %276 = iand %274, %275
                                                                           // succs: b15 b67
                                                             if %276 {
                                                                 block b15:    // preds: b14
-                                                                32    %3047 = ishl %2931.w, %10 (0x6)
-                                                                32    %5823 = iadd %5892 (0x18), %3047
-                                                                32x2  %3141 = @load_ssbo (%861, %5823) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                32x4  %3057 = @load_ssbo (%861, %3047) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                32    %6803 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                32    %6401 = ffma %6803, %3141.x, %3057.x
-                                                                              @store_reg (%6401, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                32    %6802 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                32    %6402 = ffma %6802, %3141.y, %3057.y
-                                                                              @store_reg (%6402, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                32    %6801 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                32     %288 = fadd %6801, %3057.z
-                                                                              @store_reg (%288, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                32     %290 = ult32 %3057.w, %1251
-                                                                32     %289 = ine32 %3057.w, %59 (0xffffffff)
+                                                                32    %3049 = ishl %2933.w, %10 (0x6)
+                                                                32    %5825 = iadd %5894 (0x18), %3049
+                                                                32x2  %3143 = @load_ssbo (%863, %5825) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                32x4  %3059 = @load_ssbo (%863, %3049) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                32    %6805 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                32    %6403 = ffma %6805, %3143.x, %3059.x
+                                                                              @store_reg (%6403, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                32    %6804 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                32    %6404 = ffma %6804, %3143.y, %3059.y
+                                                                              @store_reg (%6404, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                32    %6803 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                32     %288 = fadd %6803, %3059.z
+                                                                              @store_reg (%288, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                32     %290 = ult32 %3059.w, %1253
+                                                                32     %289 = ine32 %3059.w, %59 (0xffffffff)
                                                                 32     %291 = iand %289, %290
                                                                               // succs: b16 b65
                                                                 if %291 {
                                                                     block b16:    // preds: b15
-                                                                    32    %3173 = ishl %3057.w, %10 (0x6)
-                                                                    32    %5819 = iadd %5892 (0x18), %3173
-                                                                    32x2  %3267 = @load_ssbo (%861, %5819) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                    32x4  %3183 = @load_ssbo (%861, %3173) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                    32    %6800 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                    32    %6403 = ffma %6800, %3267.x, %3183.x
-                                                                                  @store_reg (%6403, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                    32    %6799 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                    32    %6404 = ffma %6799, %3267.y, %3183.y
-                                                                                  @store_reg (%6404, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                    32    %6798 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                    32     %303 = fadd %6798, %3183.z
-                                                                                  @store_reg (%303, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                    32     %305 = ult32 %3183.w, %1251
-                                                                    32     %304 = ine32 %3183.w, %59 (0xffffffff)
+                                                                    32    %3175 = ishl %3059.w, %10 (0x6)
+                                                                    32    %5821 = iadd %5894 (0x18), %3175
+                                                                    32x2  %3269 = @load_ssbo (%863, %5821) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                    32x4  %3185 = @load_ssbo (%863, %3175) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                    32    %6802 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    32    %6405 = ffma %6802, %3269.x, %3185.x
+                                                                                  @store_reg (%6405, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    32    %6801 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    32    %6406 = ffma %6801, %3269.y, %3185.y
+                                                                                  @store_reg (%6406, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    32    %6800 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                    32     %303 = fadd %6800, %3185.z
+                                                                                  @store_reg (%303, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                    32     %305 = ult32 %3185.w, %1253
+                                                                    32     %304 = ine32 %3185.w, %59 (0xffffffff)
                                                                     32     %306 = iand %304, %305
                                                                                   // succs: b17 b63
                                                                     if %306 {
                                                                         block b17:    // preds: b16
-                                                                        32    %3299 = ishl %3183.w, %10 (0x6)
-                                                                        32    %5815 = iadd %5892 (0x18), %3299
-                                                                        32x2  %3393 = @load_ssbo (%861, %5815) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                        32x4  %3309 = @load_ssbo (%861, %3299) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                        32    %6797 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                        32    %6405 = ffma %6797, %3393.x, %3309.x
-                                                                                      @store_reg (%6405, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                        32    %6796 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                        32    %6406 = ffma %6796, %3393.y, %3309.y
-                                                                                      @store_reg (%6406, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                        32    %6795 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                        32     %318 = fadd %6795, %3309.z
-                                                                                      @store_reg (%318, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                        32     %320 = ult32 %3309.w, %1251
-                                                                        32     %319 = ine32 %3309.w, %59 (0xffffffff)
+                                                                        32    %3301 = ishl %3185.w, %10 (0x6)
+                                                                        32    %5817 = iadd %5894 (0x18), %3301
+                                                                        32x2  %3395 = @load_ssbo (%863, %5817) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                        32x4  %3311 = @load_ssbo (%863, %3301) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                        32    %6799 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        32    %6407 = ffma %6799, %3395.x, %3311.x
+                                                                                      @store_reg (%6407, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        32    %6798 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        32    %6408 = ffma %6798, %3395.y, %3311.y
+                                                                                      @store_reg (%6408, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        32    %6797 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                        32     %318 = fadd %6797, %3311.z
+                                                                                      @store_reg (%318, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                        32     %320 = ult32 %3311.w, %1253
+                                                                        32     %319 = ine32 %3311.w, %59 (0xffffffff)
                                                                         32     %321 = iand %319, %320
                                                                                       // succs: b18 b61
                                                                         if %321 {
                                                                             block b18:    // preds: b17
-                                                                            32    %3425 = ishl %3309.w, %10 (0x6)
-                                                                            32    %5811 = iadd %5892 (0x18), %3425
-                                                                            32x2  %3519 = @load_ssbo (%861, %5811) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                            32x4  %3435 = @load_ssbo (%861, %3425) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                            32    %6794 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                            32    %6407 = ffma %6794, %3519.x, %3435.x
-                                                                                          @store_reg (%6407, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                            32    %6793 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                            32    %6408 = ffma %6793, %3519.y, %3435.y
-                                                                                          @store_reg (%6408, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                            32    %6792 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                            32     %333 = fadd %6792, %3435.z
-                                                                                          @store_reg (%333, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                            32     %335 = ult32 %3435.w, %1251
-                                                                            32     %334 = ine32 %3435.w, %59 (0xffffffff)
+                                                                            32    %3427 = ishl %3311.w, %10 (0x6)
+                                                                            32    %5813 = iadd %5894 (0x18), %3427
+                                                                            32x2  %3521 = @load_ssbo (%863, %5813) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                            32x4  %3437 = @load_ssbo (%863, %3427) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                            32    %6796 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            32    %6409 = ffma %6796, %3521.x, %3437.x
+                                                                                          @store_reg (%6409, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            32    %6795 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            32    %6410 = ffma %6795, %3521.y, %3437.y
+                                                                                          @store_reg (%6410, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            32    %6794 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                            32     %333 = fadd %6794, %3437.z
+                                                                                          @store_reg (%333, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                            32     %335 = ult32 %3437.w, %1253
+                                                                            32     %334 = ine32 %3437.w, %59 (0xffffffff)
                                                                             32     %336 = iand %334, %335
                                                                                           // succs: b19 b59
                                                                             if %336 {
                                                                                 block b19:    // preds: b18
-                                                                                32    %3551 = ishl %3435.w, %10 (0x6)
-                                                                                32    %5807 = iadd %5892 (0x18), %3551
-                                                                                32x2  %3645 = @load_ssbo (%861, %5807) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                32x4  %3561 = @load_ssbo (%861, %3551) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                32    %6791 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                32    %6409 = ffma %6791, %3645.x, %3561.x
-                                                                                              @store_reg (%6409, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                32    %6790 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                32    %6410 = ffma %6790, %3645.y, %3561.y
-                                                                                              @store_reg (%6410, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                32    %6789 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                32     %348 = fadd %6789, %3561.z
-                                                                                              @store_reg (%348, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                32     %350 = ult32 %3561.w, %1251
-                                                                                32     %349 = ine32 %3561.w, %59 (0xffffffff)
+                                                                                32    %3553 = ishl %3437.w, %10 (0x6)
+                                                                                32    %5809 = iadd %5894 (0x18), %3553
+                                                                                32x2  %3647 = @load_ssbo (%863, %5809) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                32x4  %3563 = @load_ssbo (%863, %3553) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                32    %6793 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                32    %6411 = ffma %6793, %3647.x, %3563.x
+                                                                                              @store_reg (%6411, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                32    %6792 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                32    %6412 = ffma %6792, %3647.y, %3563.y
+                                                                                              @store_reg (%6412, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                32    %6791 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                32     %348 = fadd %6791, %3563.z
+                                                                                              @store_reg (%348, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                32     %350 = ult32 %3563.w, %1253
+                                                                                32     %349 = ine32 %3563.w, %59 (0xffffffff)
                                                                                 32     %351 = iand %349, %350
                                                                                               // succs: b20 b57
                                                                                 if %351 {
                                                                                     block b20:    // preds: b19
-                                                                                    32    %3677 = ishl %3561.w, %10 (0x6)
-                                                                                    32    %5803 = iadd %5892 (0x18), %3677
-                                                                                    32x2  %3771 = @load_ssbo (%861, %5803) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                    32x4  %3687 = @load_ssbo (%861, %3677) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                    32    %6788 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                    32    %6411 = ffma %6788, %3771.x, %3687.x
-                                                                                                  @store_reg (%6411, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                    32    %6787 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                    32    %6412 = ffma %6787, %3771.y, %3687.y
-                                                                                                  @store_reg (%6412, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                    32    %6786 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                    32     %363 = fadd %6786, %3687.z
-                                                                                                  @store_reg (%363, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                    32     %365 = ult32 %3687.w, %1251
-                                                                                    32     %364 = ine32 %3687.w, %59 (0xffffffff)
+                                                                                    32    %3679 = ishl %3563.w, %10 (0x6)
+                                                                                    32    %5805 = iadd %5894 (0x18), %3679
+                                                                                    32x2  %3773 = @load_ssbo (%863, %5805) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                    32x4  %3689 = @load_ssbo (%863, %3679) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                    32    %6790 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    32    %6413 = ffma %6790, %3773.x, %3689.x
+                                                                                                  @store_reg (%6413, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    32    %6789 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    32    %6414 = ffma %6789, %3773.y, %3689.y
+                                                                                                  @store_reg (%6414, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    32    %6788 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                    32     %363 = fadd %6788, %3689.z
+                                                                                                  @store_reg (%363, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                    32     %365 = ult32 %3689.w, %1253
+                                                                                    32     %364 = ine32 %3689.w, %59 (0xffffffff)
                                                                                     32     %366 = iand %364, %365
                                                                                                   // succs: b21 b55
                                                                                     if %366 {
                                                                                         block b21:    // preds: b20
-                                                                                        32    %3803 = ishl %3687.w, %10 (0x6)
-                                                                                        32    %5799 = iadd %5892 (0x18), %3803
-                                                                                        32x2  %3897 = @load_ssbo (%861, %5799) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                        32x4  %3813 = @load_ssbo (%861, %3803) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                        32    %6785 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                        32    %6413 = ffma %6785, %3897.x, %3813.x
-                                                                                                      @store_reg (%6413, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                        32    %6784 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                        32    %6414 = ffma %6784, %3897.y, %3813.y
-                                                                                                      @store_reg (%6414, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                        32    %6783 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                        32     %378 = fadd %6783, %3813.z
-                                                                                                      @store_reg (%378, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                        32     %380 = ult32 %3813.w, %1251
-                                                                                        32     %379 = ine32 %3813.w, %59 (0xffffffff)
+                                                                                        32    %3805 = ishl %3689.w, %10 (0x6)
+                                                                                        32    %5801 = iadd %5894 (0x18), %3805
+                                                                                        32x2  %3899 = @load_ssbo (%863, %5801) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                        32x4  %3815 = @load_ssbo (%863, %3805) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                        32    %6787 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        32    %6415 = ffma %6787, %3899.x, %3815.x
+                                                                                                      @store_reg (%6415, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        32    %6786 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        32    %6416 = ffma %6786, %3899.y, %3815.y
+                                                                                                      @store_reg (%6416, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        32    %6785 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                        32     %378 = fadd %6785, %3815.z
+                                                                                                      @store_reg (%378, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                        32     %380 = ult32 %3815.w, %1253
+                                                                                        32     %379 = ine32 %3815.w, %59 (0xffffffff)
                                                                                         32     %381 = iand %379, %380
                                                                                                       // succs: b22 b53
                                                                                         if %381 {
                                                                                             block b22:    // preds: b21
-                                                                                            32    %3929 = ishl %3813.w, %10 (0x6)
-                                                                                            32    %5795 = iadd %5892 (0x18), %3929
-                                                                                            32x2  %4023 = @load_ssbo (%861, %5795) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                            32x4  %3939 = @load_ssbo (%861, %3929) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                            32    %6782 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                            32    %6415 = ffma %6782, %4023.x, %3939.x
-                                                                                                          @store_reg (%6415, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                            32    %6781 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                            32    %6416 = ffma %6781, %4023.y, %3939.y
-                                                                                                          @store_reg (%6416, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                            32    %6780 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                            32     %393 = fadd %6780, %3939.z
-                                                                                                          @store_reg (%393, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                            32     %395 = ult32 %3939.w, %1251
-                                                                                            32     %394 = ine32 %3939.w, %59 (0xffffffff)
+                                                                                            32    %3931 = ishl %3815.w, %10 (0x6)
+                                                                                            32    %5797 = iadd %5894 (0x18), %3931
+                                                                                            32x2  %4025 = @load_ssbo (%863, %5797) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                            32x4  %3941 = @load_ssbo (%863, %3931) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                            32    %6784 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            32    %6417 = ffma %6784, %4025.x, %3941.x
+                                                                                                          @store_reg (%6417, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            32    %6783 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            32    %6418 = ffma %6783, %4025.y, %3941.y
+                                                                                                          @store_reg (%6418, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            32    %6782 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                            32     %393 = fadd %6782, %3941.z
+                                                                                                          @store_reg (%393, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                            32     %395 = ult32 %3941.w, %1253
+                                                                                            32     %394 = ine32 %3941.w, %59 (0xffffffff)
                                                                                             32     %396 = iand %394, %395
                                                                                                           // succs: b23 b51
                                                                                             if %396 {
                                                                                                 block b23:    // preds: b22
-                                                                                                32    %4055 = ishl %3939.w, %10 (0x6)
-                                                                                                32    %5791 = iadd %5892 (0x18), %4055
-                                                                                                32x2  %4149 = @load_ssbo (%861, %5791) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                32x4  %4065 = @load_ssbo (%861, %4055) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                32    %6779 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                32    %6417 = ffma %6779, %4149.x, %4065.x
-                                                                                                              @store_reg (%6417, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                32    %6778 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                32    %6418 = ffma %6778, %4149.y, %4065.y
-                                                                                                              @store_reg (%6418, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                32    %6777 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                32     %408 = fadd %6777, %4065.z
-                                                                                                              @store_reg (%408, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                32     %410 = ult32 %4065.w, %1251
-                                                                                                32     %409 = ine32 %4065.w, %59 (0xffffffff)
+                                                                                                32    %4057 = ishl %3941.w, %10 (0x6)
+                                                                                                32    %5793 = iadd %5894 (0x18), %4057
+                                                                                                32x2  %4151 = @load_ssbo (%863, %5793) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                32x4  %4067 = @load_ssbo (%863, %4057) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                32    %6781 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                32    %6419 = ffma %6781, %4151.x, %4067.x
+                                                                                                              @store_reg (%6419, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                32    %6780 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                32    %6420 = ffma %6780, %4151.y, %4067.y
+                                                                                                              @store_reg (%6420, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                32    %6779 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                32     %408 = fadd %6779, %4067.z
+                                                                                                              @store_reg (%408, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                32     %410 = ult32 %4067.w, %1253
+                                                                                                32     %409 = ine32 %4067.w, %59 (0xffffffff)
                                                                                                 32     %411 = iand %409, %410
                                                                                                               // succs: b24 b49
                                                                                                 if %411 {
                                                                                                     block b24:    // preds: b23
-                                                                                                    32    %4181 = ishl %4065.w, %10 (0x6)
-                                                                                                    32    %5787 = iadd %5892 (0x18), %4181
-                                                                                                    32x2  %4275 = @load_ssbo (%861, %5787) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                    32x4  %4191 = @load_ssbo (%861, %4181) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                    32    %6776 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                    32    %6419 = ffma %6776, %4275.x, %4191.x
-                                                                                                                  @store_reg (%6419, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                    32    %6775 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                    32    %6420 = ffma %6775, %4275.y, %4191.y
-                                                                                                                  @store_reg (%6420, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                    32    %6774 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                    32     %423 = fadd %6774, %4191.z
-                                                                                                                  @store_reg (%423, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                    32     %425 = ult32 %4191.w, %1251
-                                                                                                    32     %424 = ine32 %4191.w, %59 (0xffffffff)
+                                                                                                    32    %4183 = ishl %4067.w, %10 (0x6)
+                                                                                                    32    %5789 = iadd %5894 (0x18), %4183
+                                                                                                    32x2  %4277 = @load_ssbo (%863, %5789) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                    32x4  %4193 = @load_ssbo (%863, %4183) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                    32    %6778 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    32    %6421 = ffma %6778, %4277.x, %4193.x
+                                                                                                                  @store_reg (%6421, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    32    %6777 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    32    %6422 = ffma %6777, %4277.y, %4193.y
+                                                                                                                  @store_reg (%6422, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    32    %6776 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                    32     %423 = fadd %6776, %4193.z
+                                                                                                                  @store_reg (%423, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                    32     %425 = ult32 %4193.w, %1253
+                                                                                                    32     %424 = ine32 %4193.w, %59 (0xffffffff)
                                                                                                     32     %426 = iand %424, %425
                                                                                                                   // succs: b25 b47
                                                                                                     if %426 {
                                                                                                         block b25:    // preds: b24
-                                                                                                        32    %4307 = ishl %4191.w, %10 (0x6)
-                                                                                                        32    %5783 = iadd %5892 (0x18), %4307
-                                                                                                        32x2  %4401 = @load_ssbo (%861, %5783) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                        32x4  %4317 = @load_ssbo (%861, %4307) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                        32    %6773 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                        32    %6421 = ffma %6773, %4401.x, %4317.x
-                                                                                                                      @store_reg (%6421, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                        32    %6772 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                        32    %6422 = ffma %6772, %4401.y, %4317.y
-                                                                                                                      @store_reg (%6422, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                        32    %6771 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                        32     %438 = fadd %6771, %4317.z
-                                                                                                                      @store_reg (%438, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                        32     %440 = ult32 %4317.w, %1251
-                                                                                                        32     %439 = ine32 %4317.w, %59 (0xffffffff)
+                                                                                                        32    %4309 = ishl %4193.w, %10 (0x6)
+                                                                                                        32    %5785 = iadd %5894 (0x18), %4309
+                                                                                                        32x2  %4403 = @load_ssbo (%863, %5785) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                        32x4  %4319 = @load_ssbo (%863, %4309) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                        32    %6775 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        32    %6423 = ffma %6775, %4403.x, %4319.x
+                                                                                                                      @store_reg (%6423, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        32    %6774 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        32    %6424 = ffma %6774, %4403.y, %4319.y
+                                                                                                                      @store_reg (%6424, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        32    %6773 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                        32     %438 = fadd %6773, %4319.z
+                                                                                                                      @store_reg (%438, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                        32     %440 = ult32 %4319.w, %1253
+                                                                                                        32     %439 = ine32 %4319.w, %59 (0xffffffff)
                                                                                                         32     %441 = iand %439, %440
                                                                                                                       // succs: b26 b45
                                                                                                         if %441 {
                                                                                                             block b26:    // preds: b25
-                                                                                                            32    %4433 = ishl %4317.w, %10 (0x6)
-                                                                                                            32    %5779 = iadd %5892 (0x18), %4433
-                                                                                                            32x2  %4527 = @load_ssbo (%861, %5779) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                            32x4  %4443 = @load_ssbo (%861, %4433) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                            32    %6770 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                            32    %6423 = ffma %6770, %4527.x, %4443.x
-                                                                                                                          @store_reg (%6423, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                            32    %6769 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                            32    %6424 = ffma %6769, %4527.y, %4443.y
-                                                                                                                          @store_reg (%6424, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                            32    %6768 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                            32     %453 = fadd %6768, %4443.z
-                                                                                                                          @store_reg (%453, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                            32     %455 = ult32 %4443.w, %1251
-                                                                                                            32     %454 = ine32 %4443.w, %59 (0xffffffff)
+                                                                                                            32    %4435 = ishl %4319.w, %10 (0x6)
+                                                                                                            32    %5781 = iadd %5894 (0x18), %4435
+                                                                                                            32x2  %4529 = @load_ssbo (%863, %5781) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                            32x4  %4445 = @load_ssbo (%863, %4435) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                            32    %6772 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            32    %6425 = ffma %6772, %4529.x, %4445.x
+                                                                                                                          @store_reg (%6425, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            32    %6771 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            32    %6426 = ffma %6771, %4529.y, %4445.y
+                                                                                                                          @store_reg (%6426, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            32    %6770 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                            32     %453 = fadd %6770, %4445.z
+                                                                                                                          @store_reg (%453, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                            32     %455 = ult32 %4445.w, %1253
+                                                                                                            32     %454 = ine32 %4445.w, %59 (0xffffffff)
                                                                                                             32     %456 = iand %454, %455
                                                                                                                           // succs: b27 b43
                                                                                                             if %456 {
                                                                                                                 block b27:    // preds: b26
-                                                                                                                32    %4559 = ishl %4443.w, %10 (0x6)
-                                                                                                                32    %5775 = iadd %5892 (0x18), %4559
-                                                                                                                32x2  %4653 = @load_ssbo (%861, %5775) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                32x4  %4569 = @load_ssbo (%861, %4559) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                32    %6767 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                32    %6425 = ffma %6767, %4653.x, %4569.x
-                                                                                                                              @store_reg (%6425, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                32    %6766 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                32    %6426 = ffma %6766, %4653.y, %4569.y
-                                                                                                                              @store_reg (%6426, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                32    %6765 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                32     %468 = fadd %6765, %4569.z
-                                                                                                                              @store_reg (%468, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                32     %470 = ult32 %4569.w, %1251
-                                                                                                                32     %469 = ine32 %4569.w, %59 (0xffffffff)
+                                                                                                                32    %4561 = ishl %4445.w, %10 (0x6)
+                                                                                                                32    %5777 = iadd %5894 (0x18), %4561
+                                                                                                                32x2  %4655 = @load_ssbo (%863, %5777) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                32x4  %4571 = @load_ssbo (%863, %4561) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                32    %6769 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                32    %6427 = ffma %6769, %4655.x, %4571.x
+                                                                                                                              @store_reg (%6427, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                32    %6768 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                32    %6428 = ffma %6768, %4655.y, %4571.y
+                                                                                                                              @store_reg (%6428, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                32    %6767 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                32     %468 = fadd %6767, %4571.z
+                                                                                                                              @store_reg (%468, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                32     %470 = ult32 %4571.w, %1253
+                                                                                                                32     %469 = ine32 %4571.w, %59 (0xffffffff)
                                                                                                                 32     %471 = iand %469, %470
                                                                                                                               // succs: b28 b41
                                                                                                                 if %471 {
                                                                                                                     block b28:    // preds: b27
-                                                                                                                    32    %4685 = ishl %4569.w, %10 (0x6)
-                                                                                                                    32    %5771 = iadd %5892 (0x18), %4685
-                                                                                                                    32x2  %4779 = @load_ssbo (%861, %5771) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                    32x4  %4695 = @load_ssbo (%861, %4685) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                    32    %6764 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                    32    %6427 = ffma %6764, %4779.x, %4695.x
-                                                                                                                                  @store_reg (%6427, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                    32    %6763 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                    32    %6428 = ffma %6763, %4779.y, %4695.y
-                                                                                                                                  @store_reg (%6428, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                    32    %6762 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                    32     %483 = fadd %6762, %4695.z
-                                                                                                                                  @store_reg (%483, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                    32     %485 = ult32 %4695.w, %1251
-                                                                                                                    32     %484 = ine32 %4695.w, %59 (0xffffffff)
+                                                                                                                    32    %4687 = ishl %4571.w, %10 (0x6)
+                                                                                                                    32    %5773 = iadd %5894 (0x18), %4687
+                                                                                                                    32x2  %4781 = @load_ssbo (%863, %5773) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                    32x4  %4697 = @load_ssbo (%863, %4687) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                    32    %6766 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    32    %6429 = ffma %6766, %4781.x, %4697.x
+                                                                                                                                  @store_reg (%6429, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    32    %6765 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    32    %6430 = ffma %6765, %4781.y, %4697.y
+                                                                                                                                  @store_reg (%6430, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    32    %6764 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                    32     %483 = fadd %6764, %4697.z
+                                                                                                                                  @store_reg (%483, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                    32     %485 = ult32 %4697.w, %1253
+                                                                                                                    32     %484 = ine32 %4697.w, %59 (0xffffffff)
                                                                                                                     32     %486 = iand %484, %485
                                                                                                                                   // succs: b29 b39
                                                                                                                     if %486 {
                                                                                                                         block b29:    // preds: b28
-                                                                                                                        32    %4811 = ishl %4695.w, %10 (0x6)
-                                                                                                                        32    %5767 = iadd %5892 (0x18), %4811
-                                                                                                                        32x2  %4905 = @load_ssbo (%861, %5767) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                        32x4  %4821 = @load_ssbo (%861, %4811) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                        32    %6761 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                        32    %6429 = ffma %6761, %4905.x, %4821.x
-                                                                                                                                      @store_reg (%6429, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                        32    %6760 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                        32    %6430 = ffma %6760, %4905.y, %4821.y
-                                                                                                                                      @store_reg (%6430, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                        32    %6759 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                        32     %498 = fadd %6759, %4821.z
-                                                                                                                                      @store_reg (%498, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                        32     %500 = ult32 %4821.w, %1251
-                                                                                                                        32     %499 = ine32 %4821.w, %59 (0xffffffff)
+                                                                                                                        32    %4813 = ishl %4697.w, %10 (0x6)
+                                                                                                                        32    %5769 = iadd %5894 (0x18), %4813
+                                                                                                                        32x2  %4907 = @load_ssbo (%863, %5769) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                        32x4  %4823 = @load_ssbo (%863, %4813) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                        32    %6763 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        32    %6431 = ffma %6763, %4907.x, %4823.x
+                                                                                                                                      @store_reg (%6431, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        32    %6762 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        32    %6432 = ffma %6762, %4907.y, %4823.y
+                                                                                                                                      @store_reg (%6432, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        32    %6761 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                        32     %498 = fadd %6761, %4823.z
+                                                                                                                                      @store_reg (%498, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                        32     %500 = ult32 %4823.w, %1253
+                                                                                                                        32     %499 = ine32 %4823.w, %59 (0xffffffff)
                                                                                                                         32     %501 = iand %499, %500
                                                                                                                                       // succs: b30 b37
                                                                                                                         if %501 {
                                                                                                                             block b30:    // preds: b29
-                                                                                                                            32    %4937 = ishl %4821.w, %10 (0x6)
-                                                                                                                            32    %5763 = iadd %5892 (0x18), %4937
-                                                                                                                            32x2  %5031 = @load_ssbo (%861, %5763) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                            32x4  %4947 = @load_ssbo (%861, %4937) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                            32    %6758 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                            32    %6431 = ffma %6758, %5031.x, %4947.x
-                                                                                                                                          @store_reg (%6431, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                            32    %6757 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                            32    %6432 = ffma %6757, %5031.y, %4947.y
-                                                                                                                                          @store_reg (%6432, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                            32    %6756 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                            32     %513 = fadd %6756, %4947.z
-                                                                                                                                          @store_reg (%513, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                            32     %515 = ult32 %4947.w, %1251
-                                                                                                                            32     %514 = ine32 %4947.w, %59 (0xffffffff)
+                                                                                                                            32    %4939 = ishl %4823.w, %10 (0x6)
+                                                                                                                            32    %5765 = iadd %5894 (0x18), %4939
+                                                                                                                            32x2  %5033 = @load_ssbo (%863, %5765) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                            32x4  %4949 = @load_ssbo (%863, %4939) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                            32    %6760 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            32    %6433 = ffma %6760, %5033.x, %4949.x
+                                                                                                                                          @store_reg (%6433, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            32    %6759 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            32    %6434 = ffma %6759, %5033.y, %4949.y
+                                                                                                                                          @store_reg (%6434, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            32    %6758 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                            32     %513 = fadd %6758, %4949.z
+                                                                                                                                          @store_reg (%513, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                            32     %515 = ult32 %4949.w, %1253
+                                                                                                                            32     %514 = ine32 %4949.w, %59 (0xffffffff)
                                                                                                                             32     %516 = iand %514, %515
                                                                                                                                           // succs: b31 b35
                                                                                                                             if %516 {
                                                                                                                                 block b31:    // preds: b30
-                                                                                                                                32    %5063 = ishl %4947.w, %10 (0x6)
-                                                                                                                                32    %5759 = iadd %5892 (0x18), %5063
-                                                                                                                                32x2  %5157 = @load_ssbo (%861, %5759) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                                32x4  %5073 = @load_ssbo (%861, %5063) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                                32    %6755 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                32    %6433 = ffma %6755, %5157.x, %5073.x
-                                                                                                                                              @store_reg (%6433, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                                32    %6754 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                32    %6434 = ffma %6754, %5157.y, %5073.y
-                                                                                                                                              @store_reg (%6434, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                                32    %6753 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                32     %528 = fadd %6753, %5073.z
-                                                                                                                                              @store_reg (%528, %6745) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                                32     %530 = ult32 %5073.w, %1251
-                                                                                                                                32     %529 = ine32 %5073.w, %59 (0xffffffff)
+                                                                                                                                32    %5065 = ishl %4949.w, %10 (0x6)
+                                                                                                                                32    %5761 = iadd %5894 (0x18), %5065
+                                                                                                                                32x2  %5159 = @load_ssbo (%863, %5761) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                                32x4  %5075 = @load_ssbo (%863, %5065) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                                32    %6757 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                32    %6435 = ffma %6757, %5159.x, %5075.x
+                                                                                                                                              @store_reg (%6435, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                32    %6756 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                32    %6436 = ffma %6756, %5159.y, %5075.y
+                                                                                                                                              @store_reg (%6436, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                32    %6755 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                32     %528 = fadd %6755, %5075.z
+                                                                                                                                              @store_reg (%528, %6747) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                32     %530 = ult32 %5075.w, %1253
+                                                                                                                                32     %529 = ine32 %5075.w, %59 (0xffffffff)
                                                                                                                                 32     %531 = iand %529, %530
                                                                                                                                               // succs: b32 b33
                                                                                                                                 if %531 {
                                                                                                                                     block b32:    // preds: b31
-                                                                                                                                    32    %5189 = ishl %5073.w, %10 (0x6)
-                                                                                                                                    32    %5757 = iadd %5892 (0x18), %5189
-                                                                                                                                    32x2  %5241 = @load_ssbo (%861, %5757) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
-                                                                                                                                    32x3  %5199 = @load_ssbo (%861, %5189) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
-                                                                                                                                    32    %6752 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                    32    %6435 = ffma %6752, %5241.x, %5199.x
-                                                                                                                                                  @store_reg (%6435, %6735) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                                    32    %6751 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                    32    %6436 = ffma %6751, %5241.y, %5199.y
-                                                                                                                                                  @store_reg (%6436, %6740) (base=0, wrmask=x, legacy_fsat=0)
-                                                                                                                                    32    %6750 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-                                                                                                                                    32     %541 = fadd %6750, %5199.z
-                                                                                                                                                  @store_reg (%541, %6745) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    32    %5191 = ishl %5075.w, %10 (0x6)
+                                                                                                                                    32    %5759 = iadd %5894 (0x18), %5191
+                                                                                                                                    32x2  %5243 = @load_ssbo (%863, %5759) (access=readonly|reorderable, align_mul=64, align_offset=24, offset_shift=0)
+                                                                                                                                    32x3  %5201 = @load_ssbo (%863, %5191) (access=readonly|reorderable, align_mul=64, align_offset=0, offset_shift=0)
+                                                                                                                                    32    %6754 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    32    %6437 = ffma %6754, %5243.x, %5201.x
+                                                                                                                                                  @store_reg (%6437, %6737) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    32    %6753 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    32    %6438 = ffma %6753, %5243.y, %5201.y
+                                                                                                                                                  @store_reg (%6438, %6742) (base=0, wrmask=x, legacy_fsat=0)
+                                                                                                                                    32    %6752 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+                                                                                                                                    32     %541 = fadd %6752, %5201.z
+                                                                                                                                                  @store_reg (%541, %6747) (base=0, wrmask=x, legacy_fsat=0)
                                                                                                                                                   // succs: b34
                                                                                                                                 } else {
                                                                                                                                     block b33:  // preds: b31, succs: b34
@@ -802,106 +802,108 @@ impl vs_main {
         block b94:  // preds: b92 b93, succs: b96
     } else {
         block b95:    // preds: b0
-        32      %58 = mov %878.z
-                      @store_reg (%58, %6745) (base=0, wrmask=x, legacy_fsat=0)
+        32      %58 = mov %880.z
+                      @store_reg (%58, %6747) (base=0, wrmask=x, legacy_fsat=0)
                       // succs: b96
     }
     block b96:    // preds: b94 b95
-    32    %5747 = load_const (0x00000050 = 80)
-    32x3  %5278 = @load_ssbo (%1239, %5747 (0x50)) (access=readonly|reorderable, align_mul=1073741824, align_offset=80, offset_shift=0)
-    32     %647 = imul %5278.x, %5278.y
-    32    %5890 = load_const (0x00000020 = 32)
-    32    %5891 = iadd %5890 (0x20), %868
-    32x4  %1046 = @load_ssbo (%861, %5891) (access=readonly|reorderable, align_mul=64, align_offset=32, offset_shift=0)
-    32     %638 = extract_u8 %1046.w, %0 (0x0)
-    32     %649 = ieq32 %638, %5731 (0x2)
-    32     %648 = ieq32 %638, %5523 (0x1)
+    32    %5749 = load_const (0x00000050 = 80)
+    32x3  %5280 = @load_ssbo (%1241, %5749 (0x50)) (access=readonly|reorderable, align_mul=1073741824, align_offset=80, offset_shift=0)
+    32     %647 = imul %5280.x, %5280.y
+    32    %5892 = load_const (0x00000020 = 32)
+    32    %5893 = iadd %5892 (0x20), %870
+    32x4  %1048 = @load_ssbo (%863, %5893) (access=readonly|reorderable, align_mul=64, align_offset=32, offset_shift=0)
+    32     %638 = extract_u8 %1048.w, %0 (0x0)
+    32     %649 = ieq32 %638, %5733 (0x2)
+    32     %648 = ieq32 %638, %5525 (0x1)
     32     %650 = ior %648, %649
-    32     %653 = ine32 %5278.z, %0 (0x0)
-    32     %654 = iand %650, %653
-    32    %5882 = load_const (0x00000030 = 48)
-    32    %5883 = iadd %5882 (0x30), %868
-    32    %1214 = @load_ssbo (%861, %5883) (access=readonly|reorderable, align_mul=64, align_offset=48, offset_shift=0)
-    32     %655 = ult32 %1214, %5278.z
-    32     %656 = iand %654, %655
-    32     %641 = extract_u16 %1046.z, %0 (0x0)
-    32     %657 = ine32 %641, %0 (0x0)
+    32     %651 = ieq32 %638, %20 (0x3)
+    32     %652 = ior %650, %651
+    32     %655 = ine32 %5280.z, %0 (0x0)
+    32     %656 = iand %652, %655
+    32    %5884 = load_const (0x00000030 = 48)
+    32    %5885 = iadd %5884 (0x30), %870
+    32    %1216 = @load_ssbo (%863, %5885) (access=readonly|reorderable, align_mul=64, align_offset=48, offset_shift=0)
+    32     %657 = ult32 %1216, %5280.z
     32     %658 = iand %656, %657
-    32     %642 = extract_u16 %1046.z, %5523 (0x1)
-    32     %659 = ine32 %642, %0 (0x0)
+    32     %641 = extract_u16 %1048.z, %0 (0x0)
+    32     %659 = ine32 %641, %0 (0x0)
     32     %660 = iand %658, %659
-    32     %639 = extract_u16 %1046.y, %0 (0x0)
-    32     %661 = iadd %639, %641
-    32     %662 = uge32 %5278.x, %661
-    32     %663 = iand %660, %662
-    32     %640 = extract_u16 %1046.y, %5523 (0x1)
-    32     %664 = iadd %640, %642
-    32     %665 = uge32 %5278.y, %664
-    32     %666 = iand %663, %665
-    32x16 %6309 = @load_ssbo_uniform_block_intel (%1239, %0 (0x0)) (access=readonly|reorderable, align_mul=1073741824, align_offset=0, base=0)
-    32    %6749 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %676 = ffma %6309.i, %6749, %6309.m
-    32    %6444 = fneg %6309.j
-    32    %6445 = fneg %6309.n
-    32    %6748 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %6446 = ffma %6444, %6748, %6445
-    32    %6747 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %678 = ffma %6309.k, %6747, %6309.o
-    32    %6746 = @load_reg (%6745) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %679 = ffma %6309.l, %6746, %6309.p
-    32    %6744 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %680 = ffma %6309.e, %6744, %676
-    32    %6441 = fneg %6309.f
-    32    %6743 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %6443 = ffma %6441, %6743, %6446
-    32    %6742 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %682 = ffma %6309.g, %6742, %678
-    32    %6741 = @load_reg (%6740) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %683 = ffma %6309.h, %6741, %679
-    32    %6739 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %684 = ffma %6309.a, %6739, %680
-    32    %6438 = fneg %6309.b
-    32    %6738 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %6440 = ffma %6438, %6738, %6443
-    32    %6737 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %686 = ffma %6309.c, %6737, %682
-    32    %6736 = @load_reg (%6735) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32     %687 = ffma %6309.d, %6736, %683
-    32     %704 = imul %1214, %647
-    32     %705 = imul %5278.z, %647
-    32     %706 = b32csel %666, %638, %0 (0x0)
-    32     %707 = b32csel %666, %704, %0 (0x0)
-    32     %708 = b32csel %666, %5278.x, %0 (0x0)
-    32     %709 = b32csel %666, %705, %0 (0x0)
-    32     %710 = b32csel %666, %639, %0 (0x0)
-    32     %711 = b32csel %666, %640, %0 (0x0)
-    32     %702 = iadd %661, %59 (0xffffffff)
-    32     %712 = b32csel %666, %702, %0 (0x0)
-    32     %703 = iadd %664, %59 (0xffffffff)
-    32     %713 = b32csel %666, %703, %0 (0x0)
-    32x4  %5916 = vec4 %684, %6440, %686, %687
-                  @store_output (%5916, %0 (0x0)) (base=0, range=1, wrmask=xyzw, component=0, src_type=float32, io location=VARYING_SLOT_POS slots=1, xfb(), xfb2())  // clip_pos
-    32     %688 = extract_u8 %1046.x, %0 (0x0)
-    32     %689 = extract_u8 %1046.x, %5523 (0x1)
-    32     %690 = extract_u8 %1046.x, %5731 (0x2)
-    32     %691 = extract_u8 %1046.x, %20 (0x3)
-    32     %692 = u2f32 %688
-    32     %693 = u2f32 %689
+    32     %642 = extract_u16 %1048.z, %5525 (0x1)
+    32     %661 = ine32 %642, %0 (0x0)
+    32     %662 = iand %660, %661
+    32     %639 = extract_u16 %1048.y, %0 (0x0)
+    32     %663 = iadd %639, %641
+    32     %664 = uge32 %5280.x, %663
+    32     %665 = iand %662, %664
+    32     %640 = extract_u16 %1048.y, %5525 (0x1)
+    32     %666 = iadd %640, %642
+    32     %667 = uge32 %5280.y, %666
+    32     %668 = iand %665, %667
+    32x16 %6311 = @load_ssbo_uniform_block_intel (%1241, %0 (0x0)) (access=readonly|reorderable, align_mul=1073741824, align_offset=0, base=0)
+    32    %6751 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %678 = ffma %6311.i, %6751, %6311.m
+    32    %6446 = fneg %6311.j
+    32    %6447 = fneg %6311.n
+    32    %6750 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %6448 = ffma %6446, %6750, %6447
+    32    %6749 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %680 = ffma %6311.k, %6749, %6311.o
+    32    %6748 = @load_reg (%6747) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %681 = ffma %6311.l, %6748, %6311.p
+    32    %6746 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %682 = ffma %6311.e, %6746, %678
+    32    %6443 = fneg %6311.f
+    32    %6745 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %6445 = ffma %6443, %6745, %6448
+    32    %6744 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %684 = ffma %6311.g, %6744, %680
+    32    %6743 = @load_reg (%6742) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %685 = ffma %6311.h, %6743, %681
+    32    %6741 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %686 = ffma %6311.a, %6741, %682
+    32    %6440 = fneg %6311.b
+    32    %6740 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %6442 = ffma %6440, %6740, %6445
+    32    %6739 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %688 = ffma %6311.c, %6739, %684
+    32    %6738 = @load_reg (%6737) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32     %689 = ffma %6311.d, %6738, %685
+    32     %706 = imul %1216, %647
+    32     %707 = imul %5280.z, %647
+    32     %708 = b32csel %668, %638, %0 (0x0)
+    32     %709 = b32csel %668, %706, %0 (0x0)
+    32     %710 = b32csel %668, %5280.x, %0 (0x0)
+    32     %711 = b32csel %668, %707, %0 (0x0)
+    32     %712 = b32csel %668, %639, %0 (0x0)
+    32     %713 = b32csel %668, %640, %0 (0x0)
+    32     %704 = iadd %663, %59 (0xffffffff)
+    32     %714 = b32csel %668, %704, %0 (0x0)
+    32     %705 = iadd %666, %59 (0xffffffff)
+    32     %715 = b32csel %668, %705, %0 (0x0)
+    32x4  %5918 = vec4 %686, %6442, %688, %689
+                  @store_output (%5918, %0 (0x0)) (base=0, range=1, wrmask=xyzw, component=0, src_type=float32, io location=VARYING_SLOT_POS slots=1, xfb(), xfb2())  // clip_pos
+    32     %690 = extract_u8 %1048.x, %0 (0x0)
+    32     %691 = extract_u8 %1048.x, %5525 (0x1)
+    32     %692 = extract_u8 %1048.x, %5733 (0x2)
+    32     %693 = extract_u8 %1048.x, %20 (0x3)
     32     %694 = u2f32 %690
     32     %695 = u2f32 %691
-    32     %696 = load_const (0x3b808081 = 0.003922)
-    32     %697 = fmul %692, %696 (0.003922)
-    32     %698 = fmul %693, %696 (0.003922)
-    32     %699 = fmul %694, %696 (0.003922)
-    32     %700 = fmul %695, %696 (0.003922)
-    32x4  %5921 = vec4 %697, %698, %699, %700
-                  @store_output (%5921, %0 (0x0)) (base=32, range=1, wrmask=xyzw, component=0, src_type=float32, io location=VARYING_SLOT_VAR0 slots=1, xfb(), xfb2())  // color
-    32x2  %5924 = vec2 %31, %32
-                  @store_output (%5924, %0 (0x0)) (base=33, range=1, wrmask=xy, component=0, src_type=float32, io location=VARYING_SLOT_VAR1 slots=1, xfb(), xfb2())  // local_uv
-    32x4  %5929 = vec4 %710, %711, %712, %713
-                  @store_output (%5929, %0 (0x0)) (base=34, range=1, wrmask=xyzw, component=0, src_type=uint32, io location=VARYING_SLOT_VAR2 slots=1, xfb(), xfb2())  // tex_bounds
-    32x4  %5934 = vec4 %706, %707, %708, %709
-                  @store_output (%5934, %0 (0x0)) (base=35, range=1, wrmask=xyzw, component=0, src_type=uint32, io location=VARYING_SLOT_VAR3 slots=1, xfb(), xfb2())  // atlas_meta
+    32     %696 = u2f32 %692
+    32     %697 = u2f32 %693
+    32     %698 = load_const (0x3b808081 = 0.003922)
+    32     %699 = fmul %694, %698 (0.003922)
+    32     %700 = fmul %695, %698 (0.003922)
+    32     %701 = fmul %696, %698 (0.003922)
+    32     %702 = fmul %697, %698 (0.003922)
+    32x4  %5923 = vec4 %699, %700, %701, %702
+                  @store_output (%5923, %0 (0x0)) (base=32, range=1, wrmask=xyzw, component=0, src_type=float32, io location=VARYING_SLOT_VAR0 slots=1, xfb(), xfb2())  // color
+    32x2  %5926 = vec2 %31, %32
+                  @store_output (%5926, %0 (0x0)) (base=33, range=1, wrmask=xy, component=0, src_type=float32, io location=VARYING_SLOT_VAR1 slots=1, xfb(), xfb2())  // local_uv
+    32x4  %5931 = vec4 %712, %713, %714, %715
+                  @store_output (%5931, %0 (0x0)) (base=34, range=1, wrmask=xyzw, component=0, src_type=uint32, io location=VARYING_SLOT_VAR2 slots=1, xfb(), xfb2())  // tex_bounds
+    32x4  %5936 = vec4 %708, %709, %710, %711
+                  @store_output (%5936, %0 (0x0)) (base=35, range=1, wrmask=xyzw, component=0, src_type=uint32, io location=VARYING_SLOT_VAR3 slots=1, xfb(), xfb2())  // atlas_meta
                   // succs: b97
     block b97:
 }

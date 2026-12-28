@@ -29,17 +29,17 @@
       "simd_width": 8,
       "stage": "vertex",
       "statistics": {
-        "Cycle Count": 6654,
+        "Cycle Count": 6684,
         "Fill Count": 0,
         "GRF registers": 0,
-        "Instruction Count": 492,
+        "Instruction Count": 494,
         "Loop Count": 0,
         "Max dispatch width": 8,
         "Max live registers": 40,
         "Non SSA regs after NIR": 13,
         "SEND Count": 74,
         "Scratch Memory Size": 0,
-        "Source hash": 2935604939,
+        "Source hash": 2128980723,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -50,17 +50,17 @@
       "simd_width": 8,
       "stage": "fragment",
       "statistics": {
-        "Cycle Count": 1384,
+        "Cycle Count": 1452,
         "Fill Count": 0,
         "GRF registers": 0,
-        "Instruction Count": 170,
+        "Instruction Count": 180,
         "Loop Count": 0,
         "Max dispatch width": 32,
         "Max live registers": 22,
-        "Non SSA regs after NIR": 39,
+        "Non SSA regs after NIR": 43,
         "SEND Count": 6,
         "Scratch Memory Size": 0,
-        "Source hash": 523608437,
+        "Source hash": 3250206019,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -71,17 +71,17 @@
       "simd_width": 16,
       "stage": "fragment",
       "statistics": {
-        "Cycle Count": 1630,
+        "Cycle Count": 1710,
         "Fill Count": 0,
         "GRF registers": 0,
-        "Instruction Count": 174,
+        "Instruction Count": 184,
         "Loop Count": 0,
         "Max dispatch width": 32,
         "Max live registers": 41,
-        "Non SSA regs after NIR": 39,
+        "Non SSA regs after NIR": 43,
         "SEND Count": 6,
         "Scratch Memory Size": 0,
-        "Source hash": 523608437,
+        "Source hash": 3250206019,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -92,17 +92,17 @@
       "simd_width": 32,
       "stage": "fragment",
       "statistics": {
-        "Cycle Count": 3132,
+        "Cycle Count": 3252,
         "Fill Count": 0,
         "GRF registers": 0,
-        "Instruction Count": 327,
+        "Instruction Count": 346,
         "Loop Count": 0,
         "Max dispatch width": 32,
         "Max live registers": 77,
-        "Non SSA regs after NIR": 42,
+        "Non SSA regs after NIR": 46,
         "SEND Count": 12,
         "Scratch Memory Size": 0,
-        "Source hash": 523608437,
+        "Source hash": 3250206019,
         "Spill Count": 0,
         "Workgroup Memory Size": 0
       }
@@ -131,7 +131,7 @@
     "location2_attribute": 2,
     "location3_attribute": 3,
     "num_varying_inputs": 4,
-    "offset16": 2240,
+    "offset16": 2368,
     "push_bytes": 0,
     "sampler_count": 0,
     "sampler_prefetch_count": 0,
@@ -145,8 +145,8 @@
     "ver": 12,
     "verx10": 120
   },
-  "ps_bytes": 2320,
-  "ps_sha256": "742911345e8c17d9dee0aef04d95d5568af5b122fe27beca391f0c35c2097996",
+  "ps_bytes": 2416,
+  "ps_sha256": "9af5d7280c8748da24bbd04f52cb00692a5247234a65e9573de3dd5eaeecdc0d",
   "schema": 1,
   "vertex_inputs": [],
   "vs": {
@@ -170,8 +170,8 @@
     "vf_packing0": 5,
     "vue_slots": 6
   },
-  "vs_bytes": 8320,
-  "vs_sha256": "3362f30c9b1abc3d72d243f4ddbf5bee0cde703ebe2f1bee244e436f3b29637f",
-  "wgsl_fnv1a64": "6fdfe667705a8656",
-  "wgsl_sha256": "d14a57ea00e04d63465c43839cd1b2f9a85539a0ddbc931df0d27d0349c21050"
+  "vs_bytes": 8368,
+  "vs_sha256": "19bbac934ecb10af4049f298d414fb58ceaebcc6d02c5b8cc48e7e87a776b785",
+  "wgsl_fnv1a64": "836dadccd79fe4ae",
+  "wgsl_sha256": "a7dbb5773c357d3b0b6745dcdf37a854a2fe25be000fa4712fa218cf009a462f"
 }

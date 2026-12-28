@@ -37,8 +37,8 @@ mod tree;
 
 pub use demo::{Demo, DemoMode, OwnedDemo, STATIC_SLAB_CAPACITY};
 pub use atlas::{
-    AtlasAcquireError, AtlasLayout, AtlasRegion, PageAcquire, PageAtlas, PageUploadLease,
-    DEFAULT_PAGE_EDGE,
+    AtlasAcquireError, AtlasLayout, AtlasRegion, PageAcquire, PageAtlas, PageShelf,
+    PageUploadLease, DEFAULT_PAGE_EDGE,
 };
 pub use pipe::{
     fnv1a64, FramePush, FramePushV2, ShingleBatch, ShingleFloorSubmitV1, ShingleFloorSubmitV2,

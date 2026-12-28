@@ -84,6 +84,66 @@ impl AtlasRegion {
     }
 }
 
+/// Shelf sub-allocator for packing small subrects into one pinned atlas page.
+///
+/// This is the icon/glyph companion to [`PageAtlas`]. Call
+/// [`PageAtlas::reserve_pinned`] once, then hand its returned `page` to this
+/// allocator. It hands out [`AtlasRegion::subrect`] without introducing any
+/// new GPU concepts: the resulting regions are consumed by the same
+/// `Shingle::textured` / `Cmd::SetAtlasRegion` path as full pages.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct PageShelf {
+    page: u32,
+    page_width: u16,
+    page_height: u16,
+    next_x: u16,
+    next_y: u16,
+    row_height: u16,
+}
+
+impl PageShelf {
+    pub const fn new(page: u32, page_width: u16, page_height: u16) -> Self {
+        Self {
+            page,
+            page_width,
+            page_height,
+            next_x: 0,
+            next_y: 0,
+            row_height: 0,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn page(self) -> u32 {
+        self.page
+    }
+
+    /// Allocate one packed subrect in row-major shelf order.
+    pub fn allocate(&mut self, width: u16, height: u16) -> Option<AtlasRegion> {
+        if width == 0 || height == 0 || width > self.page_width || height > self.page_height {
+            return None;
+        }
+        if self.next_x.saturating_add(width) > self.page_width {
+            self.next_x = 0;
+            self.next_y = self.next_y.saturating_add(self.row_height);
+            self.row_height = 0;
+        }
+        if self.next_y.saturating_add(height) > self.page_height {
+            return None;
+        }
+        let region = AtlasRegion::subrect(self.page, self.next_x, self.next_y, width, height);
+        self.next_x = self.next_x.saturating_add(width);
+        self.row_height = self.row_height.max(height);
+        Some(region)
+    }
+
+    pub fn reset(&mut self) {
+        self.next_x = 0;
+        self.next_y = 0;
+        self.row_height = 0;
+    }
+}
+
 /// Errors returned when acquiring a page for upload.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum AtlasAcquireError {
@@ -387,5 +447,32 @@ mod tests {
         assert_eq!(c.page, b.page);
         assert_eq!(c.evicted_tag, Some(20));
         assert!(atlas.lookup(1).is_some());
+    }
+
+    #[test]
+    fn page_shelf_packs_subrects_and_wraps_rows() {
+        let mut shelf = PageShelf::new(0, 64, 64);
+        assert_eq!(
+            shelf.allocate(32, 16),
+            Some(AtlasRegion::subrect(0, 0, 0, 32, 16))
+        );
+        assert_eq!(
+            shelf.allocate(32, 16),
+            Some(AtlasRegion::subrect(0, 32, 0, 32, 16))
+        );
+        assert_eq!(
+            shelf.allocate(64, 16),
+            Some(AtlasRegion::subrect(0, 0, 16, 64, 16))
+        );
+        assert_eq!(
+            shelf.allocate(64, 32),
+            Some(AtlasRegion::subrect(0, 0, 32, 64, 32))
+        );
+        assert_eq!(shelf.allocate(1, 1), None);
+        shelf.reset();
+        assert_eq!(
+            shelf.allocate(8, 8),
+            Some(AtlasRegion::subrect(0, 0, 0, 8, 8))
+        );
     }
 }

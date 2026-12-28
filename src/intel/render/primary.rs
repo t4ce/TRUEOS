@@ -3586,6 +3586,7 @@ fn submit_resident_scene_geometry_batched(
             | ResidentSceneFragmentContract::ConstantRgbaCopy
             | ResidentSceneFragmentContract::ClipPosition3UvTextureCopy => TriangleBlendProbeMode::MesaZeroedState,
             ResidentSceneFragmentContract::ClipPosition3UvTexturePremultiplied => TriangleBlendProbeMode::PremultipliedAlpha,
+            ResidentSceneFragmentContract::ShingleFloorV2 { .. } => TriangleBlendProbeMode::PremultipliedAlpha,
             ResidentSceneFragmentContract::MicrofontMask(_) => {
                 TriangleBlendProbeMode::StraightAlpha
             }

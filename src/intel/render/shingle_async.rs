@@ -622,20 +622,19 @@ fn encode_shingle_async_slot(
             draw_state_gpu,
             false,
         )?;
-        // Immediate opaque write-only path: hardware alpha blending directly
-        // onto a PAT3-UC scanout target triggers a fullscreen uncached DRAM
-        // read-modify-write pass (measured ~27 ms at 1280x1440 / ~39 ms at
-        // 2560x1440). OpaqueAlphaToOne forces every drawn shingle pixel's
-        // output alpha to 1.0 (255) so translucent shingles cannot punch
-        // A < 255 holes into the UI4 Rgba8888Premultiplied scanout frame while
-        // keeping the write-only zero-RMW path on PAT3-UC. Future scene
-        // blending should target a PAT0-WB/L3 buffer with resolve, or split
-        // opaque vs translucent passes.
+        // V1 is a write-only opaque path (OpaqueAlphaToOne avoids a PAT3-UC
+        // read-modify-write pass). V2 carries opaque tiles, transparent icons,
+        // and tinted white-alpha glyphs in one draw, so it uses premultiplied
+        // alpha blending; opaque texels (alpha=1) still land unchanged.
+        let shingle_blend = match kind {
+            ShingleFloorKind::V1 => TriangleBlendProbeMode::OpaqueAlphaToOne,
+            ShingleFloorKind::V2 => TriangleBlendProbeMode::PremultipliedAlpha,
+        };
         let draw_probe_state = write_triangle_probe_state_unflushed(
             draw_warm,
             draw,
             draw_shader_layout,
-            TriangleBlendProbeMode::OpaqueAlphaToOne,
+            shingle_blend,
             BackendProbeMode::MesaLike,
             [0.0, 0.0],
         )?;
@@ -652,7 +651,7 @@ fn encode_shingle_async_slot(
             &mut draw_sec[RESIDENT_SECONDARY_ENTRY_PREFIX_DWORDS..],
             draw_warm,
             draw,
-            TriangleBlendProbeMode::OpaqueAlphaToOne,
+            shingle_blend,
             None,
             draw_pipeline,
             draw_shader_layout,
