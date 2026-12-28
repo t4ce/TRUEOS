@@ -10,6 +10,7 @@
     "bookmarks": [
       { "label": "BIOS setup", "url": "http://192.168.178.94:8338/" },
       { "label": "TRUEOS files", "url": "http://192.168.178.94/" },
+      { "label": "TRUEOS Monaco", "url": "http://192.168.178.94:1011/" },
       { "label": "PeerTube browse", "url": "https://joinpeertube.org/browse-content" },
       { "label": "Text and borders", "url": "https://www.google.de" },
       { "label": "Divs and panels", "url": "http://localhost" },
