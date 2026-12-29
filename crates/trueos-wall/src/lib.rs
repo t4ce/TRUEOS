@@ -207,6 +207,20 @@ mod tests {
     }
 
     #[test]
+    fn codex_can_reach_internal_hypervisor_mcp() {
+        for name in ["codex", "codex-cli"] {
+            let codex = Principal::Blueprint(name);
+            assert!(permits_outbound(codex, Tcp, Local, 42_129));
+            assert!(!permits_outbound(codex, Tcp, Network, 42_129));
+            assert!(!permits_inbound(codex, Tcp, Local, 42_129));
+        }
+        assert!(permits_inbound(Principal::Kernel, Tcp, Local, 42_129));
+        assert!(!permits_inbound(Principal::Kernel, Tcp, Network, 42_129));
+        assert!(!allows_inbound(Tcp, Network, 42_129));
+        assert!(!allows_outbound(Tcp, Network, 42_129));
+    }
+
+    #[test]
     fn edit_can_only_reach_ptts_on_loopback() {
         let edit = Principal::Buildin("edit");
         assert!(permits_outbound(edit, Tcp, Local, 9773));

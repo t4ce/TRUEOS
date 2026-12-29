@@ -40,12 +40,12 @@ impl OwnedChild {
 
 #[test]
 fn installed_compiler_runs_directly_without_network_helper() {
-    let job = CompilerJob::start("odin-son.bp", "/apps/common/ide/builds/7/request.json").unwrap();
+    let job = CompilerJob::start("odinc.bp", "/apps/common/ide/builds/7/request.json").unwrap();
     assert!(job.pending.is_none());
     CALLS.with(|calls| {
         let calls = calls.borrow();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, "odin-son.bp");
+        assert_eq!(calls[0].0, "odinc.bp");
         assert_eq!(calls[0].1, ["--ide-build", "/apps/common/ide/builds/7/request.json"]);
         assert!(calls[0].2.is_none());
     });
@@ -55,21 +55,21 @@ fn installed_compiler_runs_directly_without_network_helper() {
 fn missing_compiler_uses_apps_install_and_keeps_exact_snapshot() {
     RESULTS.with(|results| results.borrow_mut().push(io::ErrorKind::NotFound));
     let path = "/apps/common/ide/builds/project with spaces/8/request.json";
-    let job = CompilerJob::start("odin-son.bp", path).unwrap();
-    assert_eq!(job.pending, Some(("odin-son.bp".into(), path.into())));
+    let job = CompilerJob::start("odinc.bp", path).unwrap();
+    assert_eq!(job.pending, Some(("odinc.bp".into(), path.into())));
     CALLS.with(|calls| {
         let calls = calls.borrow();
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[1].0, "apps.bp");
         assert!(calls[1].1.is_empty());
-        assert_eq!(calls[1].2.as_deref(), Some("install odin-son\n"));
+        assert_eq!(calls[1].2.as_deref(), Some("install odinc\n"));
     });
 }
 
 #[test]
 fn launch_failure_does_not_trigger_a_download() {
     RESULTS.with(|results| results.borrow_mut().push(io::ErrorKind::Other));
-    assert!(CompilerJob::start("odin-son.bp", "request.json").is_err());
+    assert!(CompilerJob::start("odinc.bp", "request.json").is_err());
     CALLS.with(|calls| assert_eq!(calls.borrow().len(), 1));
 }
 
