@@ -36,6 +36,7 @@ fn make_thread(id: usize, job: impl FnOnce() + Send + 'static) -> ThreadTask {
         terminated: false,
         abandoned: false,
         kill_waker: None,
+        pending_io_wait: None,
         wait: None,
         timed: false,
         submitted_ms: 0,

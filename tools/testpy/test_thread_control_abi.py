@@ -40,7 +40,7 @@ def main() -> None:
     constants = ["OP_BP_THREAD_CONTROL_V1", "OP_BP_THREAD_SUBMIT", "STATUS_OK", "STATUS_BAD_ARG"]
     source = source.replace("@CONSTANTS@", "\n".join(re.search(rf"^pub const {name}:.*$", dispatch, re.MULTILINE).group(0) for name in constants))
     start = dispatch.index("        OP_BP_THREAD_CONTROL_V1 => {")
-    end = dispatch.index("        OP_BP_MIO_SOCKET_POLL_READY => {", start)
+    end = dispatch.index("        OP_BP_GUEST_COMPUTE_SUBMIT => {", start)
     source = source.replace("@DISPATCH_ARMS@", dispatch[start:end])
     with tempfile.TemporaryDirectory(prefix="trueos-thread-control-abi-") as temporary:
         directory = Path(temporary)

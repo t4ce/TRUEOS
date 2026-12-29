@@ -178,6 +178,7 @@ struct TrueosVmId {
     preserve_exit: AtomicBool,
     clean_exit: AtomicBool,
     replicatable: AtomicBool,
+    quarantined_last_ap: AtomicBool,
     pause_latched: AtomicBool,
     pause_store_seq: AtomicU64,
     lifecycle_phase: AtomicU8,
@@ -209,6 +210,7 @@ impl TrueosVmId {
             preserve_exit: AtomicBool::new(false),
             clean_exit: AtomicBool::new(false),
             replicatable: AtomicBool::new(false),
+            quarantined_last_ap: AtomicBool::new(false),
             pause_latched: AtomicBool::new(false),
             pause_store_seq: AtomicU64::new(0),
             lifecycle_phase: AtomicU8::new(BLUEPRINT_LIFECYCLE_PHASE_RUNNING),
@@ -1786,11 +1788,16 @@ fn set_blueprint_lifecycle_capability(vm_id: u8, archive: &str, replicatable: bo
     }
 }
 
+pub fn app_vm_quarantined_last_ap(vm_id: u8) -> bool {
+    vm_slot(vm_id).is_some_and(|vm| vm.quarantined_last_ap.load(Ordering::Acquire))
+}
+
 fn clear_blueprint_lifecycle_capability(vm_id: u8) {
     let Some(vm) = vm_slot(vm_id) else {
         return;
     };
     vm.replicatable.store(false, Ordering::Release);
+    vm.quarantined_last_ap.store(false, Ordering::Release);
     vm.pause_latched.store(false, Ordering::Release);
     vm.resume_prepared.store(false, Ordering::Release);
     vm.pause_store_seq.store(0, Ordering::Release);
@@ -3524,8 +3531,11 @@ pub fn stage_blueprint_launch(
         .iter()
         .any(|arg| arg == BLUEPRINT_VMX_MINISHELL_ARG);
     let mut trueosfs_scope = false;
+    let mut quarantined_last_ap =
+        crate::workers::application_policy::is_codex_archive(state.archive.as_str());
     if let Ok(module) = crate::hv::blueprint::parse_blueprint(state.module_bytes.as_slice()) {
         trueosfs_scope = module.has_trueosfs_scope();
+        quarantined_last_ap |= module.requests_quarantined_last_ap();
         // Preparation already decoded and validated this image. Reuse it here
         // instead of allocating and decompressing another complete copy.
         if let Ok(imports) = crate::hv::blueprint::elf_imports(state.unpacked_bytes.as_slice()) {
@@ -3533,6 +3543,9 @@ pub fn stage_blueprint_launch(
                 .iter()
                 .any(|import| import.name == "trueos_cabi_shell_attached_read_byte");
         }
+    }
+    if let Some(vm) = vm_slot(vm_id) {
+        vm.quarantined_last_ap.store(quarantined_last_ap, Ordering::Release);
     }
     let target = {
         let vm = vm_slot(vm_id).ok_or(StartError::UnsupportedVmId)?;
@@ -3853,154 +3866,6 @@ pub(crate) fn blueprint_process_env_text(vm_id: u8) -> Option<AllocString> {
     }
     Some(out)
 }
-
-fn blueprint_context_path(vm_id: u8, requested: &str) -> Option<AllocString> {
-    let root = {
-        let context = BLUEPRINT_PROCESS_CONTEXTS.get(vm_id as usize)?.lock();
-        context.as_ref()?.vars.get("TRUEOS_APP_FS_ROOT").cloned()
-    };
-    // Release the launch-context lock before lazy environment initialization
-    // takes its initial snapshot from that same context.
-    let home = blueprint_process_env_var(vm_id, "HOME").unwrap_or_else(|| AllocString::from("/"));
-
-    let logical = if requested.trim().is_empty() {
-        home.as_str()
-    } else {
-        requested.trim()
-    };
-    let rel = crate::r::path::FsPath::parse(logical, true)
-        .ok()
-        .map(|path| path.to_relative_string())?;
-    let Some(root) = root else {
-        return Some(rel);
-    };
-    let root_rel = crate::r::path::FsPath::parse(root.as_str(), true)
-        .ok()
-        .map(|path| path.to_relative_string())?;
-    if rel.is_empty() {
-        Some(root_rel)
-    } else if rel == root_rel || rel.starts_with(root_rel.as_str()) {
-        Some(rel)
-    } else {
-        Some(alloc::format!("{}/{}", root_rel.trim_end_matches('/'), rel))
-    }
-}
-
-fn blueprint_tree_children(paths: &[AllocString], parent: &str) -> AllocVec<AllocString> {
-    let prefix = if parent.is_empty() {
-        AllocString::new()
-    } else {
-        alloc::format!("{}/", parent.trim_end_matches('/'))
-    };
-    let mut children = AllocVec::new();
-    for path in paths.iter() {
-        let rest = if prefix.is_empty() {
-            path.as_str()
-        } else if let Some(rest) = path.strip_prefix(prefix.as_str()) {
-            rest
-        } else {
-            continue;
-        };
-        let seg = rest.split('/').next().unwrap_or("");
-        if !seg.is_empty() {
-            children.push(AllocString::from(seg));
-        }
-    }
-    children.sort();
-    children.dedup();
-    children
-}
-
-fn blueprint_tree_has_descendant(paths: &[AllocString], path: &str) -> bool {
-    let prefix = alloc::format!("{}/", path.trim_end_matches('/'));
-    paths.iter().any(|p| p.starts_with(prefix.as_str()))
-}
-
-pub(crate) fn blueprint_process_file_tree_text(vm_id: u8, requested: &str) -> Option<AllocString> {
-    const MAX_DEPTH: usize = 3;
-    const MAX_CHILDREN: usize = 24;
-    const MAX_LINES: usize = 160;
-
-    let root_path = blueprint_context_path(vm_id, requested)?;
-    let roots = crate::r::fs::trueosfs::list_roots();
-    if roots.is_empty() {
-        return Some(AllocString::from("file: no TRUEOSFS roots mounted\n"));
-    }
-
-    for root in roots.iter().copied() {
-        if !root.index_ready {
-            crate::r::fs::trueosfs::request_warm_index(root.disk_id);
-            continue;
-        }
-        let Some(paths) = crate::r::fs::trueosfs::root_index_paths(root.disk_id, MAX_LINES * 8)
-        else {
-            continue;
-        };
-        let in_tree = paths
-            .iter()
-            .any(|path| path == root_path.as_str() || path.starts_with(root_path.as_str()));
-        if !in_tree && !root_path.is_empty() {
-            continue;
-        }
-
-        let mut out = alloc::format!(
-            "file: {}\n",
-            if root_path.is_empty() {
-                "/"
-            } else {
-                root_path.as_str()
-            }
-        );
-        let mut stack: AllocVec<(AllocString, usize)> = AllocVec::new();
-        stack.push((root_path.clone(), 0));
-        let mut lines = 0usize;
-        while let Some((parent, depth)) = stack.pop() {
-            if depth >= MAX_DEPTH || lines >= MAX_LINES {
-                continue;
-            }
-            let children = blueprint_tree_children(paths.as_slice(), parent.as_str());
-            if children.is_empty() && depth == 0 {
-                let _ = writeln!(out, "  (empty)");
-                lines = lines.saturating_add(1);
-                continue;
-            }
-            for child in children.iter().take(MAX_CHILDREN).rev() {
-                let full = if parent.is_empty() {
-                    child.clone()
-                } else {
-                    alloc::format!("{}/{}", parent.trim_end_matches('/'), child)
-                };
-                let is_dir = blueprint_tree_has_descendant(paths.as_slice(), full.as_str());
-                let indent = "  ".repeat(depth + 1);
-                let _ = writeln!(out, "{}{}{}", indent, child, if is_dir { "/" } else { "" });
-                lines = lines.saturating_add(1);
-                if is_dir {
-                    stack.push((full, depth + 1));
-                }
-                if lines >= MAX_LINES {
-                    break;
-                }
-            }
-            if children.len() > MAX_CHILDREN && lines < MAX_LINES {
-                let indent = "  ".repeat(depth + 1);
-                let _ =
-                    writeln!(out, "{}... {} more entries", indent, children.len() - MAX_CHILDREN);
-                lines = lines.saturating_add(1);
-            }
-        }
-        return Some(out);
-    }
-
-    Some(alloc::format!(
-        "file: index cold or path not found; warming indexes for {}\n",
-        if root_path.is_empty() {
-            "/"
-        } else {
-            root_path.as_str()
-        }
-    ))
-}
-
 
 pub(crate) fn blueprint_console_write(vm_id: u8, data: &[u8]) -> usize {
     if trueos_terminal::cell_outlines::is_wire_report(data) {

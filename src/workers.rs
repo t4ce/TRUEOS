@@ -293,6 +293,7 @@ pub fn ui_service_spawner() -> Option<WorkerSpawner> {
 }
 
 /// The former RDP encoder policy: topology identity, never registration order.
+#[cfg(feature = "wc3")]
 pub fn last_ap_execution_slot() -> Option<u32> {
     let slot = topology_core_slot_count().checked_sub(1)?;
     if slot < FIRST_BACKGROUND_SLOT as usize || slot >= WORKER_SLOT_LIMIT {
@@ -305,9 +306,6 @@ pub fn last_ap_service_slot() -> Option<u32> {
     if crate::allcaps::hv::CODEX_EXECUTOR_EXPERIMENT_ENABLED {
         return application_policy::reserved_slot(topology_core_slot_count(),
             WORKER_SLOT_LIMIT.min(crate::allcaps::wls::CPU_TRACK_COUNT));
-    }
-    if cfg!(feature = "wc3") {
-        return last_ap_execution_slot();
     }
     None
 }

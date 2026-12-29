@@ -481,19 +481,6 @@ fn fetch_error_to_code(err: &str) -> i32 {
     }
 }
 
-async fn write_bytes_to_file(path: &str, bytes: &[u8]) -> i32 {
-    // These C-ABI operations are implemented by BSP-local async tasks after
-    // their network await. They therefore need native async TRUEOSFS I/O, not
-    // the synchronous AP-lane compatibility bridge.
-    let Some(disk) = crate::r::fs::trueosfs::primary_root_handle() else {
-        return FS_ERR_IO;
-    };
-    match crate::r::fs::trueosfs::file_write_all_async(disk, path, bytes).await {
-        Ok(true) => 0,
-        Ok(false) | Err(_) => FS_ERR_IO,
-    }
-}
-
 async fn write_bytes_to_file_cancellable(
     path: &str,
     bytes: &[u8],
@@ -1501,6 +1488,27 @@ async fn fetch_https_response_bytes_with_context(
     referrer: Option<&str>,
     caller: Caller,
 ) -> Result<FetchedBytes, String> {
+    fetch_https_response_bytes_with_cancellation(
+        target,
+        timeout_ms,
+        max_bytes,
+        happy_eyeballs,
+        referrer,
+        None,
+        caller,
+    )
+    .await
+}
+
+async fn fetch_https_response_bytes_with_cancellation(
+    target: &FetchTarget,
+    timeout_ms: u32,
+    max_bytes: usize,
+    happy_eyeballs: bool,
+    referrer: Option<&str>,
+    cancellation: Option<&JsonPostCancellation>,
+    caller: Caller,
+) -> Result<FetchedBytes, String> {
     let mut request = HttpsRequest {
         method: "GET",
         headers_only: false,
@@ -1512,6 +1520,9 @@ async fn fetch_https_response_bytes_with_context(
     let deadline = Instant::now() + EmbassyDuration::from_millis(timeout_ms as u64);
     let mut seen = alloc::collections::BTreeSet::new();
     for hop in 0..=10 {
+        if cancellation.is_some_and(JsonPostCancellation::is_cancelled) {
+            return Err(String::from(HTTPS_REQUEST_CANCELLED));
+        }
         if !seen.insert(current.clone()) {
             return Err(String::from("redirect loop"));
         }
@@ -1542,6 +1553,7 @@ async fn fetch_https_response_bytes_with_context(
                     &request,
                     remaining.min(u32::MAX as u64) as u32,
                     max_bytes,
+                    cancellation,
                     caller,
                 )
                 .await
@@ -1551,7 +1563,7 @@ async fn fetch_https_response_bytes_with_context(
                     &request,
                     remaining.min(u32::MAX as u64) as u32,
                     max_bytes,
-                    None,
+                    cancellation,
                     caller,
                 )
                 .await
@@ -1571,13 +1583,16 @@ async fn fetch_https_response_bytes_with_context(
                     &request,
                     remaining.min(u32::MAX as u64) as u32,
                     max_bytes,
-                    None,
+                    cancellation,
                     caller,
                 )
                 .await?
             }
             result => result?,
         };
+        if cancellation.is_some_and(JsonPostCancellation::is_cancelled) {
+            return Err(String::from(HTTPS_REQUEST_CANCELLED));
+        }
         if crate::log_os::flags::HTTP_FETCH_DIAG_PROFILE_ENABLED {
             crate::log_info!(target: "net"; "https-fetch: response host={} status={} bytes={} hop={}\n", target.host, response.status, response.body.len(), hop);
         }
@@ -2173,17 +2188,47 @@ pub(crate) async fn get_bytes_response_for_caller(
     max_bytes: usize,
     caller: Caller,
 ) -> Result<FetchedBytes, String> {
+    get_bytes_response_for_caller_cancellable(url, timeout_ms, max_bytes, None, caller).await
+}
+
+async fn get_bytes_response_for_caller_cancellable(
+    url: &str,
+    timeout_ms: u32,
+    max_bytes: usize,
+    cancellation: Option<&JsonPostCancellation>,
+    caller: Caller,
+) -> Result<FetchedBytes, String> {
+    if cancellation.is_some_and(JsonPostCancellation::is_cancelled) {
+        return Err(String::from(HTTPS_REQUEST_CANCELLED));
+    }
     let target = parse_fetch_url(url).map_err(String::from)?;
     match target.scheme {
-        "http" => crate::surfer::html_shack::fetch_bytes_via_pool_for_caller(
-            String::from(url),
-            timeout_ms as u64,
+        "http" => {
+            let fetch = crate::surfer::html_shack::fetch_bytes_via_pool_for_caller(
+                String::from(url),
+                timeout_ms as u64,
+                max_bytes,
+                caller,
+            );
+            let fetched = if let Some(cancellation) = cancellation {
+                await_json_post_or_cancel(fetch, cancellation)
+                    .await
+                    .map_err(|_| String::from(HTTPS_REQUEST_CANCELLED))?
+            } else {
+                fetch.await
+            };
+            fetched.map(|fetch| FetchedBytes { final_url: fetch.url, body: fetch.bytes })
+        }
+        "https" => fetch_https_response_bytes_with_cancellation(
+            &target,
+            timeout_ms.max(1),
             max_bytes,
+            false,
+            None,
+            cancellation,
             caller,
         )
-        .await
-        .map(|fetch| FetchedBytes { final_url: fetch.url, body: fetch.bytes }),
-        "https" => fetch_https_response_bytes_with_context(&target, timeout_ms.max(1), max_bytes, false, None, caller).await,
+        .await,
         _ => Err(String::from("unsupported scheme")),
     }
 }
@@ -2267,6 +2312,7 @@ pub(crate) async fn probe_navigation_headers_shared(
                     if use_get { get_request } else { head_request },
                     remaining.min(u32::MAX as u64) as u32,
                     0,
+                    None,
                     caller,
                 )
                 .await
@@ -2975,13 +3021,40 @@ async fn post_json_bytes(
     result.map_err(|err| fetch_error_to_code(err.as_str()))
 }
 
-fn spawn_fetch_file(op_id: u32, url: String, path: String, timeout_ms: u32, max_bytes: usize, caller: Caller) {
+fn spawn_fetch_file(
+    op_id: u32,
+    url: String,
+    path: String,
+    timeout_ms: u32,
+    max_bytes: usize,
+    cancellation: Arc<JsonPostCancellation>,
+    caller: Caller,
+) {
     crate::wait::spawn_local_detached(async move {
-        let rc = match fetch_bytes_response(url, timeout_ms, max_bytes, caller).await {
-            Ok(response) => write_bytes_to_file(path.as_str(), response.body.as_slice()).await,
+        let rc = match fetch_bytes_response(
+            url,
+            timeout_ms,
+            max_bytes,
+            Some(cancellation.as_ref()),
+            caller,
+        )
+        .await
+        {
+            Ok(response) if !cancellation.is_cancelled() => {
+                write_bytes_to_file_cancellable(
+                    path.as_str(),
+                    response.body.as_slice(),
+                    cancellation.as_ref(),
+                )
+                .await
+            }
+            Ok(_) => fetch_error_to_code(HTTPS_REQUEST_CANCELLED),
             Err(rc) => rc,
         };
-        if let Some(slot) = CABI_NET_FETCH_RESULTS.lock().get_mut(&op_id) {
+        finish_json_post_operation(op_id);
+        if !cancellation.is_cancelled()
+            && let Some(slot) = CABI_NET_FETCH_RESULTS.lock().get_mut(&op_id)
+        {
             *slot = Some(rc);
         }
     });
@@ -2994,6 +3067,7 @@ fn spawn_fetch_bytes(
     max_bytes: usize,
     happy_eyeballs: bool,
     referrer: Option<String>,
+    cancellation: Arc<JsonPostCancellation>,
     caller: Caller,
 ) {
     crate::wait::spawn_local_detached(async move {
@@ -3006,12 +3080,13 @@ fn spawn_fetch_bytes(
         }
         let fetched = if let Some(referrer) = referrer.as_deref() {
             match checked_media_target(&url) {
-                Ok(target) => fetch_https_response_bytes_with_context(
+                Ok(target) => fetch_https_response_bytes_with_cancellation(
                     &target,
                     timeout_ms,
                     max_bytes,
                     happy_eyeballs,
                     Some(referrer),
+                    Some(cancellation.as_ref()),
                     caller,
                 )
                 .await
@@ -3021,14 +3096,38 @@ fn spawn_fetch_bytes(
         } else if happy_eyeballs {
             match parse_fetch_url(&url) {
                 Ok(target) if target.scheme == "https" => {
-                    fetch_https_response_bytes_with_context(&target, timeout_ms, max_bytes, true, None, caller)
+                    fetch_https_response_bytes_with_cancellation(
+                        &target,
+                        timeout_ms,
+                        max_bytes,
+                        true,
+                        None,
+                        Some(cancellation.as_ref()),
+                        caller,
+                    )
                         .await
                         .map_err(|err| fetch_error_to_code(&err))
                 }
-                _ => fetch_bytes_response(url, timeout_ms, max_bytes, caller).await,
+                _ => {
+                    fetch_bytes_response(
+                        url,
+                        timeout_ms,
+                        max_bytes,
+                        Some(cancellation.as_ref()),
+                        caller,
+                    )
+                    .await
+                }
             }
         } else {
-            fetch_bytes_response(url, timeout_ms, max_bytes, caller).await
+            fetch_bytes_response(
+                url,
+                timeout_ms,
+                max_bytes,
+                Some(cancellation.as_ref()),
+                caller,
+            )
+            .await
         };
         let (rc, body, final_url) = match fetched {
             Ok(response) => (0, response.body, Some(response.final_url)),
@@ -3037,7 +3136,10 @@ fn spawn_fetch_bytes(
         if crate::log_os::flags::HTTP_FETCH_DIAG_PROFILE_ENABLED {
             crate::log_info!(target: "net"; "asset-fetch: complete id={} rc={} bytes={} elapsed_ms={}\n", op_id, rc, body.len(), Instant::now().saturating_duration_since(started).as_millis());
         }
-        if let Some(slot) = CABI_NET_FETCH_BYTES_RESULTS.lock().get_mut(&op_id) {
+        finish_json_post_operation(op_id);
+        if !cancellation.is_cancelled()
+            && let Some(slot) = CABI_NET_FETCH_BYTES_RESULTS.lock().get_mut(&op_id)
+        {
             slot.rc = Some(rc);
             slot.body = body;
             slot.final_url = final_url;
@@ -3045,10 +3147,26 @@ fn spawn_fetch_bytes(
     });
 }
 
-async fn fetch_bytes_response(url: String, timeout_ms: u32, max_bytes: usize, caller: Caller) -> Result<FetchedBytes, i32> {
-    get_bytes_response_for_caller(url.as_str(), timeout_ms, max_bytes, caller).await.map_err(|error| {
-        let host = parse_fetch_url(&url).map(|target| target.host).unwrap_or_default();
-        crate::log_warn!(target: "net"; "asset-fetch: failed host={} reason={}\n", host, error);
+async fn fetch_bytes_response(
+    url: String,
+    timeout_ms: u32,
+    max_bytes: usize,
+    cancellation: Option<&JsonPostCancellation>,
+    caller: Caller,
+) -> Result<FetchedBytes, i32> {
+    get_bytes_response_for_caller_cancellable(
+        url.as_str(),
+        timeout_ms,
+        max_bytes,
+        cancellation,
+        caller,
+    )
+    .await
+    .map_err(|error| {
+        if error != HTTPS_REQUEST_CANCELLED {
+            let host = parse_fetch_url(&url).map(|target| target.host).unwrap_or_default();
+            crate::log_warn!(target: "net"; "asset-fetch: failed host={} reason={}\n", host, error);
+        }
         fetch_error_to_code(&error)
     })
 }
@@ -3143,12 +3261,14 @@ pub(crate) fn cabi_net_fetch_start_host(
     let Some(caller) = fetch_caller() else { return 0; };
     let op_id = CABI_NET_FETCH_SEQ.fetch_add(1, Ordering::Relaxed);
     CABI_NET_FETCH_RESULTS.lock().insert(op_id, None);
+    let cancellation = register_json_post_cancellation(op_id);
     spawn_fetch_file(
         op_id,
         String::from(url_s),
         String::from(path_s),
         timeout_ms.max(1),
         max_bytes,
+        cancellation,
         caller,
     );
     op_id
@@ -3204,6 +3324,7 @@ pub(crate) fn cabi_net_fetch_bytes_start_with_context_host(
     CABI_NET_FETCH_BYTES_RESULTS
         .lock()
         .insert(op_id, CabiNetFetchBytesResult::default());
+    let cancellation = register_json_post_cancellation(op_id);
     spawn_fetch_bytes(
         op_id,
         String::from(url_s),
@@ -3211,6 +3332,7 @@ pub(crate) fn cabi_net_fetch_bytes_start_with_context_host(
         max_bytes,
         happy_eyeballs,
         referrer.map(String::from),
+        cancellation,
         caller,
     );
     op_id
@@ -4068,6 +4190,29 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_get_stops_before_transport_dispatch() {
+        use core::{
+            future::Future,
+            task::{Context, Waker},
+        };
+
+        let cancellation = JsonPostCancellation::new();
+        cancellation.cancel();
+        let mut request = core::pin::pin!(get_bytes_response_for_caller_cancellable(
+            "https://example.com/",
+            1_000,
+            1_024,
+            Some(&cancellation),
+            Caller::Kernel,
+        ));
+        let Poll::Ready(result) = request.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("cancelled GET waited for the transport");
+        };
+        assert_eq!(result.unwrap_err(), HTTPS_REQUEST_CANCELLED);
+    }
+
+    #[test]
     fn bytes_discard_signals_registered_json_post_cancellation() {
         const OP_ID: u32 = u32::MAX - 16;
 
@@ -4263,17 +4408,27 @@ async fn request_https_happy_eyeballs(
     request: &HttpsRequest<'_>,
     timeout_ms: u32,
     max_bytes: usize,
+    cancellation: Option<&JsonPostCancellation>,
     caller: Caller,
 ) -> Result<HttpsJsonResponse, String> {
     authorize_destination(caller, &target.host, target.port)?;
     let deadline = Instant::now() + EmbassyDuration::from_millis(timeout_ms as u64);
-    crate::r::readiness::wait_for_timeout(
+    let readiness = crate::r::readiness::wait_for_timeout(
         crate::r::readiness::NET_ANY_CONFIGURED | crate::r::readiness::TLS_SOCKET_SERVICE_READY,
         EmbassyDuration::from_millis(timeout_ms as u64),
-    )
-    .await
-    .then_some(())
-    .ok_or_else(|| String::from("timeout"))?;
+    );
+    if let Some(cancellation) = cancellation {
+        await_json_post_or_cancel(readiness, cancellation)
+            .await
+            .map_err(|_| String::from(HTTPS_REQUEST_CANCELLED))?
+            .then_some(())
+            .ok_or_else(|| String::from("timeout"))?;
+    } else {
+        readiness
+            .await
+            .then_some(())
+            .ok_or_else(|| String::from("timeout"))?;
+    }
     let device = NetProfile::default()
         .resolve_device_index()
         .ok_or_else(|| String::from("no nic"))?;
@@ -4323,8 +4478,20 @@ async fn request_https_happy_eyeballs(
             caller,
         ),
     );
-    let winner =
-        trueos_time::with_timeout(EmbassyDuration::from_millis(remaining as u64), race).await;
+    let race = trueos_time::with_timeout(EmbassyDuration::from_millis(remaining as u64), race);
+    let winner = if let Some(cancellation) = cancellation {
+        match await_json_post_or_cancel(race, cancellation).await {
+            Ok(result) => result,
+            Err(_) => {
+                for (cmds, _) in queues {
+                    let _ = fence_https_owner(cmds).await;
+                }
+                return Err(String::from(HTTPS_REQUEST_CANCELLED));
+            }
+        }
+    } else {
+        race.await
+    };
     let result = match winner {
         Ok(Ok((index, handle))) => {
             // Cancel the loser before sending any HTTP bytes. Its pending DNS
@@ -4351,7 +4518,7 @@ async fn request_https_happy_eyeballs(
                 &TlsRoots::mozilla(),
                 remaining,
                 max_bytes,
-                None,
+                cancellation,
                 Some(handle),
                 caller,
             )

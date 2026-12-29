@@ -39,7 +39,6 @@ pub(crate) fn prebind_import_readiness(name: &str, filesystem_independent: bool)
         mask |=
             crate::r::readiness::NET_ANY_CONFIGURED | crate::r::readiness::TLS_SOCKET_SERVICE_READY;
     } else if name.starts_with("trueos_cabi_socket_")
-        || name.starts_with("trueos_cabi_tun_")
         || name.starts_with("trueos_mio_")
     {
         mask |= crate::r::readiness::NET_ANY_CONFIGURED | crate::r::readiness::NET_SOCKET_READY;
@@ -54,6 +53,14 @@ pub(crate) fn retired_import_error(name: &str) -> Option<&'static str> {
     }
     if name.starts_with("trueos_cabi_hda_") {
         return Some("retired audio import; kernel audio exports are no longer supported");
+    }
+    if name.starts_with("trueos_cabi_fs_") || name.starts_with("trueos_cabi_trueosfs_") {
+        return Some(
+            "synchronous Blueprint filesystem ABI removed; rebuild against trueos::async_fs",
+        );
+    }
+    if name.starts_with("trueos_cabi_tun_") {
+        return Some("retired TUN compatibility import; Blueprint TUN CABI removed");
     }
     if name.starts_with("ring_core_") {
         return Some(
@@ -116,11 +123,6 @@ pub(crate) fn prebind_import_error(name: &str) -> Option<&'static str> {
     }
     if let Some(reason) = crate::unix_compat::unsupported_unix_import_reason(name) {
         return Some(reason);
-    }
-    if name.starts_with("trueos_cabi_fs_") || name.starts_with("trueos_cabi_trueosfs_") {
-        return Some(
-            "synchronous Blueprint filesystem ABI removed; rebuild against trueos::async_fs",
-        );
     }
     match name {
         "trueos_tokio_tls_current_slot" => Some(

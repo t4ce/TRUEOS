@@ -29,6 +29,8 @@ unsafe extern "C" {
         capacity: usize,
     ) -> isize;
     fn trueos_cabi_async_fs_discard(id: u32) -> i32;
+    fn trueos_cabi_shell_attached_observe_v1() -> u32;
+    fn trueos_cabi_shell_attached_wait_after_v1(observed: u32, timeout_ms: u64) -> i32;
 }
 // Fits one native VMCALL payload including the 24-byte object request header.
 const CHUNK: usize = 64 * 1024;
@@ -78,8 +80,13 @@ fn job(id: i32) -> io::Result<Vec<u8>> {
     }
     let operation = Operation(id as u32);
     loop {
+        let observed = unsafe { trueos_cabi_shell_attached_observe_v1() };
         match unsafe { trueos_cabi_async_fs_status(operation.0) } {
-            0 => crate::thread::yield_now(),
+            0 => {
+                if unsafe { trueos_cabi_shell_attached_wait_after_v1(observed, 10) } < 0 {
+                    crate::thread::yield_now();
+                }
+            }
             1 => break,
             code => return Err(error(code)),
         }

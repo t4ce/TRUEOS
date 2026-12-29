@@ -102,12 +102,18 @@ mod hv {
 }
 mod time { pub fn poll() {} }
 mod runtime { pub fn poll_local_executor() {} }
+mod gpu { pub mod render0_lock_watchdog { pub const ENABLED: bool = false; } }
 
 #[path = "@TRUEOS_ROOT@/src/wls.rs"] mod wls;
 mod workers {
     #[path = "@TRUEOS_ROOT@/src/workers/application_policy.rs"] pub mod application_policy;
 }
-mod wait { @WAIT@ }
+mod wait {
+    @WAIT@
+    pub(crate) fn blueprint_io_wait_queue_for_vm(_: u8) -> alloc::sync::Arc<WaitQueue> {
+        alloc::sync::Arc::new(WaitQueue::new())
+    }
+}
 mod r {
     #[path = "@TRUEOS_ROOT@/src/r/kernel_task_domain.rs"] pub mod kernel_task_domain;
     #[path = "@TRUEOS_ROOT@/src/r/input_timing.rs"] pub mod input_timing;

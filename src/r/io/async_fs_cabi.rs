@@ -381,8 +381,17 @@ fn finish_request(request: &Request, state: Option<OperationState>) {
     }
     active[slot] = None;
     drop(active);
+    notify_owner_io_ready(request.owner);
     if let Some(timing) = timing {
         trace_slow_progress(timing);
+    }
+}
+
+fn notify_owner_io_ready(owner: u32) {
+    if let Some(vm_id) = vm_for_owner(owner) {
+        crate::wait::platform_wake_blueprint_io_for_vm(vm_id);
+    } else {
+        crate::wait::platform_wake_all(crate::wait::BLUEPRINT_IO_WAIT_KEY);
     }
 }
 
@@ -1019,6 +1028,17 @@ pub(crate) fn status(owner: u32, id: u32) -> i32 {
         OperationState::Read(_) | OperationState::Unit => 1,
         OperationState::Failed(code) => code,
     };
+    if result == 0
+        && let Some(vm_id) = vm_for_owner(owner)
+    {
+        // Observe while holding `operations` so a concurrent completion that
+        // bumps BLUEPRINT_IO_WAIT_KEY after we release the lock cannot be lost.
+        let observed = crate::wait::platform_wait_observe_for_vm(
+            vm_id,
+            crate::wait::BLUEPRINT_IO_WAIT_KEY,
+        );
+        crate::r::threads::note_pending_blueprint_io_poll(observed);
+    }
     let timing = if result != 0 {
         PROGRESS.observe(owner, id, progress_now_ms())
     } else {

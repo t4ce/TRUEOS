@@ -41,100 +41,27 @@ fn upload_artifact_from_sources(
     strict_runtime_artifact: bool,
     reusable_upload: Option<UploadedKernelArtifact>,
 ) -> Option<UploadedKernelArtifact> {
-    // `kfs::read_file` is a synchronous wrapper around a future queued on the
-    // current executor. Calling it from an Embassy task cannot make progress:
-    // the executor re-entry guard rejects the recursive poll. UI4 reaches
-    // first-use uploads from its compositor and producer tasks, so those paths
-    // must use the build-embedded artifact instead of freezing the whole UI
-    // core. Runtime-artifact overrides remain available to callers outside an
-    // executor poll; a strict reload attempted inside one is rejected instead
-    // of deadlocking and must eventually be exposed through an async loader.
-    // Filesystem visibility alone must not opt an automatic graphics path into
-    // disk I/O. Runtime overrides remain on their embedded artifacts until the
-    // filesystem capability is fully published.
-    let trueosfs_ready = crate::r::readiness::is_set(
-        crate::r::readiness::TRUEOSFS_ROOT_MOUNTED | crate::r::readiness::TRUEOSFS_INDEX_READY,
-    );
-    if trueosfs_ready && !crate::percpu::in_executor_poll() {
-        match read_runtime_artifact_bytes(artifact) {
-            Ok(Some(bytes)) if !bytes.is_empty() => {
-                let path = runtime_artifact_display_path(artifact);
-                let spv_bytes = read_runtime_spv_len(artifact).unwrap_or(artifact.spv.len());
-                return upload_artifact_bytes(
-                    dev,
-                    artifact,
-                    gpu,
-                    bytes.as_slice(),
-                    artifact.spv,
-                    "fs",
-                    path.as_str(),
-                    spv_bytes,
-                    address_space,
-                    reusable_upload,
-                );
-            }
-            Ok(Some(_)) => {
-                crate::log_info!(
-                    target: "gpgpu";
-                    "intel/gpgpu: {} runtime artifact rejected reason=empty path={}\n",
-                    artifact.name,
-                    runtime_artifact_display_path(artifact)
-                );
-                if strict_runtime_artifact {
-                    return None;
-                }
-            }
-            Ok(None) => {
-                if strict_runtime_artifact {
-                    crate::log_info!(
-                        target: "gpgpu";
-                        "intel/gpgpu: {} runtime artifact reload rejected reason=missing path={}\n",
-                        artifact.name,
-                        runtime_artifact_display_path(artifact)
-                    );
-                    return None;
-                }
-            }
-            Err(err) => {
-                crate::log_info!(
-                    target: "gpgpu";
-                    "intel/gpgpu: {} runtime artifact read failed path={} err={:?}\n",
-                    artifact.name,
-                    runtime_artifact_display_path(artifact),
-                    err
-                );
-                if strict_runtime_artifact {
-                    return None;
-                }
-            }
-        }
-    } else if strict_runtime_artifact {
+    // Filesystem runtime overrides require an async preload path; synchronous
+    // `kfs` reads cannot run inside an executor poll without deadlocking.
+    // Strict reload callers therefore fail explicitly, and normal graphics
+    // paths upload their build-embedded artifact directly.
+    let _ = reusable_upload;
+    if strict_runtime_artifact {
+        let trueosfs_ready = crate::r::readiness::is_set(
+            crate::r::readiness::TRUEOSFS_ROOT_MOUNTED | crate::r::readiness::TRUEOSFS_INDEX_READY,
+        );
         crate::log_info!(
             target: "gpgpu";
             "intel/gpgpu: {} runtime artifact reload rejected reason={} path={}\n",
             artifact.name,
             if trueosfs_ready {
-                "executor-context-would-deadlock"
+                "async-preload-required"
             } else {
                 "trueosfs-not-ready"
             },
             runtime_artifact_display_path(artifact),
         );
         return None;
-    } else {
-        static EXECUTOR_EMBEDDED_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
-        if !EXECUTOR_EMBEDDED_FALLBACK_LOGGED.swap(true, Ordering::AcqRel) {
-            crate::log_info!(
-                target: "gpgpu";
-                "intel/gpgpu: runtime artifact lookup bypassed kernel={} reason={} fallback=embedded\n",
-                artifact.name,
-                if trueosfs_ready {
-                    "executor-context-would-deadlock"
-                } else {
-                    "trueosfs-not-ready"
-                },
-            );
-        }
     }
 
     let source_path = kernel_source_path(artifact.name).unwrap_or("embedded");
@@ -385,29 +312,8 @@ fn resident_upload_matches(
         && upload.address_space == address_space
 }
 
-fn runtime_artifact_rel_path(artifact: GpgpuKernelArtifact, ext: &str) -> String {
-    alloc::format!("gpgpu/{}/{}.{ext}", artifact.target, artifact.name)
-}
-
 fn runtime_artifact_display_path(artifact: GpgpuKernelArtifact) -> String {
-    alloc::format!("/{}", runtime_artifact_rel_path(artifact, "bin"))
-}
-
-fn read_runtime_artifact_bytes(
-    artifact: GpgpuKernelArtifact,
-) -> Result<Option<Vec<u8>>, crate::io::kfs::FsError> {
-    match crate::io::kfs::read_file(runtime_artifact_rel_path(artifact, "bin").as_str()) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(crate::io::kfs::FsError::NoRoot | crate::io::kfs::FsError::NotFound) => Ok(None),
-        Err(err) => Err(err),
-    }
-}
-
-fn read_runtime_spv_len(artifact: GpgpuKernelArtifact) -> Option<usize> {
-    match crate::io::kfs::read_file_len(runtime_artifact_rel_path(artifact, "spv").as_str()) {
-        Ok(len) => Some(len),
-        Err(_) => None,
-    }
+    alloc::format!("/gpgpu/{}/{}.bin", artifact.target, artifact.name)
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]

@@ -30,28 +30,6 @@ pub mod kfs {
     pub type Result<T> = core::result::Result<T, FsError>;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum FsNodeKind {
-        File,
-        Directory,
-    }
-
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub struct FsStat {
-        pub revision: u64,
-        pub kind: FsNodeKind,
-        pub len: u64,
-        pub file_id: u64,
-        pub root_id: u32,
-    }
-
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub struct TypedFsStat {
-        pub kind: FsNodeKind,
-        pub len: u64,
-        pub content_type: crate::r::fs::trueosfs::ContentTypeId,
-    }
-
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum FsError {
         NoRoot,
         BadPath,
@@ -68,10 +46,6 @@ pub mod kfs {
         fn from(value: block::Error) -> Self {
             if value == block::Error::PermissionDenied { FsError::PermissionDenied } else { FsError::Device(value) }
         }
-    }
-
-    fn root_disk() -> Result<block::DeviceHandle> {
-        crate::r::fs::trueosfs::primary_root_handle().ok_or(FsError::NoRoot)
     }
 
     fn normalize_rel(path: &str, allow_empty: bool) -> Result<String> {
@@ -141,58 +115,9 @@ pub mod kfs {
     }
 
     #[inline]
-    pub fn read_file_range(path: &str, offset: u64, out: &mut [u8]) -> Result<usize> {
-        if out.is_empty() {
-            return Ok(0);
-        }
-
-        let (disk, name) = path_disk(path, false)?;
-        let cap = out.len();
-        let bytes = wait_for_filesystem(crate::r::fs::request_broker::read_file_range(
-            disk, name, offset, cap,
-        ))?;
-        let got = core::cmp::min(bytes.len(), out.len());
-        out[..got].copy_from_slice(&bytes[..got]);
-        Ok(got)
-    }
-
-    #[inline]
-    pub fn stat(path: &str) -> Result<FsStat> {
-        let (disk, name) = path_disk(path, true)?;
-        wait_for_filesystem(crate::r::fs::request_broker::stat(disk, name))
-    }
-
-    #[inline]
-    pub fn typed_stat(path: &str) -> Result<TypedFsStat> {
-        let (disk, name) = path_disk(path, true)?;
-        let (stat, content_type) =
-            wait_for_filesystem(crate::r::fs::request_broker::typed_stat(disk, name))?;
-        Ok(TypedFsStat {
-            kind: stat.kind,
-            len: stat.len,
-            content_type,
-        })
-    }
-
-    #[inline]
     pub fn write_file_begin(path: &str, total_len: u64) -> Result<u32> {
         let (disk, name) = path_disk(path, false)?;
         wait_for_filesystem(crate::r::fs::request_broker::write_file_begin(disk, name, total_len))
-    }
-
-    #[inline]
-    pub fn write_file_begin_typed(
-        path: &str,
-        total_len: u64,
-        content_type: crate::r::fs::trueosfs::ContentTypeId,
-    ) -> Result<u32> {
-        let (disk, name) = path_disk(path, false)?;
-        wait_for_filesystem(crate::r::fs::request_broker::write_file_begin_typed(
-            disk,
-            name,
-            total_len,
-            content_type,
-        ))
     }
 
     #[inline]
@@ -223,47 +148,6 @@ pub mod kfs {
     #[inline]
     pub fn write_file_abort(handle: u32) -> Result<()> {
         wait_for_filesystem(crate::r::fs::request_broker::write_file_abort(handle))
-    }
-
-    #[inline]
-    pub fn html_tree(max_entries: usize) -> Result<String> {
-        let disk = root_disk()?;
-        wait_for_filesystem(crate::r::fs::request_broker::html_tree(disk, max_entries))
-    }
-
-    #[inline]
-    pub fn json_all(max_entries: usize) -> Result<String> {
-        let disk = root_disk()?;
-        wait_for_filesystem(crate::r::fs::request_broker::json_all(disk, max_entries))
-    }
-
-    #[inline]
-    pub fn list_dir(path: &str) -> Result<String> {
-        let stat = stat(path)?;
-        if stat.kind != FsNodeKind::Directory {
-            return Err(FsError::BadPath);
-        }
-
-        let (disk, name) = path_disk(path, true)?;
-        wait_for_filesystem(crate::r::fs::request_broker::list_dir(disk, name))
-    }
-
-    #[inline]
-    pub fn list_dir_typed(path: &str) -> Result<crate::r::fs::trueosfs::DirListing> {
-        let (disk, name) = path_disk(path, true)?;
-        wait_for_filesystem(crate::r::fs::request_broker::typed_list_dir(disk, name))
-    }
-
-    #[inline]
-    pub fn remove(path: &str) -> Result<()> {
-        let (disk, name) = path_disk(path, false)?;
-        wait_for_filesystem(crate::r::fs::request_broker::remove(disk, name))
-    }
-
-    #[inline]
-    pub fn exists(path: &str) -> Result<bool> {
-        let (disk, name) = path_disk(path, false)?;
-        wait_for_filesystem(crate::r::fs::request_broker::exists(disk, name))
     }
 }
 
@@ -560,8 +444,5 @@ pub mod cabi {
         trueos_cabi_net_fetch_post_json_start, trueos_cabi_net_fetch_post_json_start_with_timeout,
         trueos_cabi_net_fetch_result, trueos_cabi_net_fetch_start, trueos_cabi_net_fetch_wait,
         trueos_cabi_net_prewarm_url_start,
-    };
-    pub use crate::r::net::socket_cabi::{
-        trueos_cabi_tun_close, trueos_cabi_tun_open, trueos_cabi_tun_recv, trueos_cabi_tun_send,
     };
 }

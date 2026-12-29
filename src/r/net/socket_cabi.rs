@@ -39,16 +39,10 @@ const MSG_PEEK: i32 = 2;
 
 static SOCKET_SEQ: Mutex<u32> = Mutex::new(1);
 static SOCKETS: Mutex<BTreeMap<u32, SocketState>> = Mutex::new(BTreeMap::new());
-static TUN_SEQ: Mutex<u32> = Mutex::new(1);
-static TUNS: Mutex<BTreeMap<u32, TunState>> = Mutex::new(BTreeMap::new());
 
 // Registry nodes and queued bytes can outlive the VM that first allocated them.
 fn with_sockets<T>(f: impl FnOnce(&mut BTreeMap<u32, SocketState>) -> T) -> T {
     crate::allocators::with_host_alloc_domain_strong(|| f(&mut SOCKETS.lock()))
-}
-
-fn with_tuns<T>(f: impl FnOnce(&mut BTreeMap<u32, TunState>) -> T) -> T {
-    crate::allocators::with_host_alloc_domain_strong(|| f(&mut TUNS.lock()))
 }
 
 #[derive(Clone, Copy)]
@@ -75,8 +69,6 @@ struct SocketState {
     mio_socket_id: Option<u32>,
     handle: Option<api::NetHandle>,
     remote: Option<RemoteAddr>,
-    local_v4: Option<([u8; 4], u16)>,
-    local_v6: Option<([u8; 16], u16)>,
     connected: bool,
     connect_submitted: bool,
     closed: bool,
@@ -85,16 +77,6 @@ struct SocketState {
     peer_eof: bool,
     last_error: i32,
     recv_buf: VecDeque<u8>,
-}
-
-struct TunState {
-    owner_vm: Option<u8>,
-    vnet: VNetBridge,
-    handle: Option<api::NetHandle>,
-    opened: bool,
-    closed: bool,
-    last_error: i32,
-    recv_packets: VecDeque<Vec<u8>>,
 }
 
 impl SocketState {
@@ -108,8 +90,6 @@ impl SocketState {
             mio_socket_id: None,
             handle: None,
             remote: None,
-            local_v4: None,
-            local_v6: None,
             connected: false,
             connect_submitted: false,
             closed: false,
@@ -143,13 +123,6 @@ fn next_socket_id() -> u32 {
     next
 }
 
-fn next_tun_id() -> u32 {
-    let mut seq = TUN_SEQ.lock();
-    let next = *seq;
-    *seq = seq.saturating_add(1).max(1);
-    next
-}
-
 fn with_socket_mut<T>(
     socket_id: u32,
     f: impl FnOnce(&mut SocketState) -> Result<T, i32>,
@@ -163,19 +136,6 @@ fn with_socket_mut<T>(
             return Err(-EBADF);
         }
         f(socket)
-    })
-}
-
-fn with_tun_mut<T>(tun_id: u32, f: impl FnOnce(&mut TunState) -> Result<T, i32>) -> Result<T, i32> {
-    let owner_vm = wall::current_vm();
-    with_tuns(|tuns| {
-        let Some(tun) = tuns.get_mut(&tun_id) else {
-            return Err(-EBADF);
-        };
-        if tun.owner_vm != owner_vm {
-            return Err(-EBADF);
-        }
-        f(tun)
     })
 }
 
@@ -221,31 +181,6 @@ fn pump_socket(socket: &mut SocketState) {
             api::Event::Error { msg } => {
                 socket.last_error = map_net_error(msg);
                 socket.connect_submitted = false;
-            }
-            _ => {}
-        }
-    }
-}
-
-fn pump_tun(tun: &mut TunState) {
-    while let Some(event) = tun.vnet.pop_event() {
-        match event {
-            api::Event::Opened { handle, kind } if kind == api::SocketKind::Tun => {
-                tun.handle = Some(handle);
-                tun.opened = true;
-                tun.closed = false;
-                tun.last_error = 0;
-            }
-            api::Event::IpPacket { handle, packet } if tun.handle == Some(handle) => {
-                tun.recv_packets.push_back(packet.as_slice().to_vec());
-            }
-            api::Event::Closed { handle } if tun.handle == Some(handle) => {
-                tun.handle = None;
-                tun.opened = false;
-                tun.closed = true;
-            }
-            api::Event::Error { msg } => {
-                tun.last_error = map_net_error(msg);
             }
             _ => {}
         }
@@ -624,39 +559,6 @@ pub(crate) fn socket_tcp_set_nonblocking_host(socket_id: u32, nonblocking: u32) 
     }
 }
 
-pub(crate) fn socket_tcp_bind_v4_host(socket_id: u32, addr_be: u32, port_be: u16) -> i32 {
-    let addr = addr_be.to_be_bytes();
-    match with_socket_mut(socket_id, |socket| {
-        if socket.domain != AF_INET {
-            return Err(-EAFNOSUPPORT);
-        }
-        if addr != [0, 0, 0, 0] || port_be != 0 {
-            return Err(-EADDRNOTAVAIL);
-        }
-        socket.local_v4 = Some((addr, 0));
-        Ok(())
-    }) {
-        Ok(()) => 0,
-        Err(err) => err,
-    }
-}
-
-pub(crate) fn socket_tcp_bind_v6_host(socket_id: u32, addr: [u8; 16], port_be: u16) -> i32 {
-    match with_socket_mut(socket_id, |socket| {
-        if socket.domain != AF_INET6 {
-            return Err(-EAFNOSUPPORT);
-        }
-        if addr != [0; 16] || port_be != 0 {
-            return Err(-EADDRNOTAVAIL);
-        }
-        socket.local_v6 = Some((addr, 0));
-        Ok(())
-    }) {
-        Ok(()) => 0,
-        Err(err) => err,
-    }
-}
-
 pub(crate) fn socket_tcp_connect_v4_host(
     socket_id: u32,
     addr_be: u32,
@@ -898,210 +800,6 @@ pub(crate) fn socket_tcp_peer_v6_host(socket_id: u32) -> Result<([u8; 16], u16),
         Some(RemoteAddr::V4(_, _)) => Err(-EAFNOSUPPORT),
         None => Err(-ENOTCONN),
     })
-}
-
-pub(crate) fn tun_open_host(
-    ipv4_be: u32,
-    ipv4_prefix_len: u32,
-    ipv6: [u8; 16],
-    ipv6_prefix_len: u32,
-    mtu: u32,
-) -> i32 {
-    if ipv4_prefix_len > 32 || ipv6_prefix_len > 128 || mtu == 0 || mtu > api::MAX_MSG as u32 {
-        return -EINVAL;
-    }
-    if crate::net::device_count() == 0 {
-        return -ENETUNREACH;
-    }
-
-    let ipv4 = ipv4_be.to_be_bytes();
-    let owner_vm = wall::current_vm();
-    if owner_vm.is_some() {
-        return -EACCES;
-    }
-    let vnet = crate::allocators::with_host_alloc_domain_strong(|| {
-        let vnet = VNetBridge::open_primary().ok_or(-ENETUNREACH)?;
-        vnet.submit(api::Command::OpenTun {
-            ipv4,
-            ipv4_prefix_len: ipv4_prefix_len as u8,
-            ipv6,
-            ipv6_prefix_len: ipv6_prefix_len as u8,
-            mtu: mtu as u16,
-        })
-        .map_err(|_| -EAGAIN)?;
-        Ok(vnet)
-    });
-    let vnet = match vnet {
-        Ok(vnet) => vnet,
-        Err(error) => return error,
-    };
-
-    let tun_id = next_tun_id();
-    with_tuns(|tuns| {
-        tuns.insert(
-            tun_id,
-            TunState {
-                owner_vm,
-                vnet,
-                handle: None,
-                opened: false,
-                closed: false,
-                last_error: 0,
-                recv_packets: VecDeque::new(),
-            },
-        );
-    });
-
-    let mut result = Ok(());
-    let ready = wait_until(Some(1_000), || {
-        match with_tun_mut(tun_id, |tun| {
-            pump_tun(tun);
-            if tun.opened {
-                return Ok(Some(Ok(())));
-            }
-            if tun.last_error != 0 {
-                return Ok(Some(Err(-tun.last_error)));
-            }
-            if tun.closed {
-                return Ok(Some(Err(-ENOTCONN)));
-            }
-            Ok(None)
-        }) {
-            Ok(Some(state)) => {
-                result = state;
-                true
-            }
-            Ok(None) => false,
-            Err(err) => {
-                result = Err(err);
-                true
-            }
-        }
-    });
-
-    if ready && result.is_ok() {
-        tun_id as i32
-    } else {
-        with_tuns(|tuns| {
-            tuns.remove(&tun_id);
-        });
-        result.err().unwrap_or(-ETIMEDOUT)
-    }
-}
-
-pub(crate) fn tun_close_host(tun_id: u32) -> i32 {
-    match with_tun_mut(tun_id, |tun| {
-        if let Some(handle) = tun.handle.take() {
-            let _ = tun.vnet.submit(api::Command::Close { handle });
-        }
-        tun.closed = true;
-        Ok(())
-    }) {
-        Ok(()) => {
-            with_tuns(|tuns| {
-                tuns.remove(&tun_id);
-            });
-            0
-        }
-        Err(err) => err,
-    }
-}
-
-pub(crate) fn tun_send_host(tun_id: u32, data: &[u8]) -> Result<usize, i32> {
-    if data.is_empty() || data.len() > api::MAX_MSG {
-        return Err(-EMSGSIZE);
-    }
-
-    with_tun_mut(tun_id, |tun| {
-        pump_tun(tun);
-        if tun.last_error != 0 {
-            return Err(-tun.last_error);
-        }
-        let Some(handle) = tun.handle else {
-            return Err(-EAGAIN);
-        };
-        tun.vnet
-            .submit(api::Command::SendIpPacket {
-                handle,
-                packet: api::ByteBuf::from_slice_trunc(data),
-            })
-            .map_err(|_| -ENOBUFS)?;
-        Ok(data.len())
-    })
-}
-
-pub(crate) fn tun_recv_host(tun_id: u32, out: &mut [u8]) -> Result<Option<usize>, i32> {
-    if out.is_empty() {
-        return Err(-EINVAL);
-    }
-
-    with_tun_mut(tun_id, |tun| {
-        pump_tun(tun);
-        if let Some(packet) = tun.recv_packets.pop_front() {
-            if packet.len() > out.len() {
-                return Err(-EMSGSIZE);
-            }
-            out[..packet.len()].copy_from_slice(&packet);
-            return Ok(Some(packet.len()));
-        }
-        if tun.last_error != 0 {
-            return Err(-tun.last_error);
-        }
-        if tun.closed {
-            return Err(-ENOTCONN);
-        }
-        Ok(None)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn trueos_cabi_tun_open(
-    ipv4_be: u32,
-    ipv4_prefix_len: u32,
-    ipv6_ptr: *const u8,
-    ipv6_prefix_len: u32,
-    mtu: u32,
-) -> i32 {
-    if ipv6_ptr.is_null() {
-        return -EINVAL;
-    }
-
-    let mut ipv6 = [0u8; 16];
-    // SAFETY: the caller provides a 16-byte IPv6 buffer.
-    unsafe { ipv6.copy_from_slice(slice::from_raw_parts(ipv6_ptr, 16)) };
-    tun_open_host(ipv4_be, ipv4_prefix_len, ipv6, ipv6_prefix_len, mtu)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn trueos_cabi_tun_close(tun_id: u32) -> i32 {
-    tun_close_host(tun_id)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn trueos_cabi_tun_send(tun_id: u32, data_ptr: *const u8, data_len: usize) -> isize {
-    if data_ptr.is_null() {
-        return -EINVAL as isize;
-    }
-    // SAFETY: the caller provides a data buffer of `data_len` bytes.
-    let data = unsafe { slice::from_raw_parts(data_ptr, data_len) };
-    match tun_send_host(tun_id, data) {
-        Ok(len) => len as isize,
-        Err(err) => err as isize,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn trueos_cabi_tun_recv(tun_id: u32, out_ptr: *mut u8, out_cap: usize) -> isize {
-    if out_ptr.is_null() {
-        return -EINVAL as isize;
-    }
-    // SAFETY: the caller provides a writable buffer of `out_cap` bytes.
-    let out = unsafe { slice::from_raw_parts_mut(out_ptr, out_cap) };
-    match tun_recv_host(tun_id, out) {
-        Ok(Some(len)) => len as isize,
-        Ok(None) => -EAGAIN as isize,
-        Err(err) => err as isize,
-    }
 }
 
 #[unsafe(no_mangle)]

@@ -639,6 +639,11 @@ pub fn platform_wait_observe_for_vm(vm_id: u8, key: u64) -> u32 {
 }
 
 #[inline]
+pub(crate) fn blueprint_io_wait_queue_for_vm(vm_id: u8) -> Arc<WaitQueue> {
+    platform_wait_queue(platform_wait_vm_scope(vm_id), BLUEPRINT_IO_WAIT_KEY)
+}
+
+#[inline]
 pub fn platform_wait_after_for_vm(vm_id: u8, key: u64, observed: u32, timeout_ms: u64) -> bool {
     platform_wait_after_parked(
         &platform_wait_queue(platform_wait_vm_scope(vm_id), key),

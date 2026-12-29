@@ -41,7 +41,7 @@ def harness_source() -> str:
     wait = WAIT_SOURCE[wait_start:wait_end].removesuffix("    #[inline]\n") + "}\n"
     functions = "\n".join(item(FS_SOURCE, name) for name in (
         "lock_operations", "next_operation_id", "start_inner", "start_write_inner", "stage_write", "take_request",
-        "notify_request_arrival", "write_commit", "pending_in", "pending_for_owner",
+        "notify_request_arrival", "vm_for_owner", "notify_owner_io_ready", "write_commit", "pending_in", "pending_for_owner",
         "release_owner", "begin_request", "finish_request", "discard",
         "process_owned_request", "poll_request_batch", "service_task",
     ))
@@ -71,6 +71,7 @@ mod spin {
 use spin::Mutex;
 static ACTOR_EPOCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 mod trueos_ide {pub mod store_protocol {pub const REQUEST:&str="ide-request";pub const MAX_FRAME_BYTES:usize=1024;}}
+mod trueos_appbundle {pub const RAM_INSTALL_VFILE:&[u8]=b"vFile:ram-install";pub const MAX_INSTALL_BYTES:usize=1024;}
 mod r { pub mod services {pub mod hull_download_service {pub const PREFIX:&str="download/";pub const MAX_FRAME:usize=1024;}pub mod ide_workspace_service {pub const VFILE_PREFIX:&str="workspace/";pub const MAX_FRAME_BYTES:usize=1024;}} pub mod fs { pub mod trueosfs {pub type ContentTypeId=u32; pub mod file_objects {pub fn release_owner(_:u32)->usize{0}} pub mod authorized {
  #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Actor(pub u64);
  pub fn actor_from_owner(_:u32)->Result<Actor,i32>{Ok(Actor(crate::ACTOR_EPOCH.load(core::sync::atomic::Ordering::SeqCst)))}
@@ -94,6 +95,14 @@ mod trueos_time {
 }
 mod wait {
     use super::*;
+    pub const BLUEPRINT_IO_WAIT_KEY: u64 = 0x4250_494f_0000_0001;
+    pub static OWNER_IO_WAKES: AtomicUsize = AtomicUsize::new(0);
+    pub fn platform_wake_blueprint_io_for_vm(_vm: u8) -> usize {
+        OWNER_IO_WAKES.fetch_add(1, Ordering::Relaxed) + 1
+    }
+    pub fn platform_wake_all(_key: u64) -> usize {
+        OWNER_IO_WAKES.fetch_add(1, Ordering::Relaxed) + 1
+    }
 ''' + wait + r'''
 }
 const ASYNC_FS_MAX_OPERATIONS: usize = 64;
@@ -370,6 +379,7 @@ fn pending_count_includes_submitting_and_running_owners_without_duplicates() {
     assert_eq!(pending_for_owner(7), 2);
     assert_eq!(release_owner(7), Err(2));
     finish_request(&request, Some(OperationState::Unit));
+    assert!(wait::OWNER_IO_WAKES.load(Ordering::Relaxed) > 0, "completion must wake waiting owner");
     assert_eq!(pending_for_owner(7), 1);
     ASYNC_FS_OPERATIONS.lock().remove(&10_000);
     assert_eq!(release_owner(7), Ok(2));

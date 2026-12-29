@@ -11,6 +11,7 @@ extern crate alloc;
 
 pub use trueos_io as io;
 pub mod env;
+pub mod io_wait;
 pub mod net;
 pub mod sync;
 pub mod thread;

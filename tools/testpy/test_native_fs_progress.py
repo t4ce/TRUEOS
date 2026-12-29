@@ -82,7 +82,7 @@ tests=r'''
 }
 #[test] fn production_snapshot_bounds_privacy_expiry_summary_and_quiet_clock() {
  crate::CLOCK.store(1000,Ordering::Relaxed);arm_startup_diagnostics(1,10,7);
- let tickets:Vec<_>=(100..116).map(|id|diagnostic_ticket(Some(1),id,"typed-stat")).collect();
+ let tickets:Vec<_>=(100..116).map(|id|diagnostic_ticket(Some(1),id,"read-file-len")).collect();
  let before=crate::CLOCK_CALLS.load(Ordering::Relaxed);assert!(progress_lines(&mut 0,0).is_empty());assert_eq!(before,crate::CLOCK_CALLS.load(Ordering::Relaxed));
  let lines=progress_lines(&mut 0,usize::MAX);assert_eq!(lines.len(),4);
  for line in lines {assert!(line.starts_with("codex-fs-native "));for word in line.split_whitespace().skip(1){let(key,value)=word.split_once('=').unwrap();assert!(key.bytes().all(|b|b.is_ascii_lowercase()||b==b'_'));assert!(value.bytes().all(|b|b.is_ascii_digit()));}}
@@ -92,8 +92,8 @@ tests=r'''
 #[test] fn production_generation_filter_and_all_static_operations() {
  crate::CLOCK.store(200000,Ordering::Relaxed);arm_startup_diagnostics(2,10,8);
  crate::RUN.store(11,Ordering::Relaxed);let before=crate::CLOCK_CALLS.load(Ordering::Relaxed);
- drop(diagnostic_ticket(Some(2),1000,"stat"));drop(diagnostic_ticket(None,1001,"stat"));drop(diagnostic_ticket(Some(63),1002,"stat"));assert_eq!(before,crate::CLOCK_CALLS.load(Ordering::Relaxed));crate::RUN.store(10,Ordering::Relaxed);
- let names=["prepare-volatile-files","read-file","read-file-len","read-file-range","stat","typed-stat","write-file-begin","write-file-begin-typed","create-dir-all","write-file-chunk","write-file-finish","write-file-abort","html-tree","json-all","list-dir","typed-list-dir","remove","exists"];
+ drop(diagnostic_ticket(Some(2),1000,"read-file"));drop(diagnostic_ticket(None,1001,"read-file"));drop(diagnostic_ticket(Some(63),1002,"read-file"));assert_eq!(before,crate::CLOCK_CALLS.load(Ordering::Relaxed));crate::RUN.store(10,Ordering::Relaxed);
+ let names=["prepare-volatile-files","read-file","read-file-len","read-file-range","write-file-begin","create-dir-all","write-file-chunk","write-file-finish","write-file-abort"];
  for (index,name) in names.into_iter().enumerate(){assert_eq!(operation_code(name),1+index as u32);}assert_eq!(operation_code("unexpected/secret"),0);
 }
 }
@@ -101,9 +101,9 @@ tests=r'''
 # Verify actual integration locations and all unmodified filesystem call arms.
 observer=(ROOT/'src/r/services/codex_progress_service.rs').read_text();hv=(ROOT/'src/hv/mod.rs').read_text()
 assert observer.index('request_broker::progress_lines')<observer.index('if active == 0 && !had_active')
-assert hv.index('request_broker::arm_startup_diagnostics')<hv.index('let Some(guest_state)',hv.index('pub fn stage_blueprint_launch'))
+assert hv.index('request_broker::arm_startup_diagnostics')<hv.index('let Some(mut guest_state)',hv.index('pub fn stage_blueprint_launch'))
 process=item('async fn process_request(')
-assert process.count('finish(')==20 and process.count('&mut progress);')==23
+assert process.count('finish(')==14 and process.count('&mut progress);')==17
 assert process.index('progress::SERVICE')<process.index('BROKER_OWNERS.lock()')
 assert process.index('progress::FILESYSTEM')<process.index('Request::PrepareVolatileFiles { id, root,')
 assert 'progress: diagnostic_ticket(Some(owner), id, "write-file-abort")' in source

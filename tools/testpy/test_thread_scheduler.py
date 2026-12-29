@@ -31,7 +31,7 @@ def main() -> None:
     tests = (ROOT / "src/r/threads/tests.rs").read_text() + (FIXTURES / "experiments.rs").read_text()
     threads = threads.replace("mod tests;", "mod tests {\n" + tests + "\n}")
     wait = (ROOT / "src/wait.rs").read_text()
-    wait = wait[wait.index("/// Register a waker"):wait.index("type JobFuture =")]
+    wait = wait[wait.index("/// Register a waker"):wait.index("type LocalJobFuture =")]
     # The adapters before this range depend on Embassy and the kernel executor;
     # WaitQueue and CompletionCell themselves are retained byte for byte.
     header = "use alloc::vec::Vec; use core::future::Future; use core::sync::atomic::{AtomicU32, Ordering}; use core::task::{Context, Poll, Waker}; use spin::Mutex; use crate::{TICK_HZ, now};\n"

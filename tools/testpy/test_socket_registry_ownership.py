@@ -15,8 +15,10 @@ extern crate alloc;
 extern crate self as spin;
 extern crate self as v;
 extern crate self as trueos_vm;
+extern crate self as embassy_time_driver;
+pub fn now() -> u64 { 0 }
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 thread_local! {
     static OWNER: Cell<Option<u8>> = const { Cell::new(None) };
     static HOST_DEPTH: Cell<usize> = const { Cell::new(0) };
@@ -54,6 +56,15 @@ mod hv {
     pub fn current_hull_guest_context_vm_id() -> Option<u8> { None }
 }
 mod net { pub fn device_count() -> usize { 1 } }
+mod mio_compat {
+    #[repr(C)] #[derive(Clone, Copy, Default)]
+    pub struct TrueosMioSocketAddr { pub family: u8, pub reserved: u8, pub port: u16, pub addr: [u8; 16] }
+    pub unsafe fn mio_tcp_stream_connect_host(_: TrueosMioSocketAddr, _: *mut u32) -> i32 { -1 }
+    pub unsafe fn mio_socket_close_host(_: u32) -> i32 { 0 }
+    pub unsafe fn mio_tcp_stream_write_host(_: u32, _: *const u8, _: usize) -> isize { -2 }
+    pub unsafe fn mio_tcp_stream_read_host(_: u32, _: *mut u8, _: usize) -> isize { -2 }
+    pub fn mio_socket_shutdown_host(_: u32, _: u32) -> i32 { 0 }
+}
 mod wait {
     pub fn spin_until_timeout(_: u64, mut f: impl FnMut() -> bool) -> bool {
         for _ in 0..4 { if f() { return true; } }
@@ -72,7 +83,6 @@ mod vmcall {
         panic!("host worker must not vmcall")
     }
 }
-static TUN_FAIL: AtomicBool = AtomicBool::new(false);
 mod wall {
     pub enum Transport { Tcp }
     pub fn current_vm() -> Option<u8> { crate::hv::current_guest_execution_context_vm_id() }
@@ -100,16 +110,6 @@ mod blueprint_net_broker {
                 Command::OpenTcpConnect { .. } | Command::OpenTcpConnectV6 { .. } => {
                     events.push_back(Event::Opened { handle, kind: SocketKind::Tcp });
                     events.push_back(Event::TcpData { handle, data: api::ByteBuf::from_slice_trunc(&[42; 256]) });
-                }
-                Command::OpenTun { .. } => {
-                    if crate::TUN_FAIL.load(std::sync::atomic::Ordering::Relaxed) {
-                        events.push_back(Event::Error { msg: "refused" });
-                    } else {
-                        events.push_back(Event::Opened { handle, kind: SocketKind::Tun });
-                        for _ in 0..8 {
-                            events.push_back(Event::IpPacket { handle, packet: api::ByteBuf::from_slice_trunc(&[7; 256]) });
-                        }
-                    }
                 }
                 Command::Close { .. } => events.push_back(Event::Closed { handle }),
                 _ => {},
@@ -145,19 +145,6 @@ fn peer_registry_survives_retirement_and_reuse_without_guest_allocations() {
     let mut bytes = [0; 512];
     assert_eq!(socket_tcp_recv_host(sockets[0] as u32, &mut bytes, 0, 1, 0), 256);
     assert_eq!(&bytes[..256], &[42; 256]);
-
-    assert_eq!(tun_open_host(0, 0, [0; 16], 0, 1500), -13);
-    OWNER.with(|v| v.set(None));
-    let tun = tun_open_host(0, 0, [0; 16], 0, 1500);
-    assert!(tun > 0);
-    OWNER.with(|v| v.set(Some(1)));
-    assert_eq!(tun_close_host(tun as u32), -9);
-    OWNER.with(|v| v.set(None));
-    assert_eq!(tun_recv_host(tun as u32, &mut bytes), Ok(Some(256)));
-    assert_eq!(&bytes[..256], &[7; 256]);
-    assert_eq!(tun_close_host(tun as u32), 0);
-    TUN_FAIL.store(true, Ordering::Relaxed);
-    assert_eq!(tun_open_host(0, 0, [0; 16], 0, 1500), -111);
 
     assert_eq!(close_sockets_for_vm(0), 96);
     OWNER.with(|v| v.set(Some(1)));

@@ -37,6 +37,17 @@ pub mod vmcall {
 }
 pub mod wait {
     use super::*;
+    pub const BLUEPRINT_IO_WAIT_KEY: u64 = 0x4250_494f_0000_0001;
+    pub static OWNER_IO_WAKES: AtomicUsize = AtomicUsize::new(0);
+    pub fn platform_wait_observe_for_vm(_vm: u8, _key: u64) -> u32 {
+        OWNER_IO_WAKES.load(Ordering::SeqCst) as u32
+    }
+    pub fn platform_wake_blueprint_io_for_vm(_vm: u8) -> usize {
+        OWNER_IO_WAKES.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    pub fn platform_wake_all(_key: u64) -> usize {
+        OWNER_IO_WAKES.fetch_add(1, Ordering::SeqCst) + 1
+    }
     pub struct WaitQueue { seq:AtomicUsize, waiters:StdMutex<Vec<Waker>> }
     impl WaitQueue {
         pub const fn new()->Self {Self{seq:AtomicUsize::new(0),waiters:StdMutex::new(Vec::new())}}
@@ -76,6 +87,9 @@ pub mod r {
         pub mod request_stream {
             pub async fn start_exchange(_:crate::vnetfs::http::RequestOwned,_:super::http_request_cabi::ResponseSink) {}
         }
+    }
+    pub mod threads {
+        pub fn note_pending_blueprint_io_poll(_: u32) {}
     }
 }
 mod vcabi {

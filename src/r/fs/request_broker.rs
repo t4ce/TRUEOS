@@ -25,7 +25,7 @@ use core::task::{Context, Poll};
 use spin::Mutex;
 
 use crate::disc::block;
-use crate::r::io::kfs::{FsError, FsNodeKind, FsStat, Result as FsResult};
+use crate::r::io::kfs::{FsError, Result as FsResult};
 use crate::wait::CompletionCell;
 
 const BROKER_QUEUE_CAP: usize = 256;
@@ -75,11 +75,9 @@ fn diagnostic_ticket(owner: Option<u8>, id: u64, operation: &'static str) -> pro
 fn operation_code(operation: &str) -> u32 {
     match operation {
         "prepare-volatile-files" => 1, "read-file" => 2, "read-file-len" => 3,
-        "read-file-range" => 4, "stat" => 5, "typed-stat" => 6,
-        "write-file-begin" => 7, "write-file-begin-typed" => 8, "create-dir-all" => 9,
-        "write-file-chunk" => 10, "write-file-finish" => 11, "write-file-abort" => 12,
-        "html-tree" => 13, "json-all" => 14, "list-dir" => 15, "typed-list-dir" => 16,
-        "remove" => 17, "exists" => 18, _ => 0,
+        "read-file-range" => 4, "write-file-begin" => 5, "create-dir-all" => 6,
+        "write-file-chunk" => 7, "write-file-finish" => 8, "write-file-abort" => 9,
+        _ => 0,
     }
 }
 
@@ -255,31 +253,11 @@ enum Request {
         cap: usize,
         completion: Completion<Vec<u8>>,
     },
-    Stat {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<FsStat>,
-    },
-    TypedStat {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<(FsStat, crate::r::fs::trueosfs::ContentTypeId)>,
-    },
     WriteFileBegin {
         id: u64,
         disk: block::DeviceHandle,
         path: String,
         total_len: u64,
-        completion: Completion<u32>,
-    },
-    WriteFileBeginTyped {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        total_len: u64,
-        content_type: crate::r::fs::trueosfs::ContentTypeId,
         completion: Completion<u32>,
     },
     CreateDirAll {
@@ -304,42 +282,6 @@ enum Request {
         handle: u32,
         completion: Completion<()>,
     },
-    HtmlTree {
-        id: u64,
-        disk: block::DeviceHandle,
-        max_entries: usize,
-        completion: Completion<String>,
-    },
-    JsonAll {
-        id: u64,
-        disk: block::DeviceHandle,
-        max_entries: usize,
-        completion: Completion<String>,
-    },
-    ListDir {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<String>,
-    },
-    TypedListDir {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<super::trueosfs::DirListing>,
-    },
-    Remove {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<()>,
-    },
-    Exists {
-        id: u64,
-        disk: block::DeviceHandle,
-        path: String,
-        completion: Completion<bool>,
-    },
 }
 
 impl Request {
@@ -347,28 +289,18 @@ impl Request {
         match self {
             Self::ReadFile { disk, path, .. }
             | Self::ReadFileLen { disk, path, .. }
-            | Self::ReadFileRange { disk, path, .. }
-            | Self::Stat { disk, path, .. }
-            | Self::TypedStat { disk, path, .. }
-            | Self::ListDir { disk, path, .. }
-            | Self::TypedListDir { disk, path, .. }
-            | Self::Remove { disk, path, .. }
-            | Self::Exists { disk, path, .. } => Some((*disk, path, false)),
+            | Self::ReadFileRange { disk, path, .. } => Some((*disk, path, false)),
             Self::WriteFileBegin { disk, path, .. }
-            | Self::WriteFileBeginTyped { disk, path, .. }
             | Self::CreateDirAll { disk, path, .. } => Some((*disk, path, true)),
             // Streams retain their existing owner checks and are observed at
-            // begin, before they own a root write lease. Whole-tree diagnostic
-            // exports and volatile seeding need separate per-record coverage.
+            // begin, before they own a root write lease.
             Self::WriteFileChunk { .. }
             | Self::WriteFileFinish { .. }
             | Self::WriteFileAbort { .. }
             | Self::LoadAccessPolicy { .. }
             | Self::PrepareCodexSqlite { .. }
             | Self::PreparePrivateAppFiles { .. }
-            | Self::PrepareVolatileFiles { .. }
-            | Self::HtmlTree { .. }
-            | Self::JsonAll { .. } => None,
+            | Self::PrepareVolatileFiles { .. } => None,
         }
     }
 
@@ -390,20 +322,11 @@ impl Request {
             Self::ReadFile { id, .. } => (*id, "read-file"),
             Self::ReadFileLen { id, .. } => (*id, "read-file-len"),
             Self::ReadFileRange { id, .. } => (*id, "read-file-range"),
-            Self::Stat { id, .. } => (*id, "stat"),
-            Self::TypedStat { id, .. } => (*id, "typed-stat"),
             Self::WriteFileBegin { id, .. } => (*id, "write-file-begin"),
-            Self::WriteFileBeginTyped { id, .. } => (*id, "write-file-begin-typed"),
             Self::CreateDirAll { id, .. } => (*id, "create-dir-all"),
             Self::WriteFileChunk { id, .. } => (*id, "write-file-chunk"),
             Self::WriteFileFinish { id, .. } => (*id, "write-file-finish"),
             Self::WriteFileAbort { id, .. } => (*id, "write-file-abort"),
-            Self::HtmlTree { id, .. } => (*id, "html-tree"),
-            Self::JsonAll { id, .. } => (*id, "json-all"),
-            Self::ListDir { id, .. } => (*id, "list-dir"),
-            Self::TypedListDir { id, .. } => (*id, "typed-list-dir"),
-            Self::Remove { id, .. } => (*id, "remove"),
-            Self::Exists { id, .. } => (*id, "exists"),
         }
     }
 }
@@ -534,45 +457,6 @@ pub fn read_file_range(
     })
 }
 
-pub fn stat(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<FsResult<FsStat>, BlockingRequestError> {
-    submit(|id, completion| Request::Stat {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
-pub fn typed_stat(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<
-    FsResult<(FsStat, crate::r::fs::trueosfs::ContentTypeId)>,
-    BlockingRequestError,
-> {
-    submit(|id, completion| Request::TypedStat {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
-pub fn typed_list_dir(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<FsResult<super::trueosfs::DirListing>, BlockingRequestError> {
-    submit(|id, completion| Request::TypedListDir {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
 pub fn write_file_begin(
     disk: block::DeviceHandle,
     path: String,
@@ -583,22 +467,6 @@ pub fn write_file_begin(
         disk,
         path,
         total_len,
-        completion,
-    })
-}
-
-pub fn write_file_begin_typed(
-    disk: block::DeviceHandle,
-    path: String,
-    total_len: u64,
-    content_type: crate::r::fs::trueosfs::ContentTypeId,
-) -> core::result::Result<FsResult<u32>, BlockingRequestError> {
-    submit(|id, completion| Request::WriteFileBeginTyped {
-        id,
-        disk,
-        path,
-        total_len,
-        content_type,
         completion,
     })
 }
@@ -643,66 +511,6 @@ pub fn write_file_abort(handle: u32) -> core::result::Result<FsResult<()>, Block
     })
 }
 
-pub fn html_tree(
-    disk: block::DeviceHandle,
-    max_entries: usize,
-) -> core::result::Result<FsResult<String>, BlockingRequestError> {
-    submit(|id, completion| Request::HtmlTree {
-        id,
-        disk,
-        max_entries,
-        completion,
-    })
-}
-
-pub fn json_all(
-    disk: block::DeviceHandle,
-    max_entries: usize,
-) -> core::result::Result<FsResult<String>, BlockingRequestError> {
-    submit(|id, completion| Request::JsonAll {
-        id,
-        disk,
-        max_entries,
-        completion,
-    })
-}
-
-pub fn list_dir(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<FsResult<String>, BlockingRequestError> {
-    submit(|id, completion| Request::ListDir {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
-pub fn remove(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<FsResult<()>, BlockingRequestError> {
-    submit(|id, completion| Request::Remove {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
-pub fn exists(
-    disk: block::DeviceHandle,
-    path: String,
-) -> core::result::Result<FsResult<bool>, BlockingRequestError> {
-    submit(|id, completion| Request::Exists {
-        id,
-        disk,
-        path,
-        completion,
-    })
-}
-
 async fn process_request(owned: OwnedRequest) {
     let OwnedRequest { request, owner, actor, mut progress } = owned;
     progress.advance(progress::SERVICE, 0, crate::r::input_timing::now_ms);
@@ -715,11 +523,10 @@ async fn process_request(owned: OwnedRequest) {
     // Once teardown starts, a queued competing begin must not acquire another
     // root lease after the abandoned stream's abort wakes it.
     if owner.is_some_and(|owner| BROKER_OWNERS.lock().retiring.contains(&owner))
-        && matches!(request, Request::WriteFileBegin { .. } | Request::WriteFileBeginTyped { .. })
+        && matches!(request, Request::WriteFileBegin { .. })
     {
         match request {
-            Request::WriteFileBegin { id, completion, .. }
-            | Request::WriteFileBeginTyped { id, completion, .. } => {
+            Request::WriteFileBegin { id, completion, .. } => {
                 finish(id, operation, completion, Err(FsError::Device(block::Error::NotReady)), &mut progress);
             }
             _ => unreachable!(),
@@ -837,40 +644,6 @@ async fn process_request(owned: OwnedRequest) {
             };
             finish(id, "read-file-range", completion, result, &mut progress);
         }
-        Request::Stat {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = stat_async(actor, disk, path.as_str()).await;
-            finish(id, "stat", completion, result, &mut progress);
-        }
-        Request::TypedStat {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::node_info(actor, disk, path.as_str()).await {
-                Ok(Some(info)) => Ok((
-                    FsStat {
-                        kind: match info.kind {
-                            super::trueosfs::NodeKind::File => FsNodeKind::File,
-                            super::trueosfs::NodeKind::Directory => FsNodeKind::Directory,
-                        },
-                        len: info.data_len,
-                        revision: info.revision,
-                        file_id: info.file_id,
-                        root_id: disk.id().raw(),
-                    },
-                    info.content_type,
-                )),
-                Ok(None) => Err(FsError::NotFound),
-                Err(error) => Err(error.into()),
-            };
-            finish(id, "typed-stat", completion, result, &mut progress);
-        }
         Request::WriteFileBegin {
             id,
             disk,
@@ -900,31 +673,6 @@ async fn process_request(owned: OwnedRequest) {
                 BROKER_OWNERS.lock().remember_write(owner, *handle);
             }
             finish(id, "write-file-begin", completion, result, &mut progress);
-        }
-        Request::WriteFileBeginTyped {
-            id,
-            disk,
-            path,
-            total_len,
-            content_type,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::write_begin(
-                actor, disk,
-                path.as_str(),
-                total_len,
-                content_type, false,
-            )
-            .await
-            {
-                Ok(Some(handle)) => Ok(handle),
-                Ok(None) => Err(FsError::NoSpace),
-                Err(error) => Err(error.into()),
-            };
-            if let Ok(handle) = &result {
-                BROKER_OWNERS.lock().remember_write(owner, *handle);
-            }
-            finish(id, "write-file-begin-typed", completion, result, &mut progress);
         }
         Request::CreateDirAll {
             id,
@@ -971,87 +719,6 @@ async fn process_request(owned: OwnedRequest) {
             BROKER_OWNERS.lock().forget_write(owner, handle);
             finish(id, "write-file-abort", completion, result, &mut progress);
         }
-        Request::HtmlTree {
-            id,
-            disk,
-            max_entries,
-            completion,
-        } => {
-            let result = match super::fs_html::html_tree_for_actor_async(actor, disk, max_entries).await {
-                Ok(Some(value)) => Ok(value), Ok(None) => Err(FsError::NoRoot), Err(error) => Err(error.into()),
-            };
-            finish(id, "html-tree", completion, result, &mut progress);
-        }
-        Request::JsonAll {
-            id,
-            disk,
-            max_entries,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::json_all(actor, disk, max_entries).await {
-                Ok(Some(value)) => Ok(value), Ok(None) => Err(FsError::NoRoot), Err(error) => Err(error.into()),
-            };
-            finish(id, "json-all", completion, result, &mut progress);
-        }
-        Request::ListDir {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::list(actor, disk, path.as_str(), 4096).await {
-                Ok(Some(value)) if value.truncated => {
-                    Err(FsError::Device(block::Error::OutOfBounds))
-                }
-                Ok(Some(value)) => Ok(value
-                    .entries
-                    .into_iter()
-                    .map(|entry| entry.name)
-                    .collect::<Vec<_>>()
-                    .join("\n")),
-                Ok(None) => Err(FsError::NoRoot),
-                Err(error) => Err(error.into()),
-            };
-            finish(id, "list-dir", completion, result, &mut progress);
-        }
-        Request::TypedListDir {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::list(actor, disk, path.as_str(), 4096).await {
-                Ok(Some(value)) => Ok(value),
-                Ok(None) => Err(FsError::NoRoot),
-                Err(error) => Err(error.into()),
-            };
-            finish(id, "typed-list-dir", completion, result, &mut progress);
-        }
-        Request::Remove {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = match super::trueosfs::authorized::remove(actor, disk, path.as_str(), None).await.map_err(|error| match error { super::trueosfs::RemoveNodeError::Device(error) => error, _ => block::Error::InvalidParam }) {
-                Ok(true) => Ok(()),
-                Ok(false) => Err(FsError::NotFound),
-                Err(error) => Err(error.into()),
-            };
-            finish(id, "remove", completion, result, &mut progress);
-        }
-        Request::Exists {
-            id,
-            disk,
-            path,
-            completion,
-        } => {
-            let result = super::trueosfs::authorized::node_info(actor, disk, path.as_str())
-                .await
-                .map(|info| info.is_some())
-                .map_err(FsError::from);
-            finish(id, "exists", completion, result, &mut progress);
-        }
     }
     retire_request(request_id, &mut progress);
 }
@@ -1087,33 +754,6 @@ fn queue_retired_write_aborts() {
             progress: diagnostic_ticket(Some(owner), id, "write-file-abort"),
         });
     }
-}
-
-async fn stat_async(actor: super::trueosfs::authorized::Actor, disk: block::DeviceHandle, path: &str) -> FsResult<FsStat> {
-    super::trueosfs::authorized::authorize_keys(actor, &[])?;
-    if path.is_empty() {
-        return Ok(FsStat {
-            kind: FsNodeKind::Directory,
-            len: 0,
-            revision: 0,
-            file_id: 0,
-            root_id: disk.id().raw(),
-        });
-    }
-
-    if let Some(info) = super::trueosfs::authorized::node_info(actor, disk, path).await? {
-        return Ok(FsStat {
-            kind: match info.kind {
-                super::trueosfs::NodeKind::File => FsNodeKind::File,
-                super::trueosfs::NodeKind::Directory => FsNodeKind::Directory,
-            },
-            len: info.data_len,
-                        revision: info.revision,
-                        file_id: info.file_id,
-                        root_id: disk.id().raw(),
-        });
-    }
-    Err(FsError::NotFound)
 }
 
 async fn create_dir_all_async(actor: super::trueosfs::authorized::Actor, disk: block::DeviceHandle, path: &str) -> FsResult<()> {

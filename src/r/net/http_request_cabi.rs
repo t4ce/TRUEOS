@@ -87,6 +87,17 @@ static ARRIVAL: crate::wait::WaitQueue = crate::wait::WaitQueue::new();
 
 /// One producer owns body publication; clones are also usable for cancellation
 /// observation. The body window is credited only by successful consumer reads.
+fn notify_owner_io_ready(owner: Owner) {
+    match owner {
+        Owner::Vm { id, .. } => {
+            crate::wait::platform_wake_blueprint_io_for_vm(id);
+        }
+        Owner::Kernel => {
+            crate::wait::platform_wake_all(crate::wait::BLUEPRINT_IO_WAIT_KEY);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct ResponseSink {
     shared: Arc<Shared>,
@@ -118,10 +129,13 @@ impl ResponseSink {
             return Err(FS_ERR_BAD_PARAM);
         }
         state.head = Some(bytes);
+        drop(state);
+        notify_owner_io_ready(self.shared.owner);
         Ok(())
     }
     pub async fn push_body(&self, bytes: &[u8]) -> Result<(), i32> {
         for piece in bytes.chunks(MAX_BODY_READ_BYTES) {
+            let was_empty;
             loop {
                 let observed = self.shared.changed.observe();
                 {
@@ -137,6 +151,7 @@ impl ResponseSink {
                             .received
                             .checked_add(piece.len() as u64)
                             .ok_or(FS_ERR_TOO_LARGE)?;
+                        was_empty = state.body.is_empty();
                         // Start reserved the complete fixed window, so accepting
                         // bytes never allocates while holding this lock.
                         state.body.extend(piece.iter().copied());
@@ -144,6 +159,9 @@ impl ResponseSink {
                     }
                 }
                 self.shared.changed.wait_after(observed).await;
+            }
+            if was_empty {
+                notify_owner_io_ready(self.shared.owner);
             }
         }
         Ok(())
@@ -162,6 +180,7 @@ impl ResponseSink {
         }
         drop(state);
         self.shared.changed.notify_all();
+        notify_owner_io_ready(self.shared.owner);
     }
 }
 
@@ -280,7 +299,16 @@ pub(crate) fn head_host(owner: Owner, id: u32, out: &mut [u8]) -> isize {
         None => match state.terminal {
             Some(Err(code)) => code as isize,
             Some(Ok(())) => FS_ERR_IO as isize,
-            None => NET_PENDING as isize,
+            None => {
+                if let Owner::Vm { id, .. } = owner {
+                    let observed = crate::wait::platform_wait_observe_for_vm(
+                        id,
+                        crate::wait::BLUEPRINT_IO_WAIT_KEY,
+                    );
+                    crate::r::threads::note_pending_blueprint_io_poll(observed);
+                }
+                NET_PENDING as isize
+            }
         },
     }
 }
@@ -309,7 +337,16 @@ pub(crate) fn read_host(owner: Owner, id: u32, out: &mut [u8]) -> isize {
     match state.terminal {
         Some(Ok(())) => 0,
         Some(Err(code)) => code as isize,
-        None => NET_PENDING as isize,
+        None => {
+            if let Owner::Vm { id, .. } = owner {
+                let observed = crate::wait::platform_wait_observe_for_vm(
+                    id,
+                    crate::wait::BLUEPRINT_IO_WAIT_KEY,
+                );
+                crate::r::threads::note_pending_blueprint_io_poll(observed);
+            }
+            NET_PENDING as isize
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 //! Pure admission and cache policy for Hull's finite raster projection.
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use sha2::{Digest, Sha256};
 
 pub(super) const MAX_ENCODED_BYTES: usize = 8 * 1024 * 1024;
@@ -39,7 +39,23 @@ pub(super) fn digest(bytes: &[u8]) -> String {
     result
 }
 
-/// Fragmentless HTTPS or local preview URL; query bytes remain part of the key.
+fn private_or_loopback_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let octets: Vec<u8> = host
+        .split('.')
+        .map(|part| part.parse::<u8>())
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    octets.len() == 4
+        && matches!(
+            octets.as_slice(),
+            [127, _, _, _] | [10, _, _, _] | [192, 168, _, _] | [172, 16..=31, _, _]
+        )
+}
+
+/// Fragmentless HTTPS or private-LAN preview URL; query bytes remain part of the key.
 /// This finite transport accepts DNS/IPv4 authorities, matching the HTTPS client.
 pub(crate) fn canonical_url(raw: &str) -> Result<String, i32> {
     if raw.len() > MAX_URL_BYTES
@@ -73,7 +89,7 @@ pub(crate) fn canonical_url(raw: &str) -> Result<String, i32> {
     {
         return Err(ERR_INVALID);
     }
-    if scheme == "http" && (host != "127.0.0.1" || port.is_none()) { return Err(ERR_UNSUPPORTED); }
+    if scheme == "http" && !private_or_loopback_host(host) { return Err(ERR_UNSUPPORTED); }
     let authority = match port.filter(|p| scheme == "http" || *p != 443) {
         Some(port) => format!("{}:{port}", host.to_ascii_lowercase()),
         None => host.to_ascii_lowercase(),
@@ -311,8 +327,17 @@ mod tests {
     #[test]
     fn url_keys_keep_query_and_remove_fragments() {
         assert_eq!(canonical_url("http://127.0.0.1:49180/a.png#x").unwrap(), "http://127.0.0.1:49180/a.png");
-        assert!(canonical_url("http://127.0.0.1/a.png").is_err());
+        assert_eq!(canonical_url("http://127.0.0.1/a.png").unwrap(), "http://127.0.0.1/a.png");
+        assert_eq!(
+            canonical_url("http://192.168.178.94:80/a.png").unwrap(),
+            "http://192.168.178.94:80/a.png"
+        );
+        assert_eq!(
+            canonical_url("http://localhost:8080/a.png").unwrap(),
+            "http://localhost:8080/a.png"
+        );
         assert!(canonical_url("http://127.0.0.1:0/a.png").is_err());
+        assert!(canonical_url("http://192.168.178.94:0/a.png").is_err());
         let a = canonical_url("https://EXAMPLE.test:443/image.png?q=1#part").unwrap();
         assert_eq!(a, "https://example.test/image.png?q=1");
         assert_eq!(

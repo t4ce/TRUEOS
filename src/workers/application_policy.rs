@@ -12,6 +12,13 @@ pub(crate) fn is_codex_archive(archive: &str) -> bool {
     )
 }
 
+/// True when a Blueprint explicitly opts into LastAP quarantine via TRBP
+/// header flag or matches a legacy quarantined archive name.
+#[allow(dead_code)]
+pub(crate) fn is_quarantined_last_ap(archive: &str, flagged: bool) -> bool {
+    flagged || is_codex_archive(archive)
+}
+
 /// Admission roles describe a thread's contract, not the work it is polling.
 /// Tokio pool threads can execute both scheduler loops and blocking closures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -91,6 +91,7 @@ struct Thread {
     terminated: bool,
     abandoned: bool,
     kill_waker: Option<Waker>,
+    pending_io_wait: Option<u32>,
     wait: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
     timed: bool,
     submitted_ms: u64,
@@ -238,6 +239,7 @@ fn suspend(wait: Option<Pin<Box<dyn Future<Output = ()> + Send>>>, reason: exit_
         return false;
     }
     unsafe {
+        (*ptr).pending_io_wait = None;
         if wait.is_none() {
             diagnostic_phase(&*ptr, diagnostics::YIELDED, 0, 0);
         }
@@ -248,8 +250,34 @@ fn suspend(wait: Option<Pin<Box<dyn Future<Output = ()> + Send>>>, reason: exit_
     true
 }
 
+/// Record the observed BLUEPRINT_IO_WAIT_KEY generation when a native Blueprint
+/// thread sees a pending ticket poll (async_fs / http_request) so an immediate
+/// `yield_now()` parks on that event queue instead of busy-spinning the AP.
+pub(crate) fn note_pending_blueprint_io_poll(observed: u32) {
+    let ptr = active();
+    if !ptr.is_null() {
+        unsafe {
+            if (*ptr).vm_id.is_some() {
+                (*ptr).pending_io_wait = Some(observed);
+            }
+        }
+    }
+}
+
 pub(crate) fn yield_now() -> bool {
     let _abi = unsafe { abi_scope(diagnostics::AbiOperation::Yield) };
+    let ptr = active();
+    if !ptr.is_null()
+        && let Some((vm_id, observed)) = unsafe { (*ptr).vm_id.zip((*ptr).pending_io_wait.take()) }
+    {
+        let future = crate::allocators::with_host_alloc_domain_strong(|| {
+            let queue = crate::wait::blueprint_io_wait_queue_for_vm(vm_id);
+            Box::pin(async move {
+                let _ = queue.wait_after_timeout(observed, 2).await;
+            })
+        });
+        return suspend(Some(future), exit_trace::Reason::Wait);
+    }
     suspend(None, exit_trace::Reason::Yield)
 }
 
@@ -553,7 +581,9 @@ fn submit(stack: usize, job: Job, vm_id: Option<u8>, id: usize, role: ThreadRole
     }
     let is_codex = vm_id.and_then(crate::hv::app_vm_archive)
         .is_some_and(|archive| crate::workers::application_policy::is_codex_archive(&archive));
-    let experimental = crate::allcaps::hv::CODEX_EXECUTOR_EXPERIMENT_ENABLED && is_codex;
+    let is_quarantined = is_codex
+        || vm_id.is_some_and(crate::hv::app_vm_quarantined_last_ap);
+    let experimental = crate::allcaps::hv::CODEX_EXECUTOR_EXPERIMENT_ENABLED && is_quarantined;
     let spawner = if experimental {
         let vm = vm_id.expect("Codex admission is guest-owned");
         let generation = crate::hv::vm_run_generation(vm).ok_or(22)?;
@@ -643,6 +673,7 @@ fn submit(stack: usize, job: Job, vm_id: Option<u8>, id: usize, role: ThreadRole
             terminated: false,
             abandoned: false,
             kill_waker: None,
+            pending_io_wait: None,
             wait: None,
             timed: crate::allcaps::hv::INPUT_TIMING_ENABLED && is_codex,
             submitted_ms,
@@ -744,9 +775,8 @@ pub(crate) fn hull_thread_control(vm: u8, operation: u64, value: u64) -> Result<
             let mode = value as u32;
             let cap = (value >> 32) as u32;
             let policy = ThreadPlacement::from_raw(mode, cap).ok_or(22)?;
-            let is_codex = crate::hv::app_vm_archive(vm)
-                .is_some_and(|archive| crate::workers::application_policy::is_codex_archive(&archive));
-            if !is_codex || !crate::allcaps::hv::CODEX_EXECUTOR_EXPERIMENT_ENABLED { return Err(95); }
+            let is_quarantined = crate::hv::app_vm_quarantined_last_ap(vm);
+            if !is_quarantined || !crate::allcaps::hv::CODEX_EXECUTOR_EXPERIMENT_ENABLED { return Err(95); }
             let foreground = crate::workers::codex_application_slot()
                 .filter(|slot| crate::workers::spawner_for_slot(*slot).is_some()).ok_or(11)?;
             // Freeze a topology/profile-selected set for this launch. Later AP

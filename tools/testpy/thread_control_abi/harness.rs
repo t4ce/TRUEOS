@@ -45,6 +45,9 @@ mod hv {
     pub fn app_vm_archive(vm: u8) -> Option<String> {
         Some(if vm == 10 { "renamed-codex.bp" } else { "codex.bp" }.into())
     }
+    pub fn app_vm_quarantined_last_ap(vm: u8) -> bool {
+        app_vm_archive(vm).is_some_and(|archive| crate::workers::application_policy::is_codex_archive(&archive))
+    }
     pub mod vmcall {
         @CONSTANTS@
     }
