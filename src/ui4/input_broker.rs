@@ -1274,7 +1274,16 @@ impl InputBroker {
                 // The kernel desktop menu is therefore the no-frame case, plus
                 // frames which registered nothing.
                 let color = self.cursors[index].color();
-                let frame_menu = hit.and_then(|window| {
+                // A passive frame can own a menu without becoming keyboard
+                // focus. Its registered menu still answers a secondary click
+                // at the frame's pixels, while ordinary hit testing continues
+                // to skip the frame and leaves the TUI's selection untouched.
+                let menu_window = topmost_visible_window_at(x, y)
+                    .filter(|window| {
+                        super::context_menu::registered_request(window.owner, window.id).is_some()
+                    })
+                    .or(hit);
+                let frame_menu = menu_window.and_then(|window| {
                     super::context_menu::registered_request(window.owner, window.id)
                         .map(|request| (window.owner, window.id, request))
                 });
@@ -4182,11 +4191,14 @@ pub(super) fn placement_contains(placement: WindowPlacement, arc: u16, x: u32, y
 }
 
 fn topmost_window_at(x: u32, y: u32) -> Option<WindowSnapshot> {
+    topmost_visible_window_at(x, y).filter(|window| window.interaction.hit_testable)
+}
+
+fn topmost_visible_window_at(x: u32, y: u32) -> Option<WindowSnapshot> {
     let output = OutputId::from_slot(0)?;
     super::visible_windows_for_output(output)
         .into_iter()
         .filter(|window| window.state == WindowState::Ready)
-        .filter(|window| window.interaction.hit_testable)
         .filter(|window| placement_contains(window.presentation_placement, window.arc, x, y))
         // Rank follows physical stacking, including interaction above the
         // optional application carrier despite its lower logical slot number.
