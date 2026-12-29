@@ -9,6 +9,7 @@ const KIND_SOLID_OPAQUE: u32 = 0u;
 const KIND_ATLAS_OPAQUE_NEAREST: u32 = 1u;
 const KIND_ATLAS_OPAQUE_BILINEAR: u32 = 2u;
 const KIND_ATLAS_PREMUL: u32 = 3u;
+const KIND_ATLAS_PREMUL_BILINEAR: u32 = 4u;
 
 struct Shingle {
     origin: vec3<f32>,
@@ -79,7 +80,8 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
 
     let atlas_valid = (req_kind == KIND_ATLAS_OPAQUE_NEAREST
         || req_kind == KIND_ATLAS_OPAQUE_BILINEAR
-        || req_kind == KIND_ATLAS_PREMUL)
+        || req_kind == KIND_ATLAS_PREMUL
+        || req_kind == KIND_ATLAS_PREMUL_BILINEAR)
         && frame.atlas_page_count > 0u
         && s.atlas_page < frame.atlas_page_count
         && uv_w > 0u
@@ -170,5 +172,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let top = mix(c00, c10, fx);
     let bot = mix(c01, c11, fx);
     let tex = mix(top, bot, fy);
+    if kind == KIND_ATLAS_PREMUL_BILINEAR {
+        return vec4<f32>(
+            tex.rgb * in.color.rgb * in.color.a,
+            tex.a * in.color.a,
+        );
+    }
     return vec4<f32>(tex.rgb * in.color.rgb, 1.0);
 }

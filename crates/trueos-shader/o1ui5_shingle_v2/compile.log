@@ -13,13 +13,13 @@ host-state ps vector_mask=0 binding_table_entry_count=0 push_constants=0 dispatc
 host-state ps_extra valid=1 attribute_enable=0 per_sample=0 computed_depth=0 computes_stencil=0
 host-state ps_blend has_writeable_rt=1
 host-state target format=VK_FORMAT_R8G8B8A8_UNORM extent=64x64 samples=1 topology=triangle_list front_face=ccw polygon=fill cull=none
-simple_triangle_dump: pipeline_cache_size=39064
+simple_triangle_dump: pipeline_cache_size=40649
 simple_triangle_dump: executable_count=4
 simple_triangle_dump: executable[0] stage=vertex name="vertex" desc="SIMD8 vertex shader" subgroup=8
-simple_triangle_dump: stat[0][0] name="Instruction Count" value=494
+simple_triangle_dump: stat[0][0] name="Instruction Count" value=496
 simple_triangle_dump: stat[0][1] name="SEND Count" value=74
 simple_triangle_dump: stat[0][2] name="Loop Count" value=0
-simple_triangle_dump: stat[0][3] name="Cycle Count" value=6684
+simple_triangle_dump: stat[0][3] name="Cycle Count" value=6706
 simple_triangle_dump: stat[0][4] name="Spill Count" value=0
 simple_triangle_dump: stat[0][5] name="Fill Count" value=0
 simple_triangle_dump: stat[0][6] name="Scratch Memory Size" value=0
@@ -28,55 +28,55 @@ simple_triangle_dump: stat[0][8] name="Max dispatch width" value=8
 simple_triangle_dump: stat[0][9] name="Max live registers" value=40
 simple_triangle_dump: stat[0][10] name="Workgroup Memory Size" value=0
 simple_triangle_dump: stat[0][11] name="Non SSA regs after NIR" value=13
-simple_triangle_dump: stat[0][12] name="Source hash" value=3617765476
-simple_triangle_dump: rep[0][0] name="Final NIR" isText=1 size=96391
-simple_triangle_dump: rep[0][1] name="GEN Assembly" isText=1 size=67804
+simple_triangle_dump: stat[0][12] name="Source hash" value=1447044713
+simple_triangle_dump: rep[0][0] name="Final NIR" isText=1 size=96464
+simple_triangle_dump: rep[0][1] name="GEN Assembly" isText=1 size=67899
 simple_triangle_dump: executable[1] stage=fragment name="SIMD8 fragment" desc="SIMD8 fragment shader" subgroup=8
-simple_triangle_dump: stat[1][0] name="Instruction Count" value=186
+simple_triangle_dump: stat[1][0] name="Instruction Count" value=212
 simple_triangle_dump: stat[1][1] name="SEND Count" value=6
 simple_triangle_dump: stat[1][2] name="Loop Count" value=0
-simple_triangle_dump: stat[1][3] name="Cycle Count" value=1456
+simple_triangle_dump: stat[1][3] name="Cycle Count" value=1504
 simple_triangle_dump: stat[1][4] name="Spill Count" value=0
 simple_triangle_dump: stat[1][5] name="Fill Count" value=0
 simple_triangle_dump: stat[1][6] name="Scratch Memory Size" value=0
 simple_triangle_dump: stat[1][7] name="GRF registers" value=0
 simple_triangle_dump: stat[1][8] name="Max dispatch width" value=32
-simple_triangle_dump: stat[1][9] name="Max live registers" value=25
+simple_triangle_dump: stat[1][9] name="Max live registers" value=30
 simple_triangle_dump: stat[1][10] name="Workgroup Memory Size" value=0
-simple_triangle_dump: stat[1][11] name="Non SSA regs after NIR" value=43
-simple_triangle_dump: stat[1][12] name="Source hash" value=554477027
-simple_triangle_dump: rep[1][0] name="Final NIR" isText=1 size=22705
-simple_triangle_dump: rep[1][1] name="GEN Assembly" isText=1 size=17233
+simple_triangle_dump: stat[1][11] name="Non SSA regs after NIR" value=51
+simple_triangle_dump: stat[1][12] name="Source hash" value=2156764232
+simple_triangle_dump: rep[1][0] name="Final NIR" isText=1 size=26164
+simple_triangle_dump: rep[1][1] name="GEN Assembly" isText=1 size=19593
 simple_triangle_dump: executable[2] stage=fragment name="SIMD16 fragment" desc="SIMD16 fragment shader" subgroup=16
-simple_triangle_dump: stat[2][0] name="Instruction Count" value=190
+simple_triangle_dump: stat[2][0] name="Instruction Count" value=216
 simple_triangle_dump: stat[2][1] name="SEND Count" value=6
 simple_triangle_dump: stat[2][2] name="Loop Count" value=0
-simple_triangle_dump: stat[2][3] name="Cycle Count" value=1708
+simple_triangle_dump: stat[2][3] name="Cycle Count" value=1822
 simple_triangle_dump: stat[2][4] name="Spill Count" value=0
 simple_triangle_dump: stat[2][5] name="Fill Count" value=0
 simple_triangle_dump: stat[2][6] name="Scratch Memory Size" value=0
 simple_triangle_dump: stat[2][7] name="GRF registers" value=0
 simple_triangle_dump: stat[2][8] name="Max dispatch width" value=32
-simple_triangle_dump: stat[2][9] name="Max live registers" value=43
+simple_triangle_dump: stat[2][9] name="Max live registers" value=56
 simple_triangle_dump: stat[2][10] name="Workgroup Memory Size" value=0
-simple_triangle_dump: stat[2][11] name="Non SSA regs after NIR" value=43
-simple_triangle_dump: stat[2][12] name="Source hash" value=554477027
-simple_triangle_dump: rep[2][0] name="Final NIR" isText=1 size=22705
-simple_triangle_dump: rep[2][1] name="GEN Assembly" isText=1 size=18025
+simple_triangle_dump: stat[2][11] name="Non SSA regs after NIR" value=51
+simple_triangle_dump: stat[2][12] name="Source hash" value=2156764232
+simple_triangle_dump: rep[2][0] name="Final NIR" isText=1 size=26164
+simple_triangle_dump: rep[2][1] name="GEN Assembly" isText=1 size=20507
 simple_triangle_dump: executable[3] stage=fragment name="SIMD32 fragment" desc="SIMD32 fragment shader" subgroup=32
-simple_triangle_dump: stat[3][0] name="Instruction Count" value=358
+simple_triangle_dump: stat[3][0] name="Instruction Count" value=410
 simple_triangle_dump: stat[3][1] name="SEND Count" value=12
 simple_triangle_dump: stat[3][2] name="Loop Count" value=0
-simple_triangle_dump: stat[3][3] name="Cycle Count" value=3318
+simple_triangle_dump: stat[3][3] name="Cycle Count" value=3468
 simple_triangle_dump: stat[3][4] name="Spill Count" value=0
 simple_triangle_dump: stat[3][5] name="Fill Count" value=0
 simple_triangle_dump: stat[3][6] name="Scratch Memory Size" value=0
 simple_triangle_dump: stat[3][7] name="GRF registers" value=0
 simple_triangle_dump: stat[3][8] name="Max dispatch width" value=32
-simple_triangle_dump: stat[3][9] name="Max live registers" value=77
+simple_triangle_dump: stat[3][9] name="Max live registers" value=106
 simple_triangle_dump: stat[3][10] name="Workgroup Memory Size" value=0
-simple_triangle_dump: stat[3][11] name="Non SSA regs after NIR" value=46
-simple_triangle_dump: stat[3][12] name="Source hash" value=554477027
-simple_triangle_dump: rep[3][0] name="Final NIR" isText=1 size=22705
-simple_triangle_dump: rep[3][1] name="GEN Assembly" isText=1 size=35193
+simple_triangle_dump: stat[3][11] name="Non SSA regs after NIR" value=54
+simple_triangle_dump: stat[3][12] name="Source hash" value=2156764232
+simple_triangle_dump: rep[3][0] name="Final NIR" isText=1 size=26164
+simple_triangle_dump: rep[3][1] name="GEN Assembly" isText=1 size=38760
 helio_pipeline_dump: compiled_only=1

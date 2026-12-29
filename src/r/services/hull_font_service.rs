@@ -9,11 +9,14 @@
 //! while an asynchronous copy might still reference it: composition is CPU RGBA8
 //! into the caller's already leased frame, followed by its normal publication.
 use alloc::{
+    boxed::Box,
     collections::{BTreeMap, BTreeSet},
     string::String,
     sync::Arc,
     vec::Vec,
 };
+use embassy_sync::signal::Signal;
+use trueos_time::{Duration, Timer};
 
 const MAX_EM_HEIGHT: u32 = 4096;
 const MAX_RUN_GLYPHS: usize = 65_536;
@@ -186,6 +189,46 @@ fn snapped_height(requested: f32) -> u32 {
 /// begin at precisely the same position as one unsplit SVG text run.
 pub(crate) fn natural_advance_px(size_px: f32) -> f32 {
     snapped_height(size_px) as f32 * 6.0 / 11.0
+}
+
+const MAX_TEXTURE_SIZE_Q8: u32 = 1_440 * 256;
+
+/// Return one canonical, colour-free glyph mask for the O1UI5 texture cache.
+/// The size is quantized by the same physical ladder as Hull's UI4 text path;
+/// the returned header and pixels therefore carry the exact snapped height.
+pub(crate) async fn texture_mask(
+    size_q8: u32,
+    character: char,
+) -> Result<Vec<u8>, &'static str> {
+    type GlyphReply = Signal<crate::wait::EmbassySpinRawMutex, Result<Vec<u8>, &'static str>>;
+    loop {
+        let reply = Arc::new(GlyphReply::new());
+        let response = Arc::clone(&reply);
+        let job = Box::new(move || response.signal(texture_mask_blocking(size_q8, character)));
+        if let Err(job) =
+            crate::r::blocking::try_spawn_blocking_job_with_purpose(job, "hull-font-mask")
+        {
+            drop(job);
+            Timer::after(Duration::from_millis(20)).await;
+            continue;
+        }
+        return reply.wait().await;
+    }
+}
+
+fn texture_mask_blocking(size_q8: u32, character: char) -> Result<Vec<u8>, &'static str> {
+    if size_q8 == 0 || size_q8 > MAX_TEXTURE_SIZE_Q8 {
+        return Err("hull-font-mask-size");
+    }
+    let height = snapped_height(size_q8 as f32 / 256.0);
+    let character = if supported(character) { character } else { '?' };
+    let mut request = RequestStats::default();
+    let mask = cached_mask(Key { height, character }, &mut request)?;
+    let mut tile = Vec::with_capacity(8 + mask.pixels.len());
+    tile.extend_from_slice(&mask.width.to_le_bytes());
+    tile.extend_from_slice(&mask.height.to_le_bytes());
+    tile.extend_from_slice(&mask.pixels);
+    Ok(tile)
 }
 fn lower_step_height(requested: f32, mut resolve: impl FnMut(u32) -> Option<u32>) -> u32 {
     let lower_pixel = (requested as u32).clamp(1, MAX_EM_HEIGHT);
@@ -661,6 +704,19 @@ fn raster_quad(mask: &mut Mask, quad: [[f32; 2]; 4]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn texture_mask_exports_the_canonical_snapped_r8_glyph() {
+        let size_q8 = 32 * 256;
+        let tile = super::texture_mask_blocking(size_q8, 'A').unwrap();
+        let width = u32::from_le_bytes(tile[..4].try_into().unwrap());
+        let height = u32::from_le_bytes(tile[4..8].try_into().unwrap());
+        assert_eq!(height, super::snapped_height(32.0));
+        assert_eq!(width, (height * 6).div_ceil(11));
+        assert_eq!(tile.len(), 8 + width as usize * height as usize);
+        assert!(tile[8..].iter().any(|&coverage| coverage != 0));
+        assert!(tile[8..].iter().any(|&coverage| coverage != 255));
+    }
+
     #[test]
     fn rounded_box_corners_render_from_quads_at_small_and_large_sizes() {
         for ch in ['╭','╮','╯','╰'] {

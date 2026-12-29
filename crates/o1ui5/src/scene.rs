@@ -11,6 +11,7 @@ pub const SHINGLE_KIND_SOLID_OPAQUE: u32 = 0;
 pub const SHINGLE_KIND_ATLAS_OPAQUE_NEAREST: u32 = 1;
 pub const SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR: u32 = 2;
 pub const SHINGLE_KIND_ATLAS_PREMUL: u32 = 3;
+pub const SHINGLE_KIND_ATLAS_PREMUL_BILINEAR: u32 = 4;
 pub const SHINGLE_KIND_MASK: u32 = 0xFF;
 
 /// Hard cycle guard for parent-chain traversal (mirrors shader safety bound).
@@ -125,6 +126,7 @@ impl Shingle {
         kind == SHINGLE_KIND_ATLAS_OPAQUE_NEAREST
             || kind == SHINGLE_KIND_ATLAS_OPAQUE_BILINEAR
             || kind == SHINGLE_KIND_ATLAS_PREMUL
+            || kind == SHINGLE_KIND_ATLAS_PREMUL_BILINEAR
     }
 
     #[inline(always)]

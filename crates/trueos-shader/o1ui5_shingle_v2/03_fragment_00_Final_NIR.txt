@@ -1,5 +1,5 @@
 shader: MESA_SHADER_FRAGMENT
-source_blake3: {0x210ca5e3, 0x30994e44, 0x1377df9e, 0xa55b9e7e, 0x21f772a4, 0xaf1b25f6, 0x68368f31, 0x19d9e3ce}
+source_blake3: {0x808d9c48, 0x9162683a, 0xad233e4b, 0xfda55f44, 0x064b272c, 0x53b66ea0, 0x3a5dca66, 0x1e6f7b64}
 num_ssbos: 1
 inputs_read: 32-35
 outputs_written: 4
@@ -35,63 +35,67 @@ decl_function fs_main () (entrypoint)
 
 impl fs_main {
     block b0:    // preds:
-    32    %712 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %710 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %708 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %706 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %703 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %701 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %698 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %696 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %693 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %691 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %688 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %686 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %683 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %681 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %678 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %676 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %674 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %672 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %670 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32    %668 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
-    32x2  %521 = @load_barycentric_pixel (interp_mode=INTERP_MODE_SMOOTH)
-    32    %512 = load_const (0x00000000)
-    32x3  %542 = @load_fs_input_interp_deltas (%512 (0x0)) (base=33, component=0, io location=33 slots=1)
-    32    %546 = ffma %521.y, %542.y, %542.x
-    32    %549 = ffma %521.x, %542.z, %546
-    32x3  %567 = @load_fs_input_interp_deltas (%512 (0x0)) (base=33, component=1, io location=33 slots=1)
-    32    %571 = ffma %521.y, %567.y, %567.x
-    32    %574 = ffma %521.x, %567.z, %571
-    32x4  %535 = @load_input (%512 (0x0)) (base=35, range=1, component=0, dest_type=uint32, io location=VARYING_SLOT_VAR3 slots=1)  // atlas_meta
-    32     %13 = ieq32 %535.x, %512 (0x0)
-    32x4  %513 = @load_input (%512 (0x0)) (base=32, range=1, component=0, dest_type=float32, io location=VARYING_SLOT_VAR0 slots=1)  // color
+    32    %779 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %777 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %775 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %773 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %770 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %768 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %765 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %763 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %760 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %758 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %755 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %753 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %750 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %748 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %745 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %743 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %740 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %738 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %735 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %733 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %731 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %729 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %727 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32    %725 = @decl_reg (num_components=1, num_array_elems=0, bit_size=32, divergent=1)
+    32x2  %563 = @load_barycentric_pixel (interp_mode=INTERP_MODE_SMOOTH)
+    32    %554 = load_const (0x00000000)
+    32x3  %584 = @load_fs_input_interp_deltas (%554 (0x0)) (base=33, component=0, io location=33 slots=1)
+    32    %588 = ffma %563.y, %584.y, %584.x
+    32    %591 = ffma %563.x, %584.z, %588
+    32x3  %609 = @load_fs_input_interp_deltas (%554 (0x0)) (base=33, component=1, io location=33 slots=1)
+    32    %613 = ffma %563.y, %609.y, %609.x
+    32    %616 = ffma %563.x, %609.z, %613
+    32x4  %577 = @load_input (%554 (0x0)) (base=35, range=1, component=0, dest_type=uint32, io location=VARYING_SLOT_VAR3 slots=1)  // atlas_meta
+    32     %13 = ieq32 %577.x, %554 (0x0)
+    32x4  %555 = @load_input (%554 (0x0)) (base=32, range=1, component=0, dest_type=float32, io location=VARYING_SLOT_VAR0 slots=1)  // color
                  // succs: b1 b2
     if %13 {
         block b1:    // preds: b0
-        32     %14 = fmul %513.x, %513.w
-                     @store_reg (%14, %668) (base=0, wrmask=x, legacy_fsat=0)
-        32     %15 = fmul %513.y, %513.w
-                     @store_reg (%15, %670) (base=0, wrmask=x, legacy_fsat=0)
-        32     %16 = fmul %513.z, %513.w
-                     @store_reg (%16, %672) (base=0, wrmask=x, legacy_fsat=0)
-        32    %291 = mov %513.w
-                     @store_reg (%291, %674) (base=0, wrmask=x, legacy_fsat=0)
+        32     %14 = fmul %555.x, %555.w
+                     @store_reg (%14, %725) (base=0, wrmask=x, legacy_fsat=0)
+        32     %15 = fmul %555.y, %555.w
+                     @store_reg (%15, %727) (base=0, wrmask=x, legacy_fsat=0)
+        32     %16 = fmul %555.z, %555.w
+                     @store_reg (%16, %729) (base=0, wrmask=x, legacy_fsat=0)
+        32    %333 = mov %555.w
+                     @store_reg (%333, %731) (base=0, wrmask=x, legacy_fsat=0)
                      // succs: b24
     } else {
         block b2:    // preds: b0
-        32x4  %527 = @load_input (%512 (0x0)) (base=34, range=1, component=0, dest_type=uint32, io location=VARYING_SLOT_VAR2 slots=1)  // tex_bounds
-        32     %20 = ineg %527.x
-        32     %21 = iadd %527.z, %20
-        32     %25 = ineg %527.y
-        32     %26 = iadd %527.w, %25
+        32x4  %569 = @load_input (%554 (0x0)) (base=34, range=1, component=0, dest_type=uint32, io location=VARYING_SLOT_VAR2 slots=1)  // tex_bounds
+        32     %20 = ineg %569.x
+        32     %21 = iadd %569.z, %20
+        32     %25 = ineg %569.y
+        32     %26 = iadd %569.w, %25
         32     %30 = load_const (0x00000003)
-        32     %31 = ieq32 %535.x, %30 (0x3)
+        32     %31 = ieq32 %577.x, %30 (0x3)
         32     %22 = load_const (0x00000001)
-        32     %29 = ieq32 %535.x, %22 (0x1)
+        32     %29 = ieq32 %577.x, %22 (0x1)
         32     %32 = ior %29, %31
-        32     %18 = fsat %549
-        32     %19 = fsat %574
+        32     %18 = fsat %591
+        32     %19 = fsat %616
         32     %23 = iadd %21, %22 (0x1)
         32     %24 = u2f32 %23
         32     %27 = iadd %26, %22 (0x1)
@@ -105,72 +109,72 @@ impl fs_main {
             32     %36 = fmul %19, %28
             32     %37 = f2u32 %36
             32     %38 = umin %37, %26
-            32     %39 = iadd %527.x, %35
-            32     %40 = iadd %527.y, %38
-            32     %43 = imul %40, %535.z
-            32     %44 = iadd %535.y, %43
+            32     %39 = iadd %569.x, %35
+            32     %40 = iadd %569.y, %38
+            32     %43 = imul %40, %577.z
+            32     %44 = iadd %577.y, %43
             32     %45 = iadd %44, %39
-            32     %46 = uge32 %45, %535.w
+            32     %46 = uge32 %45, %577.w
                          // succs: b4 b5
             if %46 {
                 block b4:    // preds: b3
                 32     %47 = load_const (0x3f800000 = 1.000000 = 1065353216)
-                32    %717 = mov %47 (0x3f800000)
-                             @store_reg (%717, %706) (base=0, wrmask=x, legacy_fsat=0)
-                32    %716 = mov %47 (0x3f800000)
-                             @store_reg (%716, %708) (base=0, wrmask=x, legacy_fsat=0)
-                32    %715 = mov %512 (0x0)
-                             @store_reg (%715, %710) (base=0, wrmask=x, legacy_fsat=0)
-                32    %714 = mov %47 (0x3f800000)
-                             @store_reg (%714, %712) (base=0, wrmask=x, legacy_fsat=0)
+                32    %784 = mov %47 (0x3f800000)
+                             @store_reg (%784, %773) (base=0, wrmask=x, legacy_fsat=0)
+                32    %783 = mov %47 (0x3f800000)
+                             @store_reg (%783, %775) (base=0, wrmask=x, legacy_fsat=0)
+                32    %782 = mov %554 (0x0)
+                             @store_reg (%782, %777) (base=0, wrmask=x, legacy_fsat=0)
+                32    %781 = mov %47 (0x3f800000)
+                             @store_reg (%781, %779) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b6
             } else {
                 block b5:    // preds: b3
-                32    %503 = load_const (0x00000002)
-                32    %332 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
-                32    %336 = @resource_intel (%332 (0xdeaddead), %503 (0x2), %512 (0x0), %512 (0x0)) (desc_set=0, binding=2, resource_intel=0, resource_block_intel=-1)
+                32    %545 = load_const (0x00000002)
+                32    %374 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
+                32    %378 = @resource_intel (%374 (0xdeaddead), %545 (0x2), %554 (0x0), %554 (0x0)) (desc_set=0, binding=2, resource_intel=0, resource_block_intel=-1)
                 32     %61 = load_const (0x3b808081 = 0.003922)
-                32    %343 = ishl %45, %503 (0x2)
-                32    %349 = @load_ssbo (%336, %343) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
-                32     %56 = extract_u8 %349, %30 (0x3)
+                32    %385 = ishl %45, %545 (0x2)
+                32    %391 = @load_ssbo (%378, %385) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                32     %56 = extract_u8 %391, %30 (0x3)
                 32     %60 = u2f32 %56
                 32     %65 = fmul %60, %61 (0.003922)
-                             @store_reg (%65, %706) (base=0, wrmask=x, legacy_fsat=0)
-                32     %52 = extract_u8 %349, %512 (0x0)
-                32     %53 = extract_u8 %349, %22 (0x1)
-                32     %55 = extract_u8 %349, %503 (0x2)
+                             @store_reg (%65, %773) (base=0, wrmask=x, legacy_fsat=0)
+                32     %52 = extract_u8 %391, %554 (0x0)
+                32     %53 = extract_u8 %391, %22 (0x1)
+                32     %55 = extract_u8 %391, %545 (0x2)
                 32     %57 = u2f32 %52
                 32     %58 = u2f32 %53
                 32     %59 = u2f32 %55
                 32     %62 = fmul %57, %61 (0.003922)
-                             @store_reg (%62, %712) (base=0, wrmask=x, legacy_fsat=0)
+                             @store_reg (%62, %779) (base=0, wrmask=x, legacy_fsat=0)
                 32     %63 = fmul %58, %61 (0.003922)
-                             @store_reg (%63, %710) (base=0, wrmask=x, legacy_fsat=0)
+                             @store_reg (%63, %777) (base=0, wrmask=x, legacy_fsat=0)
                 32     %64 = fmul %59, %61 (0.003922)
-                             @store_reg (%64, %708) (base=0, wrmask=x, legacy_fsat=0)
+                             @store_reg (%64, %775) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b6
             }
             block b6:    // preds: b4 b5
-            32    %713 = @load_reg (%712) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32     %70 = fmul %713, %513.x
-            32    %711 = @load_reg (%710) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32     %71 = fmul %711, %513.y
-            32    %709 = @load_reg (%708) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32     %72 = fmul %709, %513.z
-            32     %73 = fmul %70, %513.w
-            32     %74 = fmul %71, %513.w
-            32     %75 = fmul %72, %513.w
-            32    %707 = @load_reg (%706) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32     %76 = fmul %707, %513.w
+            32    %780 = @load_reg (%779) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32     %70 = fmul %780, %555.x
+            32    %778 = @load_reg (%777) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32     %71 = fmul %778, %555.y
+            32    %776 = @load_reg (%775) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32     %72 = fmul %776, %555.z
+            32     %73 = fmul %70, %555.w
+            32     %74 = fmul %71, %555.w
+            32     %75 = fmul %72, %555.w
+            32    %774 = @load_reg (%773) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32     %76 = fmul %774, %555.w
             32     %78 = b32csel %31, %73, %70
-                         @store_reg (%78, %668) (base=0, wrmask=x, legacy_fsat=0)
+                         @store_reg (%78, %725) (base=0, wrmask=x, legacy_fsat=0)
             32     %79 = b32csel %31, %74, %71
-                         @store_reg (%79, %670) (base=0, wrmask=x, legacy_fsat=0)
+                         @store_reg (%79, %727) (base=0, wrmask=x, legacy_fsat=0)
             32     %80 = b32csel %31, %75, %72
-                         @store_reg (%80, %672) (base=0, wrmask=x, legacy_fsat=0)
+                         @store_reg (%80, %729) (base=0, wrmask=x, legacy_fsat=0)
             32     %77 = load_const (0x3f800000 = 1.000000)
             32     %81 = b32csel %31, %76, %77 (0x3f800000)
-                         @store_reg (%81, %674) (base=0, wrmask=x, legacy_fsat=0)
+                         @store_reg (%81, %731) (base=0, wrmask=x, legacy_fsat=0)
                          // succs: b8
         } else {
             block b7:  // preds: b2, succs: b8
@@ -180,222 +184,274 @@ impl fs_main {
                      // succs: b9 b22
         if %86 {
             block b9:    // preds: b8
-            32     %87 = u2f32 %527.x
-            32    %577 = ffma %18, %24, %87
-            32     %92 = u2f32 %527.y
-            32    %578 = ffma %19, %28, %92
+            32     %87 = u2f32 %569.x
+            32    %619 = ffma %18, %24, %87
+            32     %92 = u2f32 %569.y
+            32    %620 = ffma %19, %28, %92
             32     %90 = load_const (0xbf000000 = -0.500000)
-            32     %91 = fadd %577, %90 (-0.500000)
+            32     %91 = fadd %619, %90 (-0.500000)
             32     %96 = ffloor %91
             32     %98 = fneg %96
             32     %99 = fadd %91, %98
-            32     %95 = fadd %578, %90 (-0.500000)
+            32     %95 = fadd %620, %90 (-0.500000)
             32     %97 = ffloor %95
-            32    %102 = fneg %97
-            32    %103 = fadd %95, %102
-            32    %105 = f2i32 %96
-            32    %106 = imax %105, %527.x
-            32    %107 = imin %106, %527.z
-            32    %108 = iadd %105, %22 (0x1)
-            32    %109 = imax %108, %527.x
-            32    %110 = imin %109, %527.z
-            32    %111 = f2i32 %97
-            32    %112 = imax %111, %527.y
-            32    %113 = imin %112, %527.w
-            32    %114 = iadd %111, %22 (0x1)
-            32    %115 = imax %114, %527.y
-            32    %116 = imin %115, %527.w
-            32    %505 = load_const (0x00000002)
-            32    %370 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
-            32    %374 = @resource_intel (%370 (0xdeaddead), %505 (0x2), %512 (0x0), %512 (0x0)) (desc_set=0, binding=2, resource_intel=0, resource_block_intel=-1)
-            32    %119 = imul %113, %535.z
-            32    %120 = iadd %535.y, %119
-            32    %121 = iadd %120, %107
-            32    %122 = ult32 %121, %535.w
-            32    %100 = load_const (0x3f800000 = 1.000000 = 1065353216)
+            32    %101 = fneg %97
+            32    %102 = fadd %95, %101
+            32    %104 = f2i32 %96
+            32    %105 = imax %104, %569.x
+            32    %106 = imin %105, %569.z
+            32    %107 = iadd %104, %22 (0x1)
+            32    %108 = imax %107, %569.x
+            32    %109 = imin %108, %569.z
+            32    %110 = f2i32 %97
+            32    %111 = imax %110, %569.y
+            32    %112 = imin %111, %569.w
+            32    %113 = iadd %110, %22 (0x1)
+            32    %114 = imax %113, %569.y
+            32    %115 = imin %114, %569.w
+            32    %547 = load_const (0x00000002)
+            32    %412 = load_const (0xdeaddead = -6.264321e+18 = -559030611 = 3735936685)
+            32    %416 = @resource_intel (%412 (0xdeaddead), %547 (0x2), %554 (0x0), %554 (0x0)) (desc_set=0, binding=2, resource_intel=0, resource_block_intel=-1)
+            32    %118 = imul %112, %577.z
+            32    %119 = iadd %577.y, %118
+            32    %120 = iadd %119, %106
+            32    %121 = uge32 %120, %577.w
                          // succs: b10 b11
-            if %122 {
+            if %121 {
                 block b10:   // preds: b9
-                32    %134 = load_const (0x3b808081 = 0.003922)
-                32    %381 = ishl %121, %505 (0x2)
-                32    %387 = @load_ssbo (%374, %381) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
-                32    %130 = extract_u8 %387, %505 (0x2)
-                32    %133 = u2f32 %130
-                32    %137 = fmul %133, %134 (0.003922)
-                             @store_reg (%137, %691) (base=0, wrmask=x, legacy_fsat=0)
-                32    %127 = extract_u8 %387, %512 (0x0)
-                32    %128 = extract_u8 %387, %22 (0x1)
-                32    %131 = u2f32 %127
-                32    %132 = u2f32 %128
-                32    %135 = fmul %131, %134 (0.003922)
-                             @store_reg (%135, %701) (base=0, wrmask=x, legacy_fsat=0)
-                32    %136 = fmul %132, %134 (0.003922)
-                             @store_reg (%136, %696) (base=0, wrmask=x, legacy_fsat=0)
+                32    %122 = load_const (0x3f800000 = 1.000000 = 1065353216)
+                32    %788 = mov %122 (0x3f800000)
+                             @store_reg (%788, %753) (base=0, wrmask=x, legacy_fsat=0)
+                32    %787 = mov %122 (0x3f800000)
+                             @store_reg (%787, %758) (base=0, wrmask=x, legacy_fsat=0)
+                32    %786 = mov %554 (0x0)
+                             @store_reg (%786, %763) (base=0, wrmask=x, legacy_fsat=0)
+                32    %785 = mov %122 (0x3f800000)
+                             @store_reg (%785, %768) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b12
             } else {
                 block b11:   // preds: b9
-                32    %720 = mov %100 (0x3f800000)
-                             @store_reg (%720, %691) (base=0, wrmask=x, legacy_fsat=0)
-                32    %719 = mov %512 (0x0)
-                             @store_reg (%719, %696) (base=0, wrmask=x, legacy_fsat=0)
-                32    %718 = mov %100 (0x3f800000)
-                             @store_reg (%718, %701) (base=0, wrmask=x, legacy_fsat=0)
+                32    %136 = load_const (0x3b808081 = 0.003922)
+                32    %423 = ishl %120, %547 (0x2)
+                32    %429 = @load_ssbo (%416, %423) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                32    %131 = extract_u8 %429, %30 (0x3)
+                32    %135 = u2f32 %131
+                32    %140 = fmul %135, %136 (0.003922)
+                             @store_reg (%140, %753) (base=0, wrmask=x, legacy_fsat=0)
+                32    %127 = extract_u8 %429, %554 (0x0)
+                32    %128 = extract_u8 %429, %22 (0x1)
+                32    %130 = extract_u8 %429, %547 (0x2)
+                32    %132 = u2f32 %127
+                32    %133 = u2f32 %128
+                32    %134 = u2f32 %130
+                32    %137 = fmul %132, %136 (0.003922)
+                             @store_reg (%137, %768) (base=0, wrmask=x, legacy_fsat=0)
+                32    %138 = fmul %133, %136 (0.003922)
+                             @store_reg (%138, %763) (base=0, wrmask=x, legacy_fsat=0)
+                32    %139 = fmul %134, %136 (0.003922)
+                             @store_reg (%139, %758) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b12
             }
             block b12:   // preds: b10 b11
-            32    %141 = iadd %120, %110
-            32    %142 = ult32 %141, %535.w
+            32    %145 = iadd %119, %109
+            32    %146 = uge32 %145, %577.w
                          // succs: b13 b14
-            if %142 {
+            if %146 {
                 block b13:   // preds: b12
-                32    %154 = load_const (0x3b808081 = 0.003922)
-                32    %419 = ishl %141, %505 (0x2)
-                32    %425 = @load_ssbo (%374, %419) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
-                32    %150 = extract_u8 %425, %505 (0x2)
-                32    %153 = u2f32 %150
-                32    %157 = fmul %153, %154 (0.003922)
-                             @store_reg (%157, %693) (base=0, wrmask=x, legacy_fsat=0)
-                32    %147 = extract_u8 %425, %512 (0x0)
-                32    %148 = extract_u8 %425, %22 (0x1)
-                32    %151 = u2f32 %147
-                32    %152 = u2f32 %148
-                32    %155 = fmul %151, %154 (0.003922)
-                             @store_reg (%155, %703) (base=0, wrmask=x, legacy_fsat=0)
-                32    %156 = fmul %152, %154 (0.003922)
-                             @store_reg (%156, %698) (base=0, wrmask=x, legacy_fsat=0)
+                32    %147 = load_const (0x3f800000 = 1.000000 = 1065353216)
+                32    %792 = mov %147 (0x3f800000)
+                             @store_reg (%792, %755) (base=0, wrmask=x, legacy_fsat=0)
+                32    %791 = mov %147 (0x3f800000)
+                             @store_reg (%791, %760) (base=0, wrmask=x, legacy_fsat=0)
+                32    %790 = mov %554 (0x0)
+                             @store_reg (%790, %765) (base=0, wrmask=x, legacy_fsat=0)
+                32    %789 = mov %147 (0x3f800000)
+                             @store_reg (%789, %770) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b15
             } else {
                 block b14:   // preds: b12
-                32    %723 = mov %100 (0x3f800000)
-                             @store_reg (%723, %693) (base=0, wrmask=x, legacy_fsat=0)
-                32    %722 = mov %512 (0x0)
-                             @store_reg (%722, %698) (base=0, wrmask=x, legacy_fsat=0)
-                32    %721 = mov %100 (0x3f800000)
-                             @store_reg (%721, %703) (base=0, wrmask=x, legacy_fsat=0)
+                32    %161 = load_const (0x3b808081 = 0.003922)
+                32    %461 = ishl %145, %547 (0x2)
+                32    %467 = @load_ssbo (%416, %461) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                32    %156 = extract_u8 %467, %30 (0x3)
+                32    %160 = u2f32 %156
+                32    %165 = fmul %160, %161 (0.003922)
+                             @store_reg (%165, %755) (base=0, wrmask=x, legacy_fsat=0)
+                32    %152 = extract_u8 %467, %554 (0x0)
+                32    %153 = extract_u8 %467, %22 (0x1)
+                32    %155 = extract_u8 %467, %547 (0x2)
+                32    %157 = u2f32 %152
+                32    %158 = u2f32 %153
+                32    %159 = u2f32 %155
+                32    %162 = fmul %157, %161 (0.003922)
+                             @store_reg (%162, %770) (base=0, wrmask=x, legacy_fsat=0)
+                32    %163 = fmul %158, %161 (0.003922)
+                             @store_reg (%163, %765) (base=0, wrmask=x, legacy_fsat=0)
+                32    %164 = fmul %159, %161 (0.003922)
+                             @store_reg (%164, %760) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b15
             }
             block b15:   // preds: b13 b14
-            32    %161 = imul %116, %535.z
-            32    %162 = iadd %535.y, %161
-            32    %163 = iadd %162, %107
-            32    %164 = ult32 %163, %535.w
+            32    %170 = imul %115, %577.z
+            32    %171 = iadd %577.y, %170
+            32    %172 = iadd %171, %106
+            32    %173 = uge32 %172, %577.w
                          // succs: b16 b17
-            if %164 {
+            if %173 {
                 block b16:   // preds: b15
-                32    %176 = load_const (0x3b808081 = 0.003922)
-                32    %457 = ishl %163, %505 (0x2)
-                32    %463 = @load_ssbo (%374, %457) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
-                32    %172 = extract_u8 %463, %505 (0x2)
-                32    %175 = u2f32 %172
-                32    %179 = fmul %175, %176 (0.003922)
-                             @store_reg (%179, %676) (base=0, wrmask=x, legacy_fsat=0)
-                32    %169 = extract_u8 %463, %512 (0x0)
-                32    %170 = extract_u8 %463, %22 (0x1)
-                32    %173 = u2f32 %169
-                32    %174 = u2f32 %170
-                32    %177 = fmul %173, %176 (0.003922)
-                             @store_reg (%177, %686) (base=0, wrmask=x, legacy_fsat=0)
-                32    %178 = fmul %174, %176 (0.003922)
-                             @store_reg (%178, %681) (base=0, wrmask=x, legacy_fsat=0)
+                32    %174 = load_const (0x3f800000 = 1.000000 = 1065353216)
+                32    %796 = mov %174 (0x3f800000)
+                             @store_reg (%796, %733) (base=0, wrmask=x, legacy_fsat=0)
+                32    %795 = mov %174 (0x3f800000)
+                             @store_reg (%795, %738) (base=0, wrmask=x, legacy_fsat=0)
+                32    %794 = mov %554 (0x0)
+                             @store_reg (%794, %743) (base=0, wrmask=x, legacy_fsat=0)
+                32    %793 = mov %174 (0x3f800000)
+                             @store_reg (%793, %748) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b18
             } else {
                 block b17:   // preds: b15
-                32    %726 = mov %100 (0x3f800000)
-                             @store_reg (%726, %676) (base=0, wrmask=x, legacy_fsat=0)
-                32    %725 = mov %512 (0x0)
-                             @store_reg (%725, %681) (base=0, wrmask=x, legacy_fsat=0)
-                32    %724 = mov %100 (0x3f800000)
-                             @store_reg (%724, %686) (base=0, wrmask=x, legacy_fsat=0)
+                32    %188 = load_const (0x3b808081 = 0.003922)
+                32    %499 = ishl %172, %547 (0x2)
+                32    %505 = @load_ssbo (%416, %499) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                32    %183 = extract_u8 %505, %30 (0x3)
+                32    %187 = u2f32 %183
+                32    %192 = fmul %187, %188 (0.003922)
+                             @store_reg (%192, %733) (base=0, wrmask=x, legacy_fsat=0)
+                32    %179 = extract_u8 %505, %554 (0x0)
+                32    %180 = extract_u8 %505, %22 (0x1)
+                32    %182 = extract_u8 %505, %547 (0x2)
+                32    %184 = u2f32 %179
+                32    %185 = u2f32 %180
+                32    %186 = u2f32 %182
+                32    %189 = fmul %184, %188 (0.003922)
+                             @store_reg (%189, %748) (base=0, wrmask=x, legacy_fsat=0)
+                32    %190 = fmul %185, %188 (0.003922)
+                             @store_reg (%190, %743) (base=0, wrmask=x, legacy_fsat=0)
+                32    %191 = fmul %186, %188 (0.003922)
+                             @store_reg (%191, %738) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b18
             }
             block b18:   // preds: b16 b17
-            32    %183 = iadd %162, %110
-            32    %184 = ult32 %183, %535.w
+            32    %197 = iadd %171, %109
+            32    %198 = uge32 %197, %577.w
                          // succs: b19 b20
-            if %184 {
+            if %198 {
                 block b19:   // preds: b18
-                32    %196 = load_const (0x3b808081 = 0.003922)
-                32    %495 = ishl %183, %505 (0x2)
-                32    %501 = @load_ssbo (%374, %495) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
-                32    %192 = extract_u8 %501, %505 (0x2)
-                32    %195 = u2f32 %192
-                32    %199 = fmul %195, %196 (0.003922)
-                             @store_reg (%199, %678) (base=0, wrmask=x, legacy_fsat=0)
-                32    %189 = extract_u8 %501, %512 (0x0)
-                32    %190 = extract_u8 %501, %22 (0x1)
-                32    %193 = u2f32 %189
-                32    %194 = u2f32 %190
-                32    %197 = fmul %193, %196 (0.003922)
-                             @store_reg (%197, %688) (base=0, wrmask=x, legacy_fsat=0)
-                32    %198 = fmul %194, %196 (0.003922)
-                             @store_reg (%198, %683) (base=0, wrmask=x, legacy_fsat=0)
+                32    %199 = load_const (0x3f800000 = 1.000000 = 1065353216)
+                32    %800 = mov %199 (0x3f800000)
+                             @store_reg (%800, %735) (base=0, wrmask=x, legacy_fsat=0)
+                32    %799 = mov %199 (0x3f800000)
+                             @store_reg (%799, %740) (base=0, wrmask=x, legacy_fsat=0)
+                32    %798 = mov %554 (0x0)
+                             @store_reg (%798, %745) (base=0, wrmask=x, legacy_fsat=0)
+                32    %797 = mov %199 (0x3f800000)
+                             @store_reg (%797, %750) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b21
             } else {
                 block b20:   // preds: b18
-                32    %729 = mov %100 (0x3f800000)
-                             @store_reg (%729, %678) (base=0, wrmask=x, legacy_fsat=0)
-                32    %728 = mov %512 (0x0)
-                             @store_reg (%728, %683) (base=0, wrmask=x, legacy_fsat=0)
-                32    %727 = mov %100 (0x3f800000)
-                             @store_reg (%727, %688) (base=0, wrmask=x, legacy_fsat=0)
+                32    %213 = load_const (0x3b808081 = 0.003922)
+                32    %537 = ishl %197, %547 (0x2)
+                32    %543 = @load_ssbo (%416, %537) (access=readonly|reorderable, align_mul=4, align_offset=0, offset_shift=0)
+                32    %208 = extract_u8 %543, %30 (0x3)
+                32    %212 = u2f32 %208
+                32    %217 = fmul %212, %213 (0.003922)
+                             @store_reg (%217, %735) (base=0, wrmask=x, legacy_fsat=0)
+                32    %204 = extract_u8 %543, %554 (0x0)
+                32    %205 = extract_u8 %543, %22 (0x1)
+                32    %207 = extract_u8 %543, %547 (0x2)
+                32    %209 = u2f32 %204
+                32    %210 = u2f32 %205
+                32    %211 = u2f32 %207
+                32    %214 = fmul %209, %213 (0.003922)
+                             @store_reg (%214, %750) (base=0, wrmask=x, legacy_fsat=0)
+                32    %215 = fmul %210, %213 (0.003922)
+                             @store_reg (%215, %745) (base=0, wrmask=x, legacy_fsat=0)
+                32    %216 = fmul %211, %213 (0.003922)
+                             @store_reg (%216, %740) (base=0, wrmask=x, legacy_fsat=0)
                              // succs: b21
             }
             block b21:   // preds: b19 b20
-            32    %705 = @load_reg (%701) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %203 = fneg %705
-            32    %704 = @load_reg (%703) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %204 = fadd %704, %203
-            32    %101 = fsat %99
-            32    %702 = @load_reg (%701) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %579 = ffma %101, %204, %702
-            32    %700 = @load_reg (%696) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %207 = fneg %700
-            32    %699 = @load_reg (%698) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %208 = fadd %699, %207
-            32    %697 = @load_reg (%696) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %580 = ffma %101, %208, %697
-            32    %695 = @load_reg (%691) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %211 = fneg %695
-            32    %694 = @load_reg (%693) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %212 = fadd %694, %211
-            32    %692 = @load_reg (%691) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %581 = ffma %101, %212, %692
-            32    %690 = @load_reg (%686) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %215 = fneg %690
-            32    %689 = @load_reg (%688) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %216 = fadd %689, %215
-            32    %687 = @load_reg (%686) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %582 = ffma %101, %216, %687
-            32    %685 = @load_reg (%681) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %219 = fneg %685
-            32    %684 = @load_reg (%683) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %220 = fadd %684, %219
-            32    %682 = @load_reg (%681) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %583 = ffma %101, %220, %682
-            32    %680 = @load_reg (%676) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %223 = fneg %680
-            32    %679 = @load_reg (%678) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %224 = fadd %679, %223
-            32    %677 = @load_reg (%676) (base=0, legacy_fabs=0, legacy_fneg=0)
-            32    %584 = ffma %101, %224, %677
-            32    %227 = fneg %579
-            32    %228 = fadd %582, %227
-            32    %104 = fsat %103
-            32    %585 = ffma %104, %228, %579
-            32    %231 = fneg %580
-            32    %232 = fadd %583, %231
-            32    %586 = ffma %104, %232, %580
-            32    %235 = fneg %581
-            32    %236 = fadd %584, %235
-            32    %587 = ffma %104, %236, %581
-            32    %239 = fmul %585, %513.x
-                         @store_reg (%239, %668) (base=0, wrmask=x, legacy_fsat=0)
-            32    %240 = fmul %586, %513.y
-                         @store_reg (%240, %670) (base=0, wrmask=x, legacy_fsat=0)
-            32    %241 = fmul %587, %513.z
-                         @store_reg (%241, %672) (base=0, wrmask=x, legacy_fsat=0)
-            32    %730 = mov %100 (0x3f800000)
-                         @store_reg (%730, %674) (base=0, wrmask=x, legacy_fsat=0)
+            32    %772 = @load_reg (%768) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %222 = fneg %772
+            32    %771 = @load_reg (%770) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %223 = fadd %771, %222
+            32    %100 = fsat %99
+            32    %769 = @load_reg (%768) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %621 = ffma %100, %223, %769
+            32    %767 = @load_reg (%763) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %226 = fneg %767
+            32    %766 = @load_reg (%765) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %227 = fadd %766, %226
+            32    %764 = @load_reg (%763) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %622 = ffma %100, %227, %764
+            32    %762 = @load_reg (%758) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %230 = fneg %762
+            32    %761 = @load_reg (%760) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %231 = fadd %761, %230
+            32    %759 = @load_reg (%758) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %623 = ffma %100, %231, %759
+            32    %757 = @load_reg (%753) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %234 = fneg %757
+            32    %756 = @load_reg (%755) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %235 = fadd %756, %234
+            32    %754 = @load_reg (%753) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %624 = ffma %100, %235, %754
+            32    %752 = @load_reg (%748) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %238 = fneg %752
+            32    %751 = @load_reg (%750) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %239 = fadd %751, %238
+            32    %749 = @load_reg (%748) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %625 = ffma %100, %239, %749
+            32    %747 = @load_reg (%743) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %242 = fneg %747
+            32    %746 = @load_reg (%745) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %243 = fadd %746, %242
+            32    %744 = @load_reg (%743) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %626 = ffma %100, %243, %744
+            32    %742 = @load_reg (%738) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %246 = fneg %742
+            32    %741 = @load_reg (%740) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %247 = fadd %741, %246
+            32    %739 = @load_reg (%738) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %627 = ffma %100, %247, %739
+            32    %737 = @load_reg (%733) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %250 = fneg %737
+            32    %736 = @load_reg (%735) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %251 = fadd %736, %250
+            32    %734 = @load_reg (%733) (base=0, legacy_fabs=0, legacy_fneg=0)
+            32    %628 = ffma %100, %251, %734
+            32    %254 = fneg %621
+            32    %255 = fadd %625, %254
+            32    %103 = fsat %102
+            32    %629 = ffma %103, %255, %621
+            32    %258 = fneg %622
+            32    %259 = fadd %626, %258
+            32    %630 = ffma %103, %259, %622
+            32    %262 = fneg %623
+            32    %263 = fadd %627, %262
+            32    %631 = ffma %103, %263, %623
+            32    %266 = fneg %624
+            32    %267 = fadd %628, %266
+            32    %632 = ffma %103, %267, %624
+            32    %272 = fmul %629, %555.x
+            32    %273 = fmul %630, %555.y
+            32    %274 = fmul %631, %555.z
+            32    %275 = fmul %272, %555.w
+            32    %276 = fmul %273, %555.w
+            32    %277 = fmul %274, %555.w
+            32    %278 = fmul %632, %555.w
+            32    %270 = load_const (0x00000004)
+            32    %271 = ieq32 %577.x, %270 (0x4)
+            32    %280 = b32csel %271, %275, %272
+                         @store_reg (%280, %725) (base=0, wrmask=x, legacy_fsat=0)
+            32    %281 = b32csel %271, %276, %273
+                         @store_reg (%281, %727) (base=0, wrmask=x, legacy_fsat=0)
+            32    %282 = b32csel %271, %277, %274
+                         @store_reg (%282, %729) (base=0, wrmask=x, legacy_fsat=0)
+            32    %279 = load_const (0x3f800000 = 1.000000)
+            32    %283 = b32csel %271, %278, %279 (0x3f800000)
+                         @store_reg (%283, %731) (base=0, wrmask=x, legacy_fsat=0)
                          // succs: b23
         } else {
             block b22:  // preds: b8, succs: b23
@@ -403,12 +459,12 @@ impl fs_main {
         block b23:  // preds: b21 b22, succs: b24
     }
     block b24:   // preds: b1 b23
-    32    %669 = @load_reg (%668) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %671 = @load_reg (%670) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %673 = @load_reg (%672) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32    %675 = @load_reg (%674) (base=0, legacy_fabs=0, legacy_fneg=0)
-    32x4  %250 = vec4 %669, %671, %673, %675
-                 @store_output (%250, %512 (0x0)) (base=8, range=1, wrmask=xyzw, component=0, src_type=float32, io location=FRAG_RESULT_DATA0 slots=1, xfb(), xfb2())
+    32    %726 = @load_reg (%725) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %728 = @load_reg (%727) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %730 = @load_reg (%729) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32    %732 = @load_reg (%731) (base=0, legacy_fabs=0, legacy_fneg=0)
+    32x4  %292 = vec4 %726, %728, %730, %732
+                 @store_output (%292, %554 (0x0)) (base=8, range=1, wrmask=xyzw, component=0, src_type=float32, io location=FRAG_RESULT_DATA0 slots=1, xfb(), xfb2())
                  // succs: b25
     block b25:
 }

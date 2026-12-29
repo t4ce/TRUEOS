@@ -54,6 +54,7 @@ pub(crate) fn is_virtual_read(path: &str) -> bool {
         || path.starts_with(crate::r::services::hull_download_service::PREFIX)
         || path.starts_with("vFile:hull-navigation/")
         || path.starts_with("vFile:microfont-grid/")
+        || path.starts_with("vFile:microfont-mask/")
         || path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX)
         || path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX)
         || crate::r::services::ide_workspace_service::is_read(path)
@@ -1298,6 +1299,23 @@ async fn process(request: &Request) -> OperationState {
                 Ok(bytes) => OperationState::Read(bytes),
                 Err(error) => {
                     crate::log_error!(target: "microfont-mask"; "grid-font: {}\n", error);
+                    OperationState::Failed(FS_ERR_IO)
+                }
+            };
+        }
+        return OperationState::Failed(FS_ERR_IO);
+    }
+
+    if let RequestKind::Read { path } = &request.kind
+        && let Some(spec) = path.strip_prefix("vFile:microfont-mask/") {
+        let mut parts = spec.split('/');
+        let size_q8 = parts.next().and_then(|v| v.parse::<u32>().ok());
+        let ch = parts.next().and_then(|v| u32::from_str_radix(v, 16).ok()).and_then(char::from_u32);
+        if let (Some(size_q8), Some(ch), None) = (size_q8, ch, parts.next()) {
+            return match crate::r::services::hull_font_service::texture_mask(size_q8, ch).await {
+                Ok(bytes) => OperationState::Read(bytes),
+                Err(error) => {
+                    crate::log_error!(target: "hull-font"; "mask-export: {}\n", error);
                     OperationState::Failed(FS_ERR_IO)
                 }
             };
