@@ -8,6 +8,8 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
+use alloc::string::ToString;
+use serde_json::Value;
 
 use crate::allports::services::HYPERV_MCP_TCP_PORT;
 use crate::r::services::hyperv_mcp_service::{
@@ -17,21 +19,31 @@ use crate::r::services::hyperv_mcp_service::{
 pub const LISTEN_PORT: u16 = HYPERV_MCP_TCP_PORT;
 
 const SUPPORTED_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MCP_PATH: &str = "/mcp";
+const LOCAL_HOST: &str = "127.0.0.1:42129";
 
 /// Dispatch a single JSON-RPC / MCP request body and return `(http_status, json_body)`.
-pub fn handle_mcp_request(body: &str) -> (u16, String) {
-    let id = extract_json_id(body).unwrap_or("null");
-    let Some(method) = extract_json_str(body, "method") else {
-        return (
-            400,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32600,"message":"missing method"}}}}"#
-            ),
-        );
+pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
+    let Ok(request) = serde_json::from_slice::<Value>(body) else {
+        return rpc_error("null", -32700, "Parse error");
+    };
+    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+        return rpc_error("null", -32600, "Invalid Request");
+    }
+    let Some(method) = request.get("method").and_then(Value::as_str) else {
+        return rpc_error("null", -32600, "Invalid Request");
     };
     match method {
         "initialize" => {
-            let requested = extract_json_str(body, "protocolVersion").unwrap_or("");
+            let Some(id) = request.get("id") else {
+                return (202, String::new());
+            };
+            let id = id.to_string();
+            let requested = request
+                .get("params")
+                .and_then(|params| params.get("protocolVersion"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let version = if SUPPORTED_VERSIONS.contains(&requested) {
                 requested
             } else {
@@ -45,21 +57,53 @@ pub fn handle_mcp_request(body: &str) -> (u16, String) {
             )
         }
         "notifications/initialized" | "notifications/cancelled" => (202, String::new()),
-        "ping" => (200, format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#)),
-        "tools/list" => (
-            200,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
-            ),
-        ),
-        "tools/call" => handle_tool_call(id, body),
-        _ => (
-            404,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"method not found"}}}}"#
-            ),
-        ),
+        "ping" => {
+            let Some(id) = request.get("id") else {
+                return (202, String::new());
+            };
+            let id = id.to_string();
+            (
+                200,
+                format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{}}}}"#),
+            )
+        }
+        "tools/list" => {
+            let Some(id) = request.get("id") else {
+                return (202, String::new());
+            };
+            let id = id.to_string();
+            (
+                200,
+                format!(
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
+                ),
+            )
+        }
+        "tools/call" => {
+            let Some(id) = request.get("id") else {
+                return (202, String::new());
+            };
+            let params = request.get("params").unwrap_or(&Value::Null);
+            handle_tool_call(&id.to_string(), params)
+        }
+        _ => {
+            let Some(id) = request.get("id") else {
+                return (202, String::new());
+            };
+            rpc_error(&id.to_string(), -32601, "Method not found")
+        }
     }
+}
+
+fn rpc_error(id: &str, code: i32, message: &str) -> (u16, String) {
+    (
+        200,
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":{code},"message":"{message}"}}}}"#),
+    )
+}
+
+fn invalid_params(id: &str, message: &str) -> (u16, String) {
+    rpc_error(id, -32602, message)
 }
 
 fn tool_ok(id: &str, payload_json: &str) -> (u16, String) {
@@ -99,24 +143,15 @@ fn json_string(value: &str) -> String {
     out
 }
 
-fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
-    let Some(name) = extract_json_str(body, "name") else {
-        return (
-            400,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"missing tool name"}}}}"#
-            ),
-        );
+fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return invalid_params(id, "missing tool name");
     };
+    let args = params.get("arguments").unwrap_or(&Value::Null);
     match name {
         "predict" => {
-            let Some(input) = extract_json_str(body, "input") else {
-                return (
-                    400,
-                    format!(
-                        r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"missing input"}}}}"#
-                    ),
-                );
+            let Some(input) = args.get("input").and_then(Value::as_str) else {
+                return invalid_params(id, "missing input");
             };
             let payload = format!(r#"{{"prediction":{}}}"#, json_string(input));
             tool_ok(id, &payload)
@@ -164,22 +199,23 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
             tool_ok(id, &payload)
         }
         "start_app" => {
-            let Some(app_id) = extract_json_str(body, "app_id") else {
-                return (
-                    400,
-                    format!(
-                        r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"missing app_id"}}}}"#
-                    ),
-                );
+            let Some(app_id) = args.get("app_id").and_then(Value::as_str) else {
+                return invalid_params(id, "missing app_id");
             };
-            let dock_corner = extract_json_str(body, "dock_corner").and_then(|c| match c {
-                "TopLeft" => Some(DockCorner::TopLeft),
-                "TopRight" => Some(DockCorner::TopRight),
-                "BottomLeft" => Some(DockCorner::BottomLeft),
-                "BottomRight" => Some(DockCorner::BottomRight),
-                _ => None,
-            });
-            let target_window = extract_json_u64(body, "target_window").map(|w| w as u32);
+            let dock_corner =
+                args.get("dock_corner")
+                    .and_then(Value::as_str)
+                    .and_then(|c| match c {
+                        "TopLeft" => Some(DockCorner::TopLeft),
+                        "TopRight" => Some(DockCorner::TopRight),
+                        "BottomLeft" => Some(DockCorner::BottomLeft),
+                        "BottomRight" => Some(DockCorner::BottomRight),
+                        _ => None,
+                    });
+            let target_window = args
+                .get("target_window")
+                .and_then(Value::as_u64)
+                .map(|w| w as u32);
             let req = StartAppRequest {
                 app_id: String::from(app_id),
                 dock_corner,
@@ -194,13 +230,8 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
             }
         }
         "stop_app" | "pause_app" | "resume_app" | "kill_app" => {
-            let Some(raw_handle) = extract_json_u64(body, "handle") else {
-                return (
-                    400,
-                    format!(
-                        r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32602,"message":"missing handle"}}}}"#
-                    ),
-                );
+            let Some(raw_handle) = args.get("handle").and_then(Value::as_u64) else {
+                return invalid_params(id, "missing handle");
             };
             let handle = AppHandle(raw_handle);
             let res = match name {
@@ -214,12 +245,7 @@ fn handle_tool_call(id: &str, body: &str) -> (u16, String) {
                 Err(err) => mcp_error(id, err),
             }
         }
-        _ => (
-            404,
-            format!(
-                r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"tool not found"}}}}"#
-            ),
-        ),
+        _ => rpc_error(id, -32602, "Unknown tool"),
     }
 }
 
@@ -238,44 +264,12 @@ fn mcp_error(id: &str, err: HyperVMcpError) -> (u16, String) {
     )
 }
 
-fn extract_json_str<'a>(json: &'a str, key: &str) -> Option<&'a str> {
-    let needle = format!(r#""{key}""#);
-    let idx = json.find(&needle)?;
-    let rest = json[idx + needle.len()..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(&rest[..end])
-}
-
-fn extract_json_u64(json: &str, key: &str) -> Option<u64> {
-    let needle = format!(r#""{key}""#);
-    let idx = json.find(&needle)?;
-    let rest = json[idx + needle.len()..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    let len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    if len == 0 {
-        return None;
-    }
-    rest[..len].parse().ok()
-}
-
-fn extract_json_id(json: &str) -> Option<&str> {
-    let idx = json.find(r#""id""#)?;
-    let rest = json[idx + 4..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    if let Some(s) = rest.strip_prefix('"') {
-        let end = s.find('"')?;
-        return Some(&rest[..end + 2]);
-    }
-    let len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_digit() || *b == b'-')
-        .count();
-    (len > 0).then_some(&rest[..len])
+#[derive(Debug)]
+struct HttpHeaders<'a> {
+    host: Option<&'a str>,
+    origin_present: bool,
+    protocol_version: Option<&'a str>,
+    content_length: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -284,9 +278,60 @@ enum HttpParse<'a> {
     Request {
         method: &'a str,
         path: &'a str,
+        headers: HttpHeaders<'a>,
         body: &'a [u8],
     },
     BadRequest(&'static str),
+}
+
+#[derive(Debug)]
+struct HttpReply {
+    status: u16,
+    body: String,
+    allow_post: bool,
+}
+
+impl HttpReply {
+    fn empty(status: u16) -> Self {
+        Self {
+            status,
+            body: String::new(),
+            allow_post: false,
+        }
+    }
+}
+
+fn dispatch_http_request(
+    method: &str,
+    path: &str,
+    headers: &HttpHeaders<'_>,
+    body: &[u8],
+) -> HttpReply {
+    if path != MCP_PATH {
+        return HttpReply::empty(404);
+    }
+    // Native loopback clients omit Origin. Browser-originated requests are
+    // rejected to prevent DNS rebinding, matching the rest of the TRUEOS
+    // loopback MCP services.
+    if headers.origin_present || headers.host != Some(LOCAL_HOST) {
+        return HttpReply::empty(403);
+    }
+    if method != "POST" {
+        let mut reply = HttpReply::empty(405);
+        reply.allow_post = true;
+        return reply;
+    }
+    if let Some(version) = headers.protocol_version
+        && !SUPPORTED_VERSIONS.contains(&version)
+    {
+        return HttpReply::empty(400);
+    }
+    let (status, body) = handle_mcp_request(body);
+    HttpReply {
+        status,
+        body,
+        allow_post: false,
+    }
 }
 
 /// Parse one HTTP/1.x request out of the accumulated receive buffer.
@@ -311,20 +356,51 @@ fn parse_http_request(rx: &[u8]) -> HttpParse<'_> {
     let method = parts.next().unwrap_or("");
     let path = parts.next().unwrap_or("");
 
+    let mut host = None;
+    let mut origin_present = false;
+    let mut protocol_version = None;
     let mut content_length = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
-            continue;
+            return HttpParse::BadRequest("malformed header");
         };
-        if name.trim().eq_ignore_ascii_case("content-length") {
-            content_length = value.trim().parse::<usize>().ok();
+        let name = name.trim();
+        if name.is_empty() {
+            return HttpParse::BadRequest("empty header name");
+        }
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            let Ok(length) = value.parse::<usize>() else {
+                return HttpParse::BadRequest("invalid content-length");
+            };
+            if content_length.replace(length).is_some() {
+                return HttpParse::BadRequest("duplicate content-length");
+            }
+        } else if name.eq_ignore_ascii_case("host") {
+            if host.replace(value).is_some() {
+                return HttpParse::BadRequest("duplicate host");
+            }
+        } else if name.eq_ignore_ascii_case("origin") {
+            origin_present = true;
+        } else if name.eq_ignore_ascii_case("mcp-protocol-version") {
+            if protocol_version.replace(value).is_some() {
+                return HttpParse::BadRequest("duplicate mcp-protocol-version");
+            }
         }
     }
+
+    let headers = HttpHeaders {
+        host,
+        origin_present,
+        protocol_version,
+        content_length,
+    };
 
     match method {
         "GET" => HttpParse::Request {
             method,
             path,
+            headers,
             body: &[],
         },
         "POST" => {
@@ -337,20 +413,26 @@ fn parse_http_request(rx: &[u8]) -> HttpParse<'_> {
             HttpParse::Request {
                 method,
                 path,
+                headers,
                 body: &rx[header_end..header_end + len],
             }
         }
-        _ => HttpParse::BadRequest("unsupported method"),
+        _ => HttpParse::Request {
+            method,
+            path,
+            headers,
+            body: &[],
+        },
     }
 }
 
 /// Async entry point for the loopback HTTP/MCP service (spawned by `spawn_service`).
 #[trueos_executor::task]
 pub async fn hyperv_mcp_http_task() {
+    use crate::r::net::VNet;
     use alloc::vec::Vec;
     use trueos_time::{Duration, Instant, Timer};
     use v::vnet as api;
-    use crate::r::net::VNet;
 
     const RX_BUF_MAX: usize = 8 * 1024;
     const POLL_MS: u64 = 5;
@@ -428,42 +510,41 @@ pub async fn hyperv_mcp_http_task() {
                     }
                     rx.extend_from_slice(data.as_slice());
 
-                    let (status, json) = match parse_http_request(rx) {
+                    let reply = match parse_http_request(rx) {
                         HttpParse::Incomplete => continue,
-                        HttpParse::BadRequest(reason) => {
-                            (
-                                400,
-                                format!(
-                                    r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":-32600,"message":"{reason}"}}}}"#
-                                ),
-                            )
-                        }
+                        HttpParse::BadRequest(reason) => HttpReply {
+                            status: 400,
+                            body: format!(
+                                r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":-32600,"message":"{reason}"}}}}"#
+                            ),
+                            allow_post: false,
+                        },
                         HttpParse::Request {
-                            method: "GET",
-                            path: _,
-                            body: _,
-                        } => (405, String::new()),
-                        HttpParse::Request {
-                            method: _,
-                            path: _,
+                            method,
+                            path,
+                            headers,
                             body,
-                        } => {
-                            let body = core::str::from_utf8(body).unwrap_or("");
-                            handle_mcp_request(body)
-                        }
+                        } => dispatch_http_request(method, path, &headers, body),
                     };
-                    let reason = match status {
+                    let reason = match reply.status {
                         200 => "OK",
                         202 => "Accepted",
                         400 => "Bad Request",
+                        403 => "Forbidden",
                         404 => "Not Found",
                         405 => "Method Not Allowed",
                         _ => "Error",
                     };
+                    let allow = if reply.allow_post {
+                        "Allow: POST\r\n"
+                    } else {
+                        ""
+                    };
                     let resp = format!(
-                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                        json.len(),
-                        json
+                        "HTTP/1.1 {} {reason}\r\nContent-Type: application/json\r\n{allow}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        reply.status,
+                        reply.body.len(),
+                        reply.body
                     );
                     let _ = vnet.send_tcp_all(handle, resp.as_bytes());
                     let _ = vnet.submit(api::Command::Close { handle });
@@ -488,7 +569,31 @@ pub async fn hyperv_mcp_http_task() {
 
 #[cfg(test)]
 mod tests {
-    use super::{HttpParse, parse_http_request};
+    use super::*;
+    use alloc::format;
+
+    fn dispatch(raw: &[u8]) -> HttpReply {
+        match parse_http_request(raw) {
+            HttpParse::Request {
+                method,
+                path,
+                headers,
+                body,
+            } => dispatch_http_request(method, path, &headers, body),
+            other => panic!("expected a complete HTTP request, got {other:?}"),
+        }
+    }
+
+    fn post(body: &str, protocol_version: Option<&str>, extra_headers: &str) -> HttpReply {
+        let version = protocol_version
+            .map(|version| format!("MCP-Protocol-Version: {version}\r\n"))
+            .unwrap_or_default();
+        let raw = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:42129\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{version}{extra_headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        dispatch(raw.as_bytes())
+    }
 
     #[test]
     fn post_waits_for_the_full_content_length_body() {
@@ -505,6 +610,7 @@ mod tests {
                 method,
                 path,
                 body: parsed,
+                ..
             } => {
                 assert_eq!(method, "POST");
                 assert_eq!(path, "/mcp");
@@ -533,5 +639,63 @@ mod tests {
             parse_http_request(head),
             HttpParse::BadRequest("missing content-length")
         ));
+    }
+
+    #[test]
+    fn codex_handshake_discovers_and_calls_hypervisor_tools() {
+        let initialize = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex","version":"test"}}}"#;
+        let reply = post(initialize, None, "");
+        assert_eq!(reply.status, 200);
+        let response: Value = serde_json::from_str(&reply.body).expect("initialize JSON");
+        assert_eq!(response["result"]["protocolVersion"], "2025-06-18");
+        assert!(response["result"]["capabilities"]["tools"].is_object());
+
+        let initialized = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let reply = post(initialized, Some("2025-06-18"), "");
+        assert_eq!(reply.status, 202);
+        assert!(reply.body.is_empty());
+
+        let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
+        let reply = post(list, Some("2025-06-18"), "");
+        assert_eq!(reply.status, 200);
+        let response: Value = serde_json::from_str(&reply.body).expect("tools/list JSON");
+        let tools = response["result"]["tools"].as_array().expect("tool array");
+        assert_eq!(tools.len(), 10);
+        assert_eq!(tools[0]["name"], "list_apps");
+        assert_eq!(tools[9]["name"], "probe");
+
+        let call = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#;
+        let reply = post(call, Some("2025-06-18"), "");
+        assert_eq!(reply.status, 200);
+        let response: Value = serde_json::from_str(&reply.body).expect("tools/call JSON");
+        assert_eq!(response["result"]["isError"], false);
+        let payload: Value = serde_json::from_str(
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .expect("tool text"),
+        )
+        .expect("tool payload");
+        assert_eq!(payload["healthy"], true);
+    }
+
+    #[test]
+    fn mcp_transport_enforces_loopback_headers_and_protocol_version() {
+        let origin = post("{}", Some("2025-06-18"), "Origin: https://example.com\r\n");
+        assert_eq!(origin.status, 403);
+
+        let bad_version = post("{}", Some("1999-01-01"), "");
+        assert_eq!(bad_version.status, 400);
+
+        let get =
+            b"GET /mcp HTTP/1.1\r\nHost: 127.0.0.1:42129\r\nAccept: text/event-stream\r\n\r\n";
+        let reply = dispatch(get);
+        assert_eq!(reply.status, 405);
+        assert!(reply.allow_post);
+
+        let unknown_method = r#"{"jsonrpc":"2.0","id":4,"method":"does/not/exist","params":{}}"#;
+        let reply = post(unknown_method, Some("2025-06-18"), "");
+        assert_eq!(reply.status, 200);
+        let response: Value = serde_json::from_str(&reply.body).expect("JSON-RPC error");
+        assert_eq!(response["error"]["code"], -32601);
     }
 }
