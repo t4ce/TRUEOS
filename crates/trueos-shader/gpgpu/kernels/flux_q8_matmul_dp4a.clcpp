@@ -17,6 +17,8 @@
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
 #include "include/trueos_clcpp.hpp"
 
+extern "C" int __builtin_IB_dp4a_su(int c, int a, int b);
+
 namespace trueos::gpgpu::flux_q8 {
 
 inline constexpr uint tile_n = 16u;
@@ -28,15 +30,9 @@ inline constexpr uint rows_per_group = 4u;
 __attribute__((always_inline)) inline int dp4a_u8_s8(uint wu, uint ai, int acc) {
     // Explicit 4-lane byte dot product (unsigned weight (+128) * signed act).
     // IGC lowers integer byte-packed dot products to Gen12 DP4A where supported.
-    const int w0 = int(wu & 0xffu);
-    const int w1 = int((wu >> 8u) & 0xffu);
-    const int w2 = int((wu >> 16u) & 0xffu);
-    const int w3 = int((wu >> 24u) & 0xffu);
-    const int a0 = int(char(ai & 0xffu));
-    const int a1 = int(char((ai >> 8u) & 0xffu));
-    const int a2 = int(char((ai >> 16u) & 0xffu));
-    const int a3 = int(char((ai >> 24u) & 0xffu));
-    return acc + w0 * a0 + w1 * a1 + w2 * a2 + w3 * a3;
+    // Single hardware DP4A (cl_khr_integer_dot_product): a = signed packed,
+    // b = unsigned packed. Replaces ~16 scalar extract/mul/add ops per call.
+    return __builtin_IB_dp4a_su(acc, int(ai), int(wu));
 }
 
 __attribute__((always_inline)) inline float load_tile_scale(__global const uint *tile, uint lane) {
