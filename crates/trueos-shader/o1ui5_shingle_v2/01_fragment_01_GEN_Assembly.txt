@@ -1,21 +1,28 @@
 mad(8)          g0<1>F          g6.3<0,1,0>F    g6.1<0,1,0>F    g3<1,1,1>F { align1 1Q };
 mad(8)          g1<1>F          g6.7<0,1,0>F    g6.5<0,1,0>F    g3<1,1,1>F { align1 1Q };
-cmp.nz.f0.0(8)  null<1>D        g10.3<0,1,0>D   0D              { align1 1Q };
+cmp.z.f0.0(8)   null<1>D        g10.3<0,1,0>D   0D              { align1 1Q };
 mad.sat(8)      g13<1>F         g0<8,8,1>F      g6.0<0,1,0>F    g2<1,1,1>F { align1 1Q @3 compacted };
-mad.sat(8)      g86<1>F         g1<8,8,1>F      g6.4<0,1,0>F    g2<1,1,1>F { align1 1Q @3 compacted };
+mad.sat(8)      g92<1>F         g1<8,8,1>F      g6.4<0,1,0>F    g2<1,1,1>F { align1 1Q @3 compacted };
 (+f0.0) if(8)   JIP:  LABEL1          UIP:  LABEL0              { align1 1Q };
+mul(8)          g124<1>F        g4.3<0,1,0>F    g5.7<0,1,0>F    { align1 1Q };
+mul(8)          g125<1>F        g4.7<0,1,0>F    g5.7<0,1,0>F    { align1 1Q };
+mul(8)          g126<1>F        g5.3<0,1,0>F    g5.7<0,1,0>F    { align1 1Q };
+mov(8)          g127<1>UD       g5.7<0,1,0>UD                   { align1 1Q };
+else(8)         JIP:  LABEL0          UIP:  LABEL0              { align1 1Q };
+
+LABEL1:
 add(8)          g2<1>D          g9.3<0,1,0>D    -g8.3<0,1,0>D   { align1 1Q };
 add(8)          g3<1>D          g9.7<0,1,0>D    -g8.7<0,1,0>D   { align1 1Q };
 cmp.z.f0.0(8)   g6<1>D          g10.3<0,1,0>D   3D              { align1 1Q compacted };
 cmp.z.f0.0(8)   g14<1>D         g10.3<0,1,0>D   1D              { align1 1Q compacted };
 add(8)          g15<1>D         g2<8,8,1>D      1D              { align1 1Q @4 compacted };
 add(8)          g17<1>D         g3<8,8,1>D      1D              { align1 1Q @4 compacted };
-or.nz.f0.0(8)   g99<1>UD        g14<8,8,1>UD    g6<8,8,1>UD     { align1 1Q @3 };
+or.nz.f0.0(8)   g105<1>UD       g14<8,8,1>UD    g6<8,8,1>UD     { align1 1Q @3 };
 mov(8)          g16<1>F         g15<8,8,1>UD                    { align1 1Q @3 compacted };
 mov(8)          g18<1>F         g17<8,8,1>UD                    { align1 1Q @3 compacted };
 (+f0.0) if(8)   JIP:  LABEL2          UIP:  LABEL2              { align1 1Q };
 mul(8)          g19<1>F         g13<8,8,1>F     g16<8,8,1>F     { align1 1Q @3 compacted };
-mul(8)          g22<1>F         g86<8,8,1>F     g18<8,8,1>F     { align1 1Q @3 compacted };
+mul(8)          g22<1>F         g92<8,8,1>F     g18<8,8,1>F     { align1 1Q @3 compacted };
 mov(8)          g20<1>UD        g19<8,8,1>F                     { align1 1Q @2 };
 mov(8)          g23<1>UD        g22<8,8,1>F                     { align1 1Q @2 };
 sel.l(8)        g21<1>UD        g20<8,8,1>UD    g2<8,8,1>UD     { align1 1Q @2 compacted };
@@ -23,16 +30,16 @@ sel.l(8)        g24<1>UD        g23<8,8,1>UD    g3<8,8,1>UD     { align1 1Q @2 c
 add(8)          g25<1>D         g8.3<0,1,0>D    g21<8,8,1>D     { align1 1Q @2 compacted };
 add(8)          g26<1>D         g8.7<0,1,0>D    g24<8,8,1>D     { align1 1Q @2 compacted };
 mul(8)          g27<1>D         g26<8,8,1>D     g11.6<0,1,0>UW  { align1 1Q @1 };
-mul(8)          g121<1>D        g26<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
-add(8)          g27.1<2>UW      g27.1<16,8,2>UW g121<16,8,2>UW  { align1 1Q @1 };
+mul(8)          g3<1>D          g26<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
+add(8)          g27.1<2>UW      g27.1<16,8,2>UW g3<16,8,2>UW    { align1 1Q @1 };
 add(8)          g28<1>D         g10.7<0,1,0>D   g27<8,8,1>D     { align1 1Q @1 compacted };
 add(8)          g29<1>D         g28<8,8,1>D     g25<8,8,1>D     { align1 1Q @1 compacted };
 cmp.ge.f0.0(8)  null<1>UD       g29<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
 (+f0.0) if(8)   JIP:  LABEL4          UIP:  LABEL3              { align1 1Q };
-mov(8)          g105<1>UD       0x3f800000UD                    { align1 1Q };
-mov(8)          g108<1>UD       0x3f800000UD                    { align1 1Q };
-mov(8)          g107<1>UD       0x00000000UD                    { align1 1Q };
-mov(8)          g106<1>UD       0x3f800000UD                    { align1 1Q };
+mov(8)          g114<1>UD       0x3f800000UD                    { align1 1Q };
+mov(8)          g113<1>UD       0x3f800000UD                    { align1 1Q };
+mov(8)          g112<1>UD       0x00000000UD                    { align1 1Q };
+mov(8)          g111<1>UD       0x3f800000UD                    { align1 1Q };
 else(8)         JIP:  LABEL3          UIP:  LABEL3              { align1 1Q };
 
 LABEL4:
@@ -43,177 +50,174 @@ mov(8)          g32<1>F         g31.3<32,8,4>UB                 { align1 1Q $0.d
 mov(8)          g33<1>F         g31<32,8,4>UB                   { align1 1Q };
 mov(8)          g34<1>F         g31.1<32,8,4>UB                 { align1 1Q };
 mov(8)          g35<1>F         g31.2<32,8,4>UB                 { align1 1Q };
-mul(8)          g105<1>F        g32<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
-mul(8)          g106<1>F        g33<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
-mul(8)          g107<1>F        g34<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
-mul(8)          g108<1>F        g35<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
+mul(8)          g114<1>F        g32<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
+mul(8)          g111<1>F        g33<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
+mul(8)          g112<1>F        g34<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
+mul(8)          g113<1>F        g35<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @4 };
 
 LABEL3:
 endif(8)        JIP:  LABEL2                                    { align1 1Q };
-mul(8)          g36<1>F         g105<8,8,1>F    g5.7<0,1,0>F    { align1 1Q @5 compacted };
-mul(8)          g124<1>F        g106<8,8,1>F    g4.3<0,1,0>F    { align1 1Q @4 compacted };
-mul(8)          g125<1>F        g107<8,8,1>F    g4.7<0,1,0>F    { align1 1Q @5 compacted };
-mul(8)          g126<1>F        g108<8,8,1>F    g5.3<0,1,0>F    { align1 1Q @5 compacted };
+mul(8)          g36<1>F         g111<8,8,1>F    g4.3<0,1,0>F    { align1 1Q @3 compacted };
+mul(8)          g37<1>F         g112<8,8,1>F    g4.7<0,1,0>F    { align1 1Q @4 compacted };
+mul(8)          g38<1>F         g113<8,8,1>F    g5.3<0,1,0>F    { align1 1Q @4 compacted };
+mul(8)          g42<1>F         g114<8,8,1>F    g5.7<0,1,0>F    { align1 1Q @7 compacted };
 cmp.nz.f0.0(8)  null<1>D        g6<8,8,1>D      0D              { align1 1Q };
-(+f0.0) sel(8)  g127<1>UD       g36<8,8,1>UD    0x3f800000UD    { align1 1Q @5 };
+mul(8)          g39<1>F         g36<8,8,1>F     g5.7<0,1,0>F    { align1 1Q @5 compacted };
+mul(8)          g40<1>F         g37<8,8,1>F     g5.7<0,1,0>F    { align1 1Q @5 compacted };
+mul(8)          g41<1>F         g38<8,8,1>F     g5.7<0,1,0>F    { align1 1Q @5 compacted };
+(+f0.0) sel(8)  g127<1>UD       g42<8,8,1>UD    0x3f800000UD    { align1 1Q @5 };
+(+f0.0) sel(8)  g124<1>UD       g39<8,8,1>UD    g36<8,8,1>UD    { align1 1Q @4 };
+(+f0.0) sel(8)  g125<1>UD       g40<8,8,1>UD    g37<8,8,1>UD    { align1 1Q @4 };
+(+f0.0) sel(8)  g126<1>UD       g41<8,8,1>UD    g38<8,8,1>UD    { align1 1Q @4 };
 
 LABEL2:
-endif(8)        JIP:  LABEL5                                    { align1 1Q };
-mov.nz.f0.0(8)  null<1>D        g99<8,8,1>D                     { align1 1Q @5 };
-(-f0.0) if(8)   JIP:  LABEL6          UIP:  LABEL6              { align1 1Q };
-mov(8)          g37<1>F         g8.3<0,1,0>UD                   { align1 1Q compacted };
-mov(8)          g39<1>F         g8.7<0,1,0>UD                   { align1 1Q compacted };
-mad(8)          g38<1>F         g37<8,8,1>F     g16<8,8,1>F     g13<1,1,1>F { align1 1Q @2 compacted };
-mad(8)          g40<1>F         g39<8,8,1>F     g18<8,8,1>F     g86<1,1,1>F { align1 1Q @2 compacted };
-add(8)          g41<1>F         g38<8,8,1>F     0xbf000000F  /* -0.5F */ { align1 1Q @2 compacted };
-add(8)          g43<1>F         g40<8,8,1>F     0xbf000000F  /* -0.5F */ { align1 1Q @2 compacted };
-rndd(8)         g42<1>F         g41<8,8,1>F                     { align1 1Q @2 compacted };
-rndd(8)         g44<1>F         g43<8,8,1>F                     { align1 1Q @2 compacted };
-add.sat(8)      g7<1>F          g41<8,8,1>F     -g42<8,8,1>F    { align1 1Q @2 compacted };
-mov(8)          g45<1>D         g42<8,8,1>F                     { align1 1Q compacted };
-add.sat(8)      g12<1>F         g43<8,8,1>F     -g44<8,8,1>F    { align1 1Q @3 compacted };
-mov(8)          g51<1>D         g44<8,8,1>F                     { align1 1Q compacted };
-sel.ge(8)       g46<1>D         g45<8,8,1>D     g8.3<0,1,0>D    { align1 1Q @3 compacted };
-add(8)          g48<1>D         g45<8,8,1>D     1D              { align1 1Q compacted };
-sel.ge(8)       g52<1>D         g51<8,8,1>D     g8.7<0,1,0>D    { align1 1Q @3 compacted };
+endif(8)        JIP:  LABEL0                                    { align1 1Q };
+mov.nz.f0.0(8)  null<1>D        g105<8,8,1>D                    { align1 1Q @5 };
+(-f0.0) if(8)   JIP:  LABEL5          UIP:  LABEL5              { align1 1Q };
+mov(8)          g43<1>F         g8.3<0,1,0>UD                   { align1 1Q compacted };
+mov(8)          g45<1>F         g8.7<0,1,0>UD                   { align1 1Q compacted };
+mad(8)          g44<1>F         g43<8,8,1>F     g16<8,8,1>F     g13<1,1,1>F { align1 1Q @2 compacted };
+mad(8)          g46<1>F         g45<8,8,1>F     g18<8,8,1>F     g92<1,1,1>F { align1 1Q @2 compacted };
+add(8)          g47<1>F         g44<8,8,1>F     0xbf000000F  /* -0.5F */ { align1 1Q @2 compacted };
+add(8)          g49<1>F         g46<8,8,1>F     0xbf000000F  /* -0.5F */ { align1 1Q @2 compacted };
+rndd(8)         g48<1>F         g47<8,8,1>F                     { align1 1Q @2 compacted };
+rndd(8)         g50<1>F         g49<8,8,1>F                     { align1 1Q @2 compacted };
+add.sat(8)      g7<1>F          g47<8,8,1>F     -g48<8,8,1>F    { align1 1Q @2 compacted };
+mov(8)          g51<1>D         g48<8,8,1>F                     { align1 1Q compacted };
+add.sat(8)      g12<1>F         g49<8,8,1>F     -g50<8,8,1>F    { align1 1Q @3 compacted };
+mov(8)          g57<1>D         g50<8,8,1>F                     { align1 1Q compacted };
+sel.ge(8)       g52<1>D         g51<8,8,1>D     g8.3<0,1,0>D    { align1 1Q @3 compacted };
 add(8)          g54<1>D         g51<8,8,1>D     1D              { align1 1Q compacted };
-sel.l(8)        g47<1>D         g46<8,8,1>D     g9.3<0,1,0>D    { align1 1Q @4 compacted };
-sel.ge(8)       g49<1>D         g48<8,8,1>D     g8.3<0,1,0>D    { align1 1Q @4 compacted };
-sel.l(8)        g53<1>D         g52<8,8,1>D     g9.7<0,1,0>D    { align1 1Q @4 compacted };
-sel.ge(8)       g55<1>D         g54<8,8,1>D     g8.7<0,1,0>D    { align1 1Q @4 compacted };
-sel.l(8)        g50<1>D         g49<8,8,1>D     g9.3<0,1,0>D    { align1 1Q @3 compacted };
-mul(8)          g57<1>D         g53<8,8,1>D     g11.6<0,1,0>UW  { align1 1Q @3 };
-mul(8)          g122<1>D        g53<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
-sel.l(8)        g56<1>D         g55<8,8,1>D     g9.7<0,1,0>D    { align1 1Q @4 compacted };
-add(8)          g57.1<2>UW      g57.1<16,8,2>UW g122<16,8,2>UW  { align1 1Q @2 };
-add(8)          g58<1>D         g10.7<0,1,0>D   g57<8,8,1>D     { align1 1Q @1 compacted };
-add(8)          g59<1>D         g58<8,8,1>D     g47<8,8,1>D     { align1 1Q @1 compacted };
-cmp.l.f0.0(8)   null<1>UD       g59<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
-(+f0.0) if(8)   JIP:  LABEL8          UIP:  LABEL7              { align1 1Q };
-shl(8)          g60<1>D         g59<8,8,1>D     0x00000002UD    { align1 1Q };
-send(8)         g61UD           g60UD           nullUD          0x02106e02                0x00000000
-                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $1 };
-mov(8)          g62<1>F         g61.2<32,8,4>UB                 { align1 1Q $1.dst };
-mov(8)          g63<1>F         g61<32,8,4>UB                   { align1 1Q };
-mov(8)          g64<1>F         g61.1<32,8,4>UB                 { align1 1Q };
-mul(8)          g113<1>F        g62<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g109<1>F        g63<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g111<1>F        g64<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-else(8)         JIP:  LABEL7          UIP:  LABEL7              { align1 1Q };
-
-LABEL8:
-mov(8)          g113<1>UD       0x3f800000UD                    { align1 1Q @4 };
-mov(8)          g111<1>UD       0x00000000UD                    { align1 1Q @3 };
-mov(8)          g109<1>UD       0x3f800000UD                    { align1 1Q @5 };
-
-LABEL7:
-endif(8)        JIP:  LABEL6                                    { align1 1Q };
-add(8)          g65<1>D         g58<8,8,1>D     g50<8,8,1>D     { align1 1Q compacted };
+sel.ge(8)       g58<1>D         g57<8,8,1>D     g8.7<0,1,0>D    { align1 1Q @3 compacted };
+add(8)          g60<1>D         g57<8,8,1>D     1D              { align1 1Q compacted };
+sel.l(8)        g53<1>D         g52<8,8,1>D     g9.3<0,1,0>D    { align1 1Q @4 compacted };
+sel.ge(8)       g55<1>D         g54<8,8,1>D     g8.3<0,1,0>D    { align1 1Q @4 compacted };
+sel.l(8)        g59<1>D         g58<8,8,1>D     g9.7<0,1,0>D    { align1 1Q @4 compacted };
+sel.ge(8)       g61<1>D         g60<8,8,1>D     g8.7<0,1,0>D    { align1 1Q @4 compacted };
+sel.l(8)        g56<1>D         g55<8,8,1>D     g9.3<0,1,0>D    { align1 1Q @3 compacted };
+mul(8)          g63<1>D         g59<8,8,1>D     g11.6<0,1,0>UW  { align1 1Q @3 };
+mul(8)          g6<1>D          g59<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
+sel.l(8)        g62<1>D         g61<8,8,1>D     g9.7<0,1,0>D    { align1 1Q @4 compacted };
+add(8)          g63.1<2>UW      g63.1<16,8,2>UW g6<16,8,2>UW    { align1 1Q @2 };
+add(8)          g64<1>D         g10.7<0,1,0>D   g63<8,8,1>D     { align1 1Q @1 compacted };
+add(8)          g65<1>D         g64<8,8,1>D     g53<8,8,1>D     { align1 1Q @1 compacted };
 cmp.l.f0.0(8)   null<1>UD       g65<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
-(+f0.0) if(8)   JIP:  LABEL10         UIP:  LABEL9              { align1 1Q };
+(+f0.0) if(8)   JIP:  LABEL7          UIP:  LABEL6              { align1 1Q };
 shl(8)          g66<1>D         g65<8,8,1>D     0x00000002UD    { align1 1Q };
 send(8)         g67UD           g66UD           nullUD          0x02106e02                0x00000000
-                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $2 };
-mov(8)          g68<1>F         g67.2<32,8,4>UB                 { align1 1Q $2.dst };
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $1 };
+mov(8)          g68<1>F         g67.2<32,8,4>UB                 { align1 1Q $1.dst };
 mov(8)          g69<1>F         g67<32,8,4>UB                   { align1 1Q };
 mov(8)          g70<1>F         g67.1<32,8,4>UB                 { align1 1Q };
-mul(8)          g114<1>F        g68<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g110<1>F        g69<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g112<1>F        g70<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-else(8)         JIP:  LABEL9          UIP:  LABEL9              { align1 1Q };
+mul(8)          g119<1>F        g68<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g115<1>F        g69<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g117<1>F        g70<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+else(8)         JIP:  LABEL6          UIP:  LABEL6              { align1 1Q };
 
-LABEL10:
-mov(8)          g114<1>UD       0x3f800000UD                    { align1 1Q @4 };
-mov(8)          g112<1>UD       0x00000000UD                    { align1 1Q @3 };
-mov(8)          g110<1>UD       0x3f800000UD                    { align1 1Q @5 };
-
-LABEL9:
-endif(8)        JIP:  LABEL6                                    { align1 1Q };
-mul(8)          g71<1>D         g56<8,8,1>D     g11.6<0,1,0>UW  { align1 1Q };
-mul(8)          g123<1>D        g56<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
-add(8)          g71.1<2>UW      g71.1<16,8,2>UW g123<16,8,2>UW  { align1 1Q @1 };
-add(8)          g72<1>D         g10.7<0,1,0>D   g71<8,8,1>D     { align1 1Q @1 compacted };
-add(8)          g73<1>D         g72<8,8,1>D     g47<8,8,1>D     { align1 1Q @1 compacted };
-cmp.l.f0.0(8)   null<1>UD       g73<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
-(+f0.0) if(8)   JIP:  LABEL12         UIP:  LABEL11             { align1 1Q };
-shl(8)          g74<1>D         g73<8,8,1>D     0x00000002UD    { align1 1Q };
-send(8)         g75UD           g74UD           nullUD          0x02106e02                0x00000000
-                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $3 };
-mov(8)          g76<1>F         g75.2<32,8,4>UB                 { align1 1Q $3.dst };
-mov(8)          g77<1>F         g75<32,8,4>UB                   { align1 1Q };
-mov(8)          g78<1>F         g75.1<32,8,4>UB                 { align1 1Q };
-mul(8)          g119<1>F        g76<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g115<1>F        g77<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g117<1>F        g78<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-else(8)         JIP:  LABEL11         UIP:  LABEL11             { align1 1Q };
-
-LABEL12:
+LABEL7:
 mov(8)          g119<1>UD       0x3f800000UD                    { align1 1Q @4 };
 mov(8)          g117<1>UD       0x00000000UD                    { align1 1Q @3 };
 mov(8)          g115<1>UD       0x3f800000UD                    { align1 1Q @5 };
 
-LABEL11:
-endif(8)        JIP:  LABEL6                                    { align1 1Q };
-add(8)          g79<1>D         g72<8,8,1>D     g50<8,8,1>D     { align1 1Q compacted };
-cmp.l.f0.0(8)   null<1>UD       g79<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
-(+f0.0) if(8)   JIP:  LABEL14         UIP:  LABEL13             { align1 1Q };
-shl(8)          g80<1>D         g79<8,8,1>D     0x00000002UD    { align1 1Q };
-send(8)         g81UD           g80UD           nullUD          0x02106e02                0x00000000
-                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $4 };
-mov(8)          g82<1>F         g81.2<32,8,4>UB                 { align1 1Q $4.dst };
-mov(8)          g83<1>F         g81<32,8,4>UB                   { align1 1Q };
-mov(8)          g84<1>F         g81.1<32,8,4>UB                 { align1 1Q };
-mul(8)          g120<1>F        g82<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g116<1>F        g83<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-mul(8)          g118<1>F        g84<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
-else(8)         JIP:  LABEL13         UIP:  LABEL13             { align1 1Q };
+LABEL6:
+endif(8)        JIP:  LABEL5                                    { align1 1Q };
+add(8)          g71<1>D         g64<8,8,1>D     g56<8,8,1>D     { align1 1Q compacted };
+cmp.l.f0.0(8)   null<1>UD       g71<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
+(+f0.0) if(8)   JIP:  LABEL9          UIP:  LABEL8              { align1 1Q };
+shl(8)          g72<1>D         g71<8,8,1>D     0x00000002UD    { align1 1Q };
+send(8)         g73UD           g72UD           nullUD          0x02106e02                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $2 };
+mov(8)          g74<1>F         g73.2<32,8,4>UB                 { align1 1Q $2.dst };
+mov(8)          g75<1>F         g73<32,8,4>UB                   { align1 1Q };
+mov(8)          g76<1>F         g73.1<32,8,4>UB                 { align1 1Q };
+mul(8)          g120<1>F        g74<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g116<1>F        g75<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g118<1>F        g76<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+else(8)         JIP:  LABEL8          UIP:  LABEL8              { align1 1Q };
 
-LABEL14:
+LABEL9:
 mov(8)          g120<1>UD       0x3f800000UD                    { align1 1Q @4 };
 mov(8)          g118<1>UD       0x00000000UD                    { align1 1Q @3 };
 mov(8)          g116<1>UD       0x3f800000UD                    { align1 1Q @5 };
 
+LABEL8:
+endif(8)        JIP:  LABEL5                                    { align1 1Q };
+mul(8)          g77<1>D         g62<8,8,1>D     g11.6<0,1,0>UW  { align1 1Q };
+mul(8)          g14<1>D         g62<8,8,1>D     g11.7<0,1,0>UW  { align1 1Q };
+add(8)          g77.1<2>UW      g77.1<16,8,2>UW g14<16,8,2>UW   { align1 1Q @1 };
+add(8)          g78<1>D         g10.7<0,1,0>D   g77<8,8,1>D     { align1 1Q @1 compacted };
+add(8)          g79<1>D         g78<8,8,1>D     g53<8,8,1>D     { align1 1Q @1 compacted };
+cmp.l.f0.0(8)   null<1>UD       g79<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
+(+f0.0) if(8)   JIP:  LABEL11         UIP:  LABEL10             { align1 1Q };
+shl(8)          g80<1>D         g79<8,8,1>D     0x00000002UD    { align1 1Q };
+send(8)         g81UD           g80UD           nullUD          0x02106e02                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $3 };
+mov(8)          g82<1>F         g81.2<32,8,4>UB                 { align1 1Q $3.dst };
+mov(8)          g83<1>F         g81<32,8,4>UB                   { align1 1Q };
+mov(8)          g84<1>F         g81.1<32,8,4>UB                 { align1 1Q };
+mul(8)          g1<1>F          g82<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g121<1>F        g83<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g123<1>F        g84<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+else(8)         JIP:  LABEL10         UIP:  LABEL10             { align1 1Q };
+
+LABEL11:
+mov(8)          g1<1>UD         0x3f800000UD                    { align1 1Q @4 };
+mov(8)          g123<1>UD       0x00000000UD                    { align1 1Q @3 };
+mov(8)          g121<1>UD       0x3f800000UD                    { align1 1Q @5 };
+
+LABEL10:
+endif(8)        JIP:  LABEL5                                    { align1 1Q };
+add(8)          g85<1>D         g78<8,8,1>D     g56<8,8,1>D     { align1 1Q compacted };
+cmp.l.f0.0(8)   null<1>UD       g85<8,8,1>UD    g11.7<0,1,0>UD  { align1 1Q @1 };
+(+f0.0) if(8)   JIP:  LABEL13         UIP:  LABEL12             { align1 1Q };
+shl(8)          g86<1>D         g85<8,8,1>D     0x00000002UD    { align1 1Q };
+send(8)         g87UD           g86UD           nullUD          0x02106e02                0x00000000
+                hdc1 MsgDesc: (untyped surface read, Surface = 2, SIMD8, Mask = 0xe)  mlen 1 ex_mlen 0 rlen 1 { align1 1Q @1 $4 };
+mov(8)          g88<1>F         g87.2<32,8,4>UB                 { align1 1Q $4.dst };
+mov(8)          g89<1>F         g87<32,8,4>UB                   { align1 1Q };
+mov(8)          g90<1>F         g87.1<32,8,4>UB                 { align1 1Q };
+mul(8)          g2<1>F          g88<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g122<1>F        g89<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+mul(8)          g0<1>F          g90<8,8,1>F     0x3b808081F  /* 0.00392157F */ { align1 1Q @3 };
+else(8)         JIP:  LABEL12         UIP:  LABEL12             { align1 1Q };
+
 LABEL13:
-endif(8)        JIP:  LABEL6                                    { align1 1Q };
-add(8)          g85<1>F         g110<8,8,1>F    -g109<8,8,1>F   { align1 1Q compacted };
-add(8)          g88<1>F         g112<8,8,1>F    -g111<8,8,1>F   { align1 1Q compacted };
-add(8)          g90<1>F         g114<8,8,1>F    -g113<8,8,1>F   { align1 1Q compacted };
-add(8)          g92<1>F         g116<8,8,1>F    -g115<8,8,1>F   { align1 1Q @5 compacted };
-add(8)          g94<1>F         g118<8,8,1>F    -g117<8,8,1>F   { align1 1Q @7 compacted };
-add(8)          g96<1>F         g120<8,8,1>F    -g119<8,8,1>F   { align1 1Q @7 compacted };
+mov(8)          g2<1>UD         0x3f800000UD                    { align1 1Q @4 };
+mov(8)          g0<1>UD         0x00000000UD                    { align1 1Q @3 };
+mov(8)          g122<1>UD       0x3f800000UD                    { align1 1Q @5 };
+
+LABEL12:
+endif(8)        JIP:  LABEL5                                    { align1 1Q };
+add(8)          g91<1>F         g116<8,8,1>F    -g115<8,8,1>F   { align1 1Q compacted };
+add(8)          g94<1>F         g118<8,8,1>F    -g117<8,8,1>F   { align1 1Q compacted };
+add(8)          g96<1>F         g120<8,8,1>F    -g119<8,8,1>F   { align1 1Q compacted };
+add(8)          g98<1>F         g122<8,8,1>F    -g121<8,8,1>F   { align1 1Q @5 compacted };
+add(8)          g100<1>F        g0<8,8,1>F      -g123<8,8,1>F   { align1 1Q @7 compacted };
+add(8)          g102<1>F        g2<8,8,1>F      -g1<8,8,1>F     { align1 1Q @7 compacted };
 mov(8)          g127<1>UD       0x3f800000UD                    { align1 1Q };
-mad(8)          g87<1>F         g109<8,8,1>F    g85<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
-mad(8)          g89<1>F         g111<8,8,1>F    g88<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
-mad(8)          g91<1>F         g113<8,8,1>F    g90<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
-mad(8)          g93<1>F         g115<8,8,1>F    g92<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
+mad(8)          g93<1>F         g115<8,8,1>F    g91<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
 mad(8)          g95<1>F         g117<8,8,1>F    g94<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
 mad(8)          g97<1>F         g119<8,8,1>F    g96<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
-add(8)          g98<1>F         g93<8,8,1>F     -g87<8,8,1>F    { align1 1Q @3 compacted };
-add(8)          g101<1>F        g95<8,8,1>F     -g89<8,8,1>F    { align1 1Q @3 compacted };
-add(8)          g103<1>F        g97<8,8,1>F     -g91<8,8,1>F    { align1 1Q @3 compacted };
-mad(8)          g100<1>F        g87<8,8,1>F     g98<8,8,1>F     g12<1,1,1>F { align1 1Q @3 compacted };
-mad(8)          g102<1>F        g89<8,8,1>F     g101<8,8,1>F    g12<1,1,1>F { align1 1Q @3 compacted };
-mad(8)          g104<1>F        g91<8,8,1>F     g103<8,8,1>F    g12<1,1,1>F { align1 1Q @3 compacted };
-mul(8)          g124<1>F        g100<8,8,1>F    g4.3<0,1,0>F    { align1 1Q @3 compacted };
-mul(8)          g125<1>F        g102<8,8,1>F    g4.7<0,1,0>F    { align1 1Q @3 compacted };
-mul(8)          g126<1>F        g104<8,8,1>F    g5.3<0,1,0>F    { align1 1Q @3 compacted };
-
-LABEL6:
-endif(8)        JIP:  LABEL5                                    { align1 1Q };
+mad(8)          g99<1>F         g121<8,8,1>F    g98<8,8,1>F     g7<1,1,1>F { align1 1Q @7 compacted };
+mad(8)          g101<1>F        g123<8,8,1>F    g100<8,8,1>F    g7<1,1,1>F { align1 1Q @7 compacted };
+mad(8)          g103<1>F        g1<8,8,1>F      g102<8,8,1>F    g7<1,1,1>F { align1 1Q @7 compacted };
+add(8)          g104<1>F        g99<8,8,1>F     -g93<8,8,1>F    { align1 1Q @3 compacted };
+add(8)          g107<1>F        g101<8,8,1>F    -g95<8,8,1>F    { align1 1Q @3 compacted };
+add(8)          g109<1>F        g103<8,8,1>F    -g97<8,8,1>F    { align1 1Q @3 compacted };
+mad(8)          g106<1>F        g93<8,8,1>F     g104<8,8,1>F    g12<1,1,1>F { align1 1Q @3 compacted };
+mad(8)          g108<1>F        g95<8,8,1>F     g107<8,8,1>F    g12<1,1,1>F { align1 1Q @3 compacted };
+mad(8)          g110<1>F        g97<8,8,1>F     g109<8,8,1>F    g12<1,1,1>F { align1 1Q @3 compacted };
+mul(8)          g124<1>F        g106<8,8,1>F    g4.3<0,1,0>F    { align1 1Q @3 compacted };
+mul(8)          g125<1>F        g108<8,8,1>F    g4.7<0,1,0>F    { align1 1Q @3 compacted };
+mul(8)          g126<1>F        g110<8,8,1>F    g5.3<0,1,0>F    { align1 1Q @3 compacted };
 
 LABEL5:
-else(8)         JIP:  LABEL0          UIP:  LABEL0              { align1 1Q };
-
-LABEL1:
-mov(8)          g127<1>UD       g5.7<0,1,0>UD                   { align1 1Q @6 };
-mov(8)          g124<1>UD       g4.3<0,1,0>UD                   { align1 1Q @6 };
-mov(8)          g125<1>UD       g4.7<0,1,0>UD                   { align1 1Q @6 };
-mov(8)          g126<1>UD       g5.3<0,1,0>UD                   { align1 1Q @6 };
+endif(8)        JIP:  LABEL0                                    { align1 1Q };
 
 LABEL0:
-endif(8)        JIP:  LABEL15                                   { align1 1Q };
+endif(8)        JIP:  LABEL14                                   { align1 1Q };
 
-LABEL15:
+LABEL14:
 sendc(8)        nullUD          g124UD          nullUD          0x08031400                0x00000000
                 render MsgDesc: RT write SIMD8 LastRT Surface = 0  mlen 4 ex_mlen 0 rlen 0 { align1 1Q @1 EOT };
  

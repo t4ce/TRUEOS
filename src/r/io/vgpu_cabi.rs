@@ -1103,48 +1103,6 @@ pub(crate) fn broker_ui4_indexed_batch_submit_v2(
     })
 }
 
-pub(crate) fn broker_ui4_shingle_floor_submit_v1(
-    principal: Principal,
-    device: u64,
-    queue: u64,
-    request: v::vgpu::ShingleFloorSubmitRequestV1,
-) -> Result<v::vgpu::TimelinePoint, i32> {
-    let owner = ui4_owner(principal)?;
-    let completed = vgpu::submit_ui4_shingle_floor_v1(
-        principal,
-        DeviceHandle::from_raw(device),
-        QueueHandle::from_raw(queue),
-        SurfaceHandle::from_raw(request.surface),
-        BufferHandle::from_raw(request.slab_buffer),
-        o1ui5::ShingleFloorSubmitV1 {
-            shader_package_digest: request.shader_package_digest,
-            slab_generation: request.slab_generation,
-            reserved: request.reserved,
-            slab_byte_offset: request.slab_byte_offset,
-            slab_byte_length: request.slab_byte_length,
-            active_count: request.active_count,
-            capacity: request.capacity,
-            push: o1ui5::FramePush {
-                view_proj: request.view_proj,
-                viewport: request.viewport,
-                time_sec: request.time_sec,
-                shingle_count: request.push_shingle_count,
-            },
-        },
-    )
-    .map_err(|error| error.errno())?;
-    crate::ui4::blueprint_ui4::complete_vgpu_resident_surface_submission(
-        owner,
-        completed.window_id,
-        completed.surface.handle.raw(),
-        completed.release,
-    )?;
-    Ok(v::vgpu::TimelinePoint {
-        value: completed.point.value,
-        physical_serial: completed.point.physical_serial,
-    })
-}
-
 pub(crate) fn broker_ui4_shingle_floor_submit_v2(
     principal: Principal,
     device: u64,
@@ -2150,42 +2108,6 @@ pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_indexed_batch_submit_v2(
         )
     } else {
         broker_ui4_indexed_batch_submit_v2(direct_principal(), device, queue, batch)
-    };
-    match result {
-        Ok(point) => {
-            unsafe { out_point.write(point) };
-            0
-        }
-        Err(rc) => rc,
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn trueos_cabi_vgpu_ui4_shingle_floor_submit_v1(
-    device: u64,
-    queue: u64,
-    request: *const v::vgpu::ShingleFloorSubmitRequestV1,
-    out_point: *mut v::vgpu::TimelinePoint,
-) -> i32 {
-    if request.is_null() || out_point.is_null() {
-        return -14;
-    }
-    let request = unsafe { request.read() };
-    let payload = unsafe {
-        core::slice::from_raw_parts(
-            (&request as *const v::vgpu::ShingleFloorSubmitRequestV1).cast::<u8>(),
-            core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV1>(),
-        )
-    };
-    let result = if crate::hv::current_hull_guest_context_vm_id().is_some() {
-        guest_record(
-            trueos_vm::vmcall::OP_BP_VGPU_UI4_SHINGLE_FLOOR_SUBMIT_V1,
-            device,
-            queue,
-            payload,
-        )
-    } else {
-        broker_ui4_shingle_floor_submit_v1(direct_principal(), device, queue, request)
     };
     match result {
         Ok(point) => {

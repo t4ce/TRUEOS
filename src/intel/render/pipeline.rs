@@ -1301,9 +1301,7 @@ fn write_triangle_probe_state_with_flush(
     } else if draw.voxy_headless {
         voxy_headless_shared_binding_table_entries(draw.sampled_texture.is_some())
     } else if let Some(native) = draw.native {
-        if native.operation == TriangleNativeDrawOperation::ShingleFloor
-            || native.operation == TriangleNativeDrawOperation::ShingleFloorV2
-        {
+        if native.operation == TriangleNativeDrawOperation::ShingleFloorV2 {
             3usize
         } else {
             4usize
@@ -2731,45 +2729,6 @@ fn validate_triangle_native_draw_contract(
     draw: TriangleDrawPrep,
     native: TriangleNativeDrawContract,
 ) -> Result<(), &'static str> {
-    if native.operation == TriangleNativeDrawOperation::ShingleFloor {
-        let [slab, frame, unused] = native.vs_storage_bindings;
-        let expected_bytes = draw
-            .vertex_count
-            .checked_div(6)
-            .and_then(|count| count.checked_mul(64))
-            .ok_or("shingle-floor-contract")?;
-        if draw.vertex_count == 0
-            || draw.vertex_count % 6 != 0
-            || draw.vertex_format != TriangleVertexFormat::Float3
-            || draw.vertex_stride != 12
-            || draw.vertex_buffer_bytes != 0
-            || draw.vertex_gpu_addr != 0
-            || draw.index_buffer.is_some()
-            || draw.indirect_args_gpu_addr.is_some()
-            || draw.sampled_texture.is_some()
-            || draw.pbr_material.is_some()
-            || slab.gpu_addr == 0
-            || slab.gpu_addr & 63 != 0
-            || slab.byte_len < expected_bytes
-            || frame.gpu_addr == 0
-            || frame.byte_len != 80
-            || unused != (TriangleStorageBufferBinding { gpu_addr: 0, byte_len: 0 })
-            || native.vertex_element_count != 0
-            // The zero-attribute VS consumes @builtin(vertex_index), so SGVS
-            // injects VertexID into synthetic element 0/component 2. This is
-            // the exact iris zero-count uses_vertexid encoding.
-            || native.vf_sgvs_dw1 != SHINGLE_FLOOR_VF_SGVS_VERTEX_ID
-            || native.vf_sgvs_2_dw1 != 0
-            || native.vf_sgvs_2_dw2 != 0
-            || native.vf_component_packing != [0x0000_000F, 0, 0, 0]
-            || native.vf_instancing.iter().enumerate().any(|(index, element)| {
-                usize::from(element.element_index) != index || element.enabled || element.step_rate != 0
-            })
-        {
-            return Err("shingle-floor-contract");
-        }
-        return Ok(());
-    }
     if native.operation == TriangleNativeDrawOperation::ShingleFloorV2 {
         let [slab, frame, atlas] = native.vs_storage_bindings;
         let expected_bytes = draw

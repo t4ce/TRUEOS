@@ -11,8 +11,8 @@
 /// Default tile/page edge matching OSM and standard UI atlas buckets.
 pub const DEFAULT_PAGE_EDGE: u32 = 256;
 
-/// Immutable geometry of the linear RGBA8 atlas buffer shared with `FramePush`
-/// and `ShingleFloorSubmitV2`.
+/// Immutable geometry of the linear RGBA8 atlas buffer shared with
+/// `FramePushV2` and `ShingleFloorSubmitV2`.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct AtlasLayout {

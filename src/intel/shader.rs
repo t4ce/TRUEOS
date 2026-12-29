@@ -164,8 +164,6 @@ pub(crate) const SAMPLED_TEXTURE_PS_SIMD16_CODE: &[u32] =
     &generated_clip_position3_uv_texture::SAMPLED_TEXTURE_PS_SIMD16_CODE;
 #[path = "../../crates/trueos-shader/generated_triangle.rs"]
 mod generated_triangle;
-#[path = "../../crates/trueos-shader/generated_o1ui5_shingle.rs"]
-mod generated_o1ui5_shingle;
 #[path = "../../crates/trueos-shader/generated_o1ui5_shingle_v2.rs"]
 mod generated_o1ui5_shingle_v2;
 #[path = "../../picasso/picasso-retained-pbr-forward/pipeline.rs"]
@@ -204,19 +202,6 @@ pub(crate) const TRIANGLE_VERTEX_STRIDE_BYTES: usize =
 
 pub(crate) fn triangle_pipeline() -> &'static TrianglePipeline {
     generated_triangle::triangle_pipeline()
-}
-
-/// Offline-baked, owner-scoped shingle-floor grant. The source digest must
-/// match the Blueprint ABI crate byte-for-byte before the package is usable.
-pub(crate) fn o1ui5_shingle_pipeline() -> &'static TrianglePipeline {
-    const _: () = assert!(
-        generated_o1ui5_shingle::SOURCE_FNV1A64 == o1ui5::SHINGLE_WGSL_FNV1A64
-    );
-    const _: () = assert!(generated_o1ui5_shingle::VS_USES_VERTEX_ID);
-    const _: () = assert!(!generated_o1ui5_shingle::VS_USES_INSTANCE_ID);
-    const _: () = assert!(generated_o1ui5_shingle::VS_COMPONENT_PACKING0 == 0xF);
-    const _: () = assert!(generated_o1ui5_shingle::VS_BINDING_TABLE_ENTRIES == 3);
-    generated_o1ui5_shingle::pipeline()
 }
 
 /// Offline-baked V2 shingle floor with the linear RGBA8 page-atlas path.

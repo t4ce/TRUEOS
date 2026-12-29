@@ -143,12 +143,6 @@ pub(crate) enum ResidentSceneFragmentContract {
     VoxyHeadlessTexture,
     VoxyFigure,
     VoxyFlatCloud,
-    /// Owner-validated two-generation shingle slab and 80-byte frame storage.
-    ShingleFloor {
-        slab_gpu_addr: u64,
-        frame_gpu_addr: u64,
-        active_count: u32,
-    },
     /// V2 retained shingle slab, 96-byte frame state, and linear RGBA8 atlas.
     ShingleFloorV2 {
         slab_gpu_addr: u64,
@@ -173,7 +167,6 @@ const fn scene_ps_accepts_constant_color_specialization(
         && !matches!(
             fragment_contract,
             ResidentSceneFragmentContract::MicrofontMask(_)
-                | ResidentSceneFragmentContract::ShingleFloor { .. }
                 | ResidentSceneFragmentContract::ShingleFloorV2 { .. }
         )
 }
@@ -221,11 +214,6 @@ fn resident_scene_shader_pipeline(
         {
             crate::intel::shader::voxy_figure_pipeline()
         }
-        (ResidentSceneFragmentContract::ShingleFloor { .. }, false)
-            if vertex_format == TriangleVertexFormat::Float3 && vertex_stride == 12 =>
-        {
-            Ok(crate::intel::shader::o1ui5_shingle_pipeline())
-        }
         (ResidentSceneFragmentContract::ShingleFloorV2 { .. }, false)
             if vertex_format == TriangleVertexFormat::Float3 && vertex_stride == 12 =>
         {
@@ -241,23 +229,7 @@ fn resident_scene_shader_pipeline(
     }
 }
 
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub(crate) enum ShingleFloorKind {
-    V1,
-    V2,
-}
-
-impl ShingleFloorKind {
-    pub(crate) const fn frame_push_len(self) -> usize {
-        match self {
-            Self::V1 => 80,
-            Self::V2 => 96,
-        }
-    }
-}
-
 fn shingle_floor_native_contract(
-    kind: ShingleFloorKind,
     slab_gpu_addr: u64,
     frame_gpu_addr: u64,
     atlas_gpu_addr: u64,
@@ -272,36 +244,8 @@ fn shingle_floor_native_contract(
     for (index, state) in instancing.iter_mut().enumerate() {
         state.element_index = index as u8;
     }
-    let (operation, frame_byte_len, third_binding, ps_binding, vf_component_packing) = match kind {
-        ShingleFloorKind::V1 => (
-            TriangleNativeDrawOperation::ShingleFloor,
-            80u32,
-            TriangleStorageBufferBinding {
-                gpu_addr: 0,
-                byte_len: 0,
-            },
-            TriangleStorageBufferBinding {
-                gpu_addr: 0,
-                byte_len: 0,
-            },
-            [0x0000_000F, 0, 0, 0],
-        ),
-        ShingleFloorKind::V2 => (
-            TriangleNativeDrawOperation::ShingleFloorV2,
-            96u32,
-            TriangleStorageBufferBinding {
-                gpu_addr: atlas_gpu_addr,
-                byte_len: atlas_byte_len,
-            },
-            TriangleStorageBufferBinding {
-                gpu_addr: atlas_gpu_addr,
-                byte_len: atlas_byte_len,
-            },
-            [0x0000_0005, 0, 0, 0],
-        ),
-    };
     TriangleNativeDrawContract {
-        operation,
+        operation: TriangleNativeDrawOperation::ShingleFloorV2,
         hardware_admission: ChurnHardwareAdmission::ValidatedProduction,
         double_sided: true,
         front_face_clockwise: false,
@@ -312,17 +256,23 @@ fn shingle_floor_native_contract(
             },
             TriangleStorageBufferBinding {
                 gpu_addr: frame_gpu_addr,
-                byte_len: frame_byte_len,
+                byte_len: 96,
             },
-            third_binding,
+            TriangleStorageBufferBinding {
+                gpu_addr: atlas_gpu_addr,
+                byte_len: atlas_byte_len,
+            },
         ],
         vf_sgvs_dw1: SHINGLE_FLOOR_VF_SGVS_VERTEX_ID,
         vf_sgvs_2_dw1: 0,
         vf_sgvs_2_dw2: 0,
         vertex_element_count: 0,
-        vf_component_packing,
+        vf_component_packing: [0x0000_0005, 0, 0, 0],
         vf_instancing: instancing,
-        ps_storage_binding: ps_binding,
+        ps_storage_binding: TriangleStorageBufferBinding {
+            gpu_addr: atlas_gpu_addr,
+            byte_len: atlas_byte_len,
+        },
     }
 }
 
@@ -408,11 +358,13 @@ mod resident_scene_shader_pipeline_tests {
     }
 
     #[test]
-    fn shingle_floor_keeps_its_authored_color_pipeline() {
+    fn shingle_floor_v2_keeps_its_atlas_pipeline() {
         assert!(!scene_ps_accepts_constant_color_specialization(
-            Fragment::ShingleFloor {
+            Fragment::ShingleFloorV2 {
                 slab_gpu_addr: 0x1000,
                 frame_gpu_addr: 0x2000,
+                atlas_gpu_addr: 0x3000,
+                atlas_byte_len: 4096,
                 active_count: 20,
             },
             false,
@@ -1758,7 +1710,7 @@ fn stage_resident_scene_secondary(
     if draw.native.is_some()
         && !matches!(
             fragment_contract,
-            ResidentSceneFragmentContract::ShingleFloor { .. }
+            ResidentSceneFragmentContract::ShingleFloorV2 { .. }
         )
     {
         return Err("scene-fragment-contract-native-mismatch");
@@ -3630,7 +3582,6 @@ fn submit_resident_scene_geometry_batched(
                 index_buffer: None,
                 indirect_args_gpu_addr: None,
                 native: Some(shingle_floor_native_contract(
-                    ShingleFloorKind::V2,
                     slab_gpu_addr,
                     frame_gpu_addr,
                     atlas_gpu_addr,
@@ -3649,48 +3600,6 @@ fn submit_resident_scene_geometry_batched(
                 rt_samples: samples,
                 target_w: u32::try_from(target_width).map_err(|_| "shingle-floor-v2-width")?,
                 target_h: u32::try_from(target_height).map_err(|_| "shingle-floor-v2-height")?,
-            }
-        } else if let ResidentSceneFragmentContract::ShingleFloor {
-            slab_gpu_addr,
-            frame_gpu_addr,
-            active_count,
-        } = scene_draw.fragment_contract
-        {
-            TriangleDrawPrep {
-                vue_capture: false,
-                fixed_gl: None,
-                voxy_headless: false,
-                voxy_figure: false,
-                microfont_aa: false,
-                vertex_count: active_count
-                    .checked_mul(6)
-                    .ok_or("shingle-floor-vertex-count")?,
-                vertex_stride: 12,
-                vertex_buffer_bytes: 0,
-                vertex_format: TriangleVertexFormat::Float3,
-                vertex_gpu_addr: 0,
-                index_buffer: None,
-                indirect_args_gpu_addr: None,
-                native: Some(shingle_floor_native_contract(
-                    ShingleFloorKind::V1,
-                    slab_gpu_addr,
-                    frame_gpu_addr,
-                    0,
-                    0,
-                    active_count,
-                )),
-                sampled_texture: None,
-                metallic_roughness_texture: None,
-                pbr_material: None,
-                emissive_factor: [0.0; 3],
-                state_gpu_addr: GPU_VA_DRAW_STATE_BASE,
-                rt_gpu_addr: render_target_gpu,
-                rt_surface_format: render_target_surface_format,
-                rt_pitch: u32::try_from(render_target_pitch)
-                    .map_err(|_| "shingle-floor-pitch")?,
-                rt_samples: samples,
-                target_w: u32::try_from(target_width).map_err(|_| "shingle-floor-width")?,
-                target_h: u32::try_from(target_height).map_err(|_| "shingle-floor-height")?,
             }
         } else {
             prepare_triangle_draw_resources_for_scene_resident_mesh(

@@ -1,6 +1,6 @@
 // O1UI5 Shingle Shader v2 — Solid + Linear RGBA8 PageAtlas (BTI2).
-// One non-indexed draw: draw(6 * active_shingles), matching the V1 vertex-id
-// topology already proven on Render0.
+// One non-indexed draw: draw(6 * active_shingles) using the retained vertex-id
+// topology.
 
 const NO_PARENT: u32 = 0xFFFFFFFFu;
 const MAX_PARENT_DEPTH: u32 = 32u;
@@ -25,7 +25,7 @@ struct Shingle {
     _reserved2: u32,
 };
 
-struct FramePush {
+struct FramePushV2 {
     view_proj: mat4x4<f32>,
     viewport: vec2<f32>,
     time_sec: f32,
@@ -37,7 +37,7 @@ struct FramePush {
 };
 
 @group(0) @binding(0) var<storage, read> shingles: array<Shingle>;
-@group(0) @binding(1) var<storage, read> frame: FramePush;
+@group(0) @binding(1) var<storage, read> frame: FramePushV2;
 @group(0) @binding(2) var<storage, read> atlas_rgba8: array<u32>;
 
 struct VsOut {
@@ -121,7 +121,7 @@ fn fetch_texel(page_base: u32, row_stride: u32, total_texels: u32, tx: u32, ty: 
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let kind = in.atlas_meta.x;
     if kind == KIND_SOLID_OPAQUE {
-        return in.color;
+        return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
     }
 
     let min_x = in.tex_bounds.x;
@@ -141,7 +141,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let ry = clamp(u32(floor(uv.y * span_y)), 0u, max_y - min_y);
         let tex = fetch_texel(page_base, row_stride, total_texels, min_x + rx, min_y + ry);
         if kind == KIND_ATLAS_PREMUL {
-            return vec4<f32>(tex.rgb * in.color.rgb, tex.a * in.color.a);
+            return vec4<f32>(
+                tex.rgb * in.color.rgb * in.color.a,
+                tex.a * in.color.a,
+            );
         }
         return vec4<f32>(tex.rgb * in.color.rgb, 1.0);
     }

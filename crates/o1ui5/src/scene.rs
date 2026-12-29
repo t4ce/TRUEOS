@@ -35,7 +35,8 @@ pub const fn rgba_to_xrgb(c: u32) -> u32 {
 /// The single geometric primitive of O1UI5: 2 triangles generated procedurally
 /// from `origin` + `diag`, scaled and translated by its `parent` chain.
 ///
-/// Exact 64-byte layout shared bit-for-bit between Rust and `shaders/shingle.wgsl`:
+/// Exact 64-byte layout shared bit-for-bit between Rust and
+/// `shaders/shingle_v2.wgsl`:
 /// - `origin`: byte  0..12 (`vec3<f32>`) — local x, y, z (natural 3D Z-stack)
 /// - `parent`: byte 12..16 (`u32`)       — parent slab index or `NO_PARENT`
 /// - `diag`:   byte 16..24 (`vec2<f32>`) — width, height (`[0, 0]` = O(1) hidden)
@@ -342,7 +343,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Resolve a shingle's world-space `(origin, size)` by walking its parent chain.
-    /// Exact CPU twin of the vertex shader walk in `shaders/shingle.wgsl`.
+    /// Exact CPU twin of the vertex shader walk in `shaders/shingle_v2.wgsl`.
     pub fn resolve_world(&self, idx: u32) -> ([f32; 3], [f32; 2]) {
         let Some(s) = self.slab.get(idx as usize) else {
             return ([0.0; 3], [0.0; 2]);

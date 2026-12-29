@@ -44,7 +44,7 @@ const _: () = {
     assert!(SHINGLE_CLEAR_SEC_OFFSET % 64 == 0);
     assert!(SHINGLE_DRAW_SEC_OFFSET % 64 == 0);
     assert!(SHINGLE_FRAME_PUSH_OFFSET % 64 == 0);
-    assert!(SHINGLE_FRAME_PUSH_BYTES >= 80);
+    assert!(SHINGLE_FRAME_PUSH_BYTES >= 96);
     assert!(SHINGLE_CLEAR_STATE_OFFSET % 4096 == 0);
     assert!(SHINGLE_DRAW_STATE_OFFSET % 4096 == 0);
     assert!(SHINGLE_SLOT_BYTES % 4096 == 0);
@@ -434,7 +434,6 @@ fn encode_shingle_async_slot(
     warm: RenderWarmState,
     pool: ShingleAsyncPool,
     slot_idx: usize,
-    kind: ShingleFloorKind,
     slab_gpu_addr: u64,
     frame_push_bytes: &[u8],
     atlas_gpu_addr: u64,
@@ -444,8 +443,8 @@ fn encode_shingle_async_slot(
     destination: crate::intel::gpgpu::GpgpuRgba8Surface,
     render_target_gpu: u64,
 ) -> Result<(usize, usize), &'static str> {
-    let frame_push_len = kind.frame_push_len();
-    if frame_push_bytes.len() != frame_push_len {
+    const FRAME_PUSH_LEN: usize = 96;
+    if frame_push_bytes.len() != FRAME_PUSH_LEN {
         return Err("shingle-async-frame-len");
     }
     let target_w = u32::try_from(destination.width).map_err(|_| "shingle-async-width")?;
@@ -458,13 +457,17 @@ fn encode_shingle_async_slot(
             SURFACE_FORMAT_R8G8B8A8_UNORM
         };
 
-    // Copy per-slot immutable FramePush (80 or 96 bytes) so subsequent
+    // Copy the per-slot immutable 96-byte FramePushV2 so subsequent
     // submissions can overwrite the client's staging tail immediately.
     let frame_push_virt = pool.frame_push_virt(slot_idx);
     unsafe {
-        core::ptr::copy_nonoverlapping(frame_push_bytes.as_ptr(), frame_push_virt, frame_push_len);
+        core::ptr::copy_nonoverlapping(
+            frame_push_bytes.as_ptr(),
+            frame_push_virt,
+            FRAME_PUSH_LEN,
+        );
     }
-    crate::intel::dma_flush(frame_push_virt, frame_push_len);
+    crate::intel::dma_flush(frame_push_virt, FRAME_PUSH_LEN);
 
     // Secondary 0: fullscreen clear using immutable CLEAR_TRIANGLE in pool header.
     let (clear_warm, clear_state_gpu) = pool.clear_state_warm(warm, slot_idx);
@@ -559,19 +562,12 @@ fn encode_shingle_async_slot(
     // Secondary 1: O1UI5 shingle draw (skipped when active_count == 0).
     let draw_sec_gpu = if active_count > 0 {
         let (draw_warm, draw_state_gpu) = pool.draw_state_warm(warm, slot_idx);
-        let draw_contract = match kind {
-            ShingleFloorKind::V1 => ResidentSceneFragmentContract::ShingleFloor {
-                slab_gpu_addr,
-                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
-                active_count,
-            },
-            ShingleFloorKind::V2 => ResidentSceneFragmentContract::ShingleFloorV2 {
-                slab_gpu_addr,
-                frame_gpu_addr: pool.frame_push_gpu(slot_idx),
-                atlas_gpu_addr,
-                atlas_byte_len,
-                active_count,
-            },
+        let draw_contract = ResidentSceneFragmentContract::ShingleFloorV2 {
+            slab_gpu_addr,
+            frame_gpu_addr: pool.frame_push_gpu(slot_idx),
+            atlas_gpu_addr,
+            atlas_byte_len,
+            active_count,
         };
         let draw = TriangleDrawPrep {
             vue_capture: false,
@@ -589,7 +585,6 @@ fn encode_shingle_async_slot(
             index_buffer: None,
             indirect_args_gpu_addr: None,
             native: Some(shingle_floor_native_contract(
-                kind,
                 slab_gpu_addr,
                 pool.frame_push_gpu(slot_idx),
                 atlas_gpu_addr,
@@ -622,14 +617,9 @@ fn encode_shingle_async_slot(
             draw_state_gpu,
             false,
         )?;
-        // V1 is a write-only opaque path (OpaqueAlphaToOne avoids a PAT3-UC
-        // read-modify-write pass). V2 carries opaque tiles, transparent icons,
-        // and tinted white-alpha glyphs in one draw, so it uses premultiplied
-        // alpha blending; opaque texels (alpha=1) still land unchanged.
-        let shingle_blend = match kind {
-            ShingleFloorKind::V1 => TriangleBlendProbeMode::OpaqueAlphaToOne,
-            ShingleFloorKind::V2 => TriangleBlendProbeMode::PremultipliedAlpha,
-        };
+        // V2 carries opaque tiles, transparent icons, and tinted white-alpha
+        // glyphs in one draw. Opaque texels with alpha=1 land unchanged.
+        let shingle_blend = TriangleBlendProbeMode::PremultipliedAlpha;
         let draw_probe_state = write_triangle_probe_state_unflushed(
             draw_warm,
             draw,
@@ -936,7 +926,6 @@ fn poll_shingle_async_retire_only() {
 }
 
 fn submit_shingle_floor_async_inner(
-    kind: ShingleFloorKind,
     slab_gpu_addr: u64,
     frame_push_bytes: &[u8],
     atlas_gpu_addr: u64,
@@ -945,7 +934,7 @@ fn submit_shingle_floor_async_inner(
     clear_rgba: [u8; 4],
     destination: crate::intel::gpgpu::GpgpuRgba8Surface,
 ) -> Result<ShingleAsyncSubmission, &'static str> {
-    if frame_push_bytes.len() != kind.frame_push_len() {
+    if frame_push_bytes.len() != 96 {
         return Err("shingle-async-frame-len");
     }
     if SHINGLE_ASYNC_QUARANTINED.load(Ordering::Acquire) {
@@ -993,7 +982,6 @@ fn submit_shingle_floor_async_inner(
         warm,
         pool,
         slot_idx,
-        kind,
         slab_gpu_addr,
         frame_push_bytes,
         atlas_gpu_addr,
@@ -1057,25 +1045,6 @@ fn submit_shingle_floor_async_inner(
 
 pub(crate) fn submit_shingle_floor_async(
     slab_gpu_addr: u64,
-    frame_push_bytes: &[u8; 80],
-    active_count: u32,
-    clear_rgba: [u8; 4],
-    destination: crate::intel::gpgpu::GpgpuRgba8Surface,
-) -> Result<ShingleAsyncSubmission, &'static str> {
-    submit_shingle_floor_async_inner(
-        ShingleFloorKind::V1,
-        slab_gpu_addr,
-        frame_push_bytes,
-        0,
-        0,
-        active_count,
-        clear_rgba,
-        destination,
-    )
-}
-
-pub(crate) fn submit_shingle_floor_async_v2(
-    slab_gpu_addr: u64,
     frame_push_bytes: &[u8; 96],
     atlas_gpu_addr: u64,
     atlas_byte_len: u32,
@@ -1084,7 +1053,6 @@ pub(crate) fn submit_shingle_floor_async_v2(
     destination: crate::intel::gpgpu::GpgpuRgba8Surface,
 ) -> Result<ShingleAsyncSubmission, &'static str> {
     submit_shingle_floor_async_inner(
-        ShingleFloorKind::V2,
         slab_gpu_addr,
         frame_push_bytes,
         atlas_gpu_addr,

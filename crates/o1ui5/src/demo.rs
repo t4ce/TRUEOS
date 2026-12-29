@@ -5,7 +5,11 @@
 //! shingle-tree generator so a Blueprint can swap between both representations
 //! at runtime while leaving the hidden view untouched.
 
-use crate::pipe::{FramePush, ShingleBatch, ShingleFloorSubmitV1, VgpuSink, SHINGLE_WGSL_FNV1A64};
+use crate::atlas::AtlasLayout;
+use crate::pipe::{
+    FramePushV2, ShingleFloorSubmitV2, ShingleSink, ShingleSubmissionReceipt,
+    ShingleSubmitError, SHINGLE_V2_WGSL_FNV1A64,
+};
 use crate::ring::{RingAcquireError, SlabRing};
 use crate::scene::{rgba, rgba_to_xrgb, Cmd, Handle, Scene, Shingle};
 use crate::tree::{TreeGenerator, TREE_SLAB_CAPACITY};
@@ -135,10 +139,37 @@ impl<'a> Demo<'a> {
         self.scene.apply(Cmd::SetDiag(TOP_BAR, [w, TOP_BAR_HEIGHT]));
     }
 
-    /// Hardware path: dispatch 1 instanced draw call to TRUEOS `vlayer` / `vgpu`.
-    pub fn submit_vgpu<S: VgpuSink>(&self, sink: &mut S) -> Result<(), &'static str> {
-        let batch = ShingleBatch::from_scene(&self.scene, self.width, self.height, self.time_sec);
-        sink.submit_shingles(&batch)
+    /// Build the current V2 descriptor for a realm-independent sink.
+    pub fn build_submit_v2(&self) -> ShingleFloorSubmitV2 {
+        let active = self.scene.active_count();
+        ShingleFloorSubmitV2 {
+            shader_package_digest: SHINGLE_V2_WGSL_FNV1A64,
+            slab_generation: 0,
+            reserved: [0; 7],
+            slab_byte_offset: 0,
+            slab_byte_length: (STATIC_SLAB_CAPACITY * core::mem::size_of::<Shingle>()) as u64,
+            active_count: active,
+            capacity: STATIC_SLAB_CAPACITY as u32,
+            atlas_byte_offset: 0,
+            atlas_byte_length: 0,
+            push: FramePushV2::ortho(
+                self.width,
+                self.height,
+                self.time_sec,
+                active,
+                AtlasLayout::new(0, 0, 0),
+            ),
+        }
+    }
+
+    /// Submit the V2 descriptor to a TRUEOS-V-compatible sink.
+    pub fn submit_vgpu<S: ShingleSink>(
+        &self,
+        sink: &mut S,
+    ) -> Result<ShingleSubmissionReceipt, ShingleSubmitError> {
+        let submit = self.build_submit_v2();
+        submit.validate(SHINGLE_V2_WGSL_FNV1A64)?;
+        sink.submit_shingle_floor(&submit)
     }
 
     /// Software-blit the exact same shingle scene into an XRGB8888 framebuffer
@@ -342,14 +373,14 @@ impl OwnedDemo {
         }
     }
 
-    /// Build the one-crossing descriptor for the visible representation.
-    pub fn build_submit_v1(&self) -> ShingleFloorSubmitV1 {
+    /// Build the one-crossing V2 descriptor for the visible representation.
+    pub fn build_submit_v2(&self) -> ShingleFloorSubmitV2 {
         match self.mode {
             DemoMode::DefaultUi => {
                 let generation = self.static_ring.generation_index();
                 let active = self.static_ring.active_count();
-                ShingleFloorSubmitV1 {
-                    shader_package_digest: SHINGLE_WGSL_FNV1A64,
+                ShingleFloorSubmitV2 {
+                    shader_package_digest: SHINGLE_V2_WGSL_FNV1A64,
                     slab_generation: generation as u8,
                     reserved: [0; 7],
                     slab_byte_offset: SlabRing::<STATIC_SLAB_CAPACITY>::generation_byte_offset(
@@ -359,14 +390,22 @@ impl OwnedDemo {
                         as u64,
                     active_count: active,
                     capacity: STATIC_SLAB_CAPACITY as u32,
-                    push: FramePush::ortho(self.width, self.height, self.time_sec, active),
+                    atlas_byte_offset: 0,
+                    atlas_byte_length: 0,
+                    push: FramePushV2::ortho(
+                        self.width,
+                        self.height,
+                        self.time_sec,
+                        active,
+                        AtlasLayout::new(0, 0, 0),
+                    ),
                 }
             }
             DemoMode::ShingleTree => {
                 let generation = self.tree_ring.generation_index();
                 let active = self.tree_ring.active_count();
-                ShingleFloorSubmitV1 {
-                    shader_package_digest: SHINGLE_WGSL_FNV1A64,
+                ShingleFloorSubmitV2 {
+                    shader_package_digest: SHINGLE_V2_WGSL_FNV1A64,
                     slab_generation: generation as u8,
                     reserved: [0; 7],
                     slab_byte_offset: SlabRing::<TREE_SLAB_CAPACITY>::generation_byte_offset(
@@ -376,11 +415,14 @@ impl OwnedDemo {
                         as u64,
                     active_count: active,
                     capacity: TREE_SLAB_CAPACITY as u32,
-                    push: FramePush::ortho(
+                    atlas_byte_offset: 0,
+                    atlas_byte_length: 0,
+                    push: FramePushV2::ortho(
                         self.width,
                         self.height,
                         self.tree.time_sec(),
                         active,
+                        AtlasLayout::new(0, 0, 0),
                     ),
                 }
             }
@@ -621,7 +663,7 @@ mod tests {
         demo.set_viewport(1400.0, 800.0);
         assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(0));
 
-        let submit = demo.build_submit_v1();
+        let submit = demo.build_submit_v2();
         assert_eq!(submit.push.viewport, [1400.0, 800.0]);
         assert_eq!(
             demo.static_ring.current_slice()[BASE_ROOT.0 as usize].diag,
@@ -701,7 +743,7 @@ mod tests {
         demo.set_viewport(1400.0, 800.0);
         assert_eq!(demo.step_gated(0.016, u64::MAX), Ok(1));
 
-        let submit = demo.build_submit_v1();
+        let submit = demo.build_submit_v2();
         assert_eq!(submit.push.viewport, [1400.0, 800.0]);
         let expected_fit = 1400.0f32 / 960.0f32;
         assert_eq!(
