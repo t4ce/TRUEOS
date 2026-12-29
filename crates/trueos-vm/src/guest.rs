@@ -36,8 +36,6 @@ pub extern "C" fn trueos_vm_guest_run() {
         // minishell. Preserve remains an explicit lifecycle operation.
         crate::vmcall::shutdown(b"blueprint invocation complete");
     }
-
-    crate::demo::start();
 }
 
 #[unsafe(no_mangle)]
@@ -78,7 +76,7 @@ unsafe extern "C" {
     /// the hull and returns `true` when the hull should preserve/stop afterwards.
     fn trueos_hv_guest_blueprint_run() -> bool;
     /// Defined in `src/hv/guest_run.rs`; reports whether a staged blueprint launch
-    /// is pending so the guest can avoid falling through into the demo path.
+    /// is pending so the guest knows whether to invoke the Blueprint runner before idling.
     fn trueos_hv_guest_blueprint_launch_active() -> bool;
     /// Defined in `src/hv/guest_run.rs`; starts the lightweight VM/container
     /// control shell over the attached matrix console.
@@ -97,8 +95,6 @@ pub struct HullImageLayout {
     pub vmcall_bss_end: u64,
     pub vpanic_bss_start: u64,
     pub vpanic_bss_end: u64,
-    pub demo_bss_start: u64,
-    pub demo_bss_end: u64,
     pub bss_start: u64,
     pub bss_end: u64,
 }
@@ -113,7 +109,6 @@ pub fn hull_image_layout() -> HullImageLayout {
 
     let (vmcall_bss_start, vmcall_bss_end) = crate::vmcall::hull_bss_anchor_range();
     let (vpanic_bss_start, vpanic_bss_end) = crate::vpanic::hull_bss_anchor_range();
-    let (demo_bss_start, demo_bss_end) = crate::demo::hull_bss_anchor_range();
     let bss_start = image_bss_start as *const () as u64;
     let bss_end = image_bss_end as *const () as u64;
 
@@ -128,8 +123,6 @@ pub fn hull_image_layout() -> HullImageLayout {
         vmcall_bss_end,
         vpanic_bss_start,
         vpanic_bss_end,
-        demo_bss_start,
-        demo_bss_end,
         bss_start,
         bss_end,
     }

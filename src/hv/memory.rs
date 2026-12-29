@@ -1464,14 +1464,12 @@ pub fn build_guest_cr3_for_vm_with_mode(
                     layout.bss_end
                 ));
                 hvlogf(format_args!(
-                    "hv: vm{} reporting: hull bss anchors vmcall=[0x{:016X}..0x{:016X}) vpanic=[0x{:016X}..0x{:016X}) demo=[0x{:016X}..0x{:016X})",
+                    "hv: vm{} reporting: hull bss anchors vmcall=[0x{:016X}..0x{:016X}) vpanic=[0x{:016X}..0x{:016X})",
                     current_vm_id_for_log(),
                     layout.vmcall_bss_start,
                     layout.vmcall_bss_end,
                     layout.vpanic_bss_start,
-                    layout.vpanic_bss_end,
-                    layout.demo_bss_start,
-                    layout.demo_bss_end
+                    layout.vpanic_bss_end
                 ));
                 let (_, end) = crate::hv::guest::hull_image_bounds();
                 let start = kernel_image_start_va().ok_or("guest kernel image base")?;
@@ -2383,9 +2381,6 @@ fn classify_hull_guest_va(guest_va: u64) -> Option<&'static str> {
     }
     if guest_va >= layout.vpanic_bss_start && guest_va < layout.vpanic_bss_end {
         return Some("hull-bss-vpanic");
-    }
-    if guest_va >= layout.demo_bss_start && guest_va < layout.demo_bss_end {
-        return Some("hull-bss-demo");
     }
     if guest_va >= layout.bss_start && guest_va < layout.bss_end {
         return Some("hull-bss");

@@ -86,9 +86,6 @@ fn main() {
             return;
         };
         for (needle, message) in FORBIDDEN_PATTERNS {
-            if path.ends_with("src/vfetch_job.rs") && needle.contains("v::vfetch") {
-                continue;
-            }
             if contents.contains(needle) {
                 violations.push(format!(
                     "{}: found forbidden pattern `{}`. {}",
