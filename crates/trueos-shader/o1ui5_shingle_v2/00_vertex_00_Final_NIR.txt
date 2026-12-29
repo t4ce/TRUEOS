@@ -1,5 +1,5 @@
 shader: MESA_SHADER_VERTEX
-source_blake3: {0x7ee5aaf3, 0xc529d3d2, 0x5b2c4321, 0x87b2b333, 0xb43c021b, 0x44c21a1b, 0x8bb496f9, 0x1f5e07f7}
+source_blake3: {0xd7a2b864, 0xe0d0c316, 0x08a8d261, 0xd4e07756, 0xf7181763, 0xdefd003a, 0x0a680236, 0x931dce56}
 num_ssbos: 2
 outputs_written: 0,32-35
 system_values_read: 0x00000000'00000000'00000000'00005000
