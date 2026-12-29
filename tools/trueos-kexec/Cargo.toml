@@ -1,0 +1,13 @@
+[package]
+name = "trueos-kexec"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Manual Ubuntu x86-64 kexec handoff into a TRUEOS kernel ELF"
+
+[workspace]
+
+[profile.release]
+lto = "thin"
+strip = true
+

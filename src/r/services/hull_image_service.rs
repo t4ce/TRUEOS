@@ -14,7 +14,9 @@ use super::hull_image_policy::{self as policy, ERR_INVALID, ERR_TOO_LARGE, MAX_E
 use crate::r::cabi_codes::FS_ERR_PERMISSION_DENIED;
 use crate::r::fs::request_broker as fs;
 use crate::r::net::wall::Caller;
-use crate::ui4::blueprint_ui4::hull_image_api as ui;
+use crate::ui4::blueprint_ui4::{
+    blueprint_image_source_info, copy_blueprint_image_source, hull_image_api as ui,
+};
 
 const ERR_NOT_FOUND: i32 = -3;
 const ERR_FAILED: i32 = -6;
@@ -65,6 +67,7 @@ struct Operation {
     requested_extent: (u32, u32),
     reserved_bytes: usize,
     info: ImageInfo,
+    pixels: Option<Vec<u8>>,
 }
 struct Window {
     owner: u32,
@@ -207,12 +210,23 @@ fn request_inner(
     let Caller::Blueprint { generation: run, .. } = caller else {
         return Err(FS_ERR_PERMISSION_DENIED);
     };
-    let url = policy::canonical_url(url)?;
-    crate::r::net::https::authorize_url_for_caller(&url, caller)
-        .map_err(|_| FS_ERR_PERMISSION_DENIED)?;
+    let kernel_source = url.starts_with("kernel:");
+    let url = if kernel_source {
+        blueprint_image_source_info(url).map_err(|_| ERR_INVALID)?;
+        String::from(url)
+    } else {
+        let url = policy::canonical_url(url)?;
+        crate::r::net::https::authorize_url_for_caller(&url, caller)
+            .map_err(|_| FS_ERR_PERMISSION_DENIED)?;
+        url
+    };
     let (width, height, reserved_bytes) = policy::target_extent(width, height)?;
     // Local project assets change at stable URLs on every Save.
-    let cache = if url.starts_with("http://127.0.0.1:") { None } else { cache_scope(cache_root, page_host, &url)? };
+    let cache = if kernel_source || url.starts_with("http://127.0.0.1:") {
+        None
+    } else {
+        cache_scope(cache_root, page_host, &url)?
+    };
     ensure_workers()?;
     let mut registry = REGISTRY.lock();
     if let Some(current) = registry
@@ -292,6 +306,7 @@ fn request_inner(
             error: 0,
             reserved: 0,
         },
+        pixels: None,
     });
     registry.queue.push_back(Job {
         life,
@@ -321,6 +336,32 @@ pub(crate) fn status(owner: u32, window: u32, id: u32) -> Result<ImageInfo, i32>
         return Err(ERR_NOT_FOUND);
     }
     Ok(op.info)
+}
+
+/// Copy one published, decoded RGBA8 image for an owner that still owns the
+/// exact UI4 window incarnation. The sprite remains the lifetime authority.
+pub(crate) fn copy_pixels(owner: u32, window: u32, sprite_id: u32) -> Result<Vec<u8>, i32> {
+    let incarnation = ui::authenticate_window(owner, window)?;
+    let registry = REGISTRY.try_lock().ok_or(ERR_BUSY)?;
+    let op = registry
+        .operations
+        .iter()
+        .find(|op| {
+            op.life.owner == owner
+                && op.life.window == window
+                && op.life.incarnation == incarnation
+                && op.info.sprite_id == sprite_id
+        })
+        .ok_or(ERR_NOT_FOUND)?;
+    if !op.life.live() || op.info.state != 1 {
+        return Err(ERR_BUSY);
+    }
+    let pixels = op.pixels.as_ref().ok_or(ERR_BUSY)?;
+    let mut bytes = Vec::with_capacity(8 + pixels.len());
+    bytes.extend_from_slice(&op.info.width.to_le_bytes());
+    bytes.extend_from_slice(&op.info.height.to_le_bytes());
+    bytes.extend_from_slice(pixels);
+    Ok(bytes)
 }
 
 pub(crate) fn release(owner: u32, window: u32, id: u32) -> i32 {
@@ -464,6 +505,11 @@ async fn fetch_encoded(job: &Job, url: &str, stage: &str) -> Result<Vec<u8>, i32
 }
 
 async fn process(job: &Job) -> Result<(), i32> {
+    if job.url.starts_with("kernel:") {
+        let permit = decode_permit(&job.life).await?;
+        let (width, height, pixels) = kernel_source(job).await?;
+        return publish_decoded(job, width, height, pixels, None, permit).await;
+    }
     let (encoded, svg_cache_key) = encoded_source(job).await?;
     if !job.life.live() {
         return Err(ERR_NOT_FOUND);
@@ -477,20 +523,75 @@ async fn process(job: &Job) -> Result<(), i32> {
             format_args!("encoded_bytes={}", encoded.len()),
         )
     })?;
+    let (width, height) = (decoded.info.width, decoded.info.height);
+    let pixels = decoded.rgba;
+    publish_decoded(
+        job,
+        width,
+        height,
+        pixels,
+        svg_cache_key.map(|key| (encoded, key)),
+        permit,
+    )
+    .await
+}
+
+async fn kernel_source(job: &Job) -> Result<(u32, u32, Vec<u8>), i32> {
+    let info = blueprint_image_source_info(&job.url).map_err(|_| ERR_NOT_FOUND)?;
+    let byte_len = info.byte_len as usize;
+    let mut source = Vec::new();
+    source.try_reserve_exact(byte_len).map_err(|_| ERR_FAILED)?;
+    let mut chunk = [0u8; 16 * 1024];
+    while source.len() < byte_len {
+        let copied = copy_blueprint_image_source(&job.url, source.len(), &mut chunk)
+            .map_err(|_| ERR_FAILED)?;
+        if copied == 0 || copied > byte_len - source.len() {
+            return Err(ERR_FAILED);
+        }
+        source.extend_from_slice(&chunk[..copied]);
+    }
+    if info.format == 2 {
+        let expected = (info.width as usize)
+            .checked_mul(info.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(ERR_INVALID)?;
+        if source.len() != expected {
+            return Err(ERR_INVALID);
+        }
+        return Ok((info.width, info.height, source));
+    }
+    let decoded = super::media_service::decode_ui4_bounded(&source).map_err(|code| {
+        asset_failure(
+            job,
+            "decode-kernel",
+            code,
+            format_args!("source={}", job.url),
+        )
+    })?;
+    Ok((decoded.info.width, decoded.info.height, decoded.rgba))
+}
+
+async fn publish_decoded(
+    job: &Job,
+    source_width: u32,
+    source_height: u32,
+    source_pixels: Vec<u8>,
+    persistence: Option<(Vec<u8>, String)>,
+    permit: DecodePermit,
+) -> Result<(), i32> {
     let (width, height) = policy::contained_extent(
-        decoded.info.width,
-        decoded.info.height,
+        source_width,
+        source_height,
         job.width,
         job.height,
     )?;
     let pixels = resize(
-        &decoded.rgba,
-        decoded.info.width,
-        decoded.info.height,
+        &source_pixels,
+        source_width,
+        source_height,
         width,
         height,
     )?;
-    drop(decoded);
     drop(permit);
     if !job.life.live() {
         return Err(ERR_NOT_FOUND);
@@ -519,7 +620,7 @@ async fn process(job: &Job) -> Result<(), i32> {
     let mut prepared = prepared.ok_or_else(|| {
         asset_failure(job, "prepare-upload", ERR_BUSY, "RGBA preparation stayed busy")
     })?;
-    drop(pixels);
+    let mut pixels = Some(pixels);
     let mut published = false;
     // A busy GPU/upload preserves prepared pixels. Retry off the caller's
     // thread and revalidate cancellation before each attempted installation.
@@ -547,6 +648,7 @@ async fn process(job: &Job) -> Result<(), i32> {
                     op.info.width = width;
                     op.info.height = height;
                     op.info.error = 0;
+                    op.pixels = pixels.take();
                     Ok(())
                 }
                 Err(error) => Err(error),
@@ -578,7 +680,7 @@ async fn process(job: &Job) -> Result<(), i32> {
     }
     // Only complete PNGs that passed the real decoder and reached publication
     // enter this cache. Persistence never gates GPU publication or page layout.
-    if let (Some(cache), Some(key)) = (&job.cache, svg_cache_key) {
+    if let (Some(cache), Some((encoded, key))) = (&job.cache, persistence) {
         if job.life.live() {
             if let Err(error) =
                 super::hull_svg_cache::write(cache.disk, &cache.svg_database, &key, &encoded).await
