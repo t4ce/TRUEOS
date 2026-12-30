@@ -55,19 +55,9 @@ fn probe() -> Result<String, String> {
 async fn fetch(args: &Value) -> Result<String, String> {
     let url = required_string(args, "url", MAX_URL_LEN)?;
     let timeout_ms = bounded_u64(args, "timeout_ms", DEFAULT_TIMEOUT_MS, 1, MAX_TIMEOUT_MS)?;
-    let max_bytes = bounded_u64(
-        args,
-        "max_bytes",
-        DEFAULT_FETCH_BYTES,
-        1,
-        MAX_FETCH_BYTES,
-    )?;
-    let response = https::get_bytes_response_shared(
-        &url,
-        timeout_ms as u32,
-        max_bytes as usize,
-    )
-    .await?;
+    let max_bytes = bounded_u64(args, "max_bytes", DEFAULT_FETCH_BYTES, 1, MAX_FETCH_BYTES)?;
+    let response =
+        https::get_bytes_response_shared(&url, timeout_ms as u32, max_bytes as usize).await?;
     let (encoding, body) = encoded_body(&response.body);
     Ok(json!({
         "url": url,
@@ -92,13 +82,7 @@ async fn post_json(args: &Value) -> Result<String, String> {
     }
     let bearer = optional_string(args, "bearer", MAX_URL_LEN)?;
     let timeout_ms = bounded_u64(args, "timeout_ms", DEFAULT_TIMEOUT_MS, 1, MAX_TIMEOUT_MS)?;
-    let max_bytes = bounded_u64(
-        args,
-        "max_bytes",
-        DEFAULT_POST_BYTES,
-        1,
-        MAX_POST_BYTES,
-    )?;
+    let max_bytes = bounded_u64(args, "max_bytes", DEFAULT_POST_BYTES, 1, MAX_POST_BYTES)?;
 
     let mut client = POST_CLIENT
         .lock()
@@ -148,12 +132,8 @@ async fn download(args: &Value) -> Result<String, String> {
         1,
         MAX_DOWNLOAD_BYTES,
     )?;
-    let response = https::get_bytes_response_shared(
-        &url,
-        timeout_ms as u32,
-        max_bytes as usize,
-    )
-    .await?;
+    let response =
+        https::get_bytes_response_shared(&url, timeout_ms as u32, max_bytes as usize).await?;
     let disk = trueosfs::primary_root_handle()
         .ok_or_else(|| String::from("TRUEOSFS primary root is unavailable"))?;
     let existing = authorized::node_info(Actor::Host, disk, &path)
@@ -219,11 +199,7 @@ fn required_string(args: &Value, name: &str, max_len: usize) -> Result<String, S
     Ok(String::from(value))
 }
 
-fn optional_string(
-    args: &Value,
-    name: &str,
-    max_len: usize,
-) -> Result<Option<String>, String> {
+fn optional_string(args: &Value, name: &str, max_len: usize) -> Result<Option<String>, String> {
     let Some(value) = args.get(name) else {
         return Ok(None);
     };
@@ -236,13 +212,7 @@ fn optional_string(
     Ok(Some(String::from(value)))
 }
 
-fn bounded_u64(
-    args: &Value,
-    name: &str,
-    default: u64,
-    min: u64,
-    max: u64,
-) -> Result<u64, String> {
+fn bounded_u64(args: &Value, name: &str, default: u64, min: u64, max: u64) -> Result<u64, String> {
     let value = match args.get(name) {
         Some(value) => value
             .as_u64()

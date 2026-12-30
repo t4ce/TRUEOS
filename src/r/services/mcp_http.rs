@@ -26,7 +26,6 @@ const LISTENER_RETRY_MS: u64 = 250;
 /// One validated MCP `tools/call` request delivered to a service handler.
 #[derive(Clone, Debug)]
 pub struct ToolCall {
-    pub id: Value,
     pub name: String,
     pub arguments: Value,
 }
@@ -84,10 +83,7 @@ pub async fn serve<F, Fut>(
     loop {
         let now = Instant::now();
         if listener.is_none() && now >= listener_retry {
-            if vnet
-                .submit(api::Command::OpenTcpListen { port })
-                .is_err()
-            {
+            if vnet.submit(api::Command::OpenTcpListen { port }).is_err() {
                 crate::log_warn!(target: "mcp";
                     "mcp_http: listen submit rejected service={} port={}\n",
                     server_name,
@@ -162,9 +158,9 @@ pub async fn serve<F, Fut>(
                     sessions.remove(idx);
                     let reply = match parsed {
                         HttpParse::Incomplete => unreachable!(),
-                        HttpParse::BadRequest(reason) => rpc_http_error(-32600, reason),
+                        HttpParse::BadRequest(reason) => rpc_http_error_status(400, -32600, reason),
                         HttpParse::TooLarge => {
-                            rpc_http_error(-32600, "request exceeds MCP service limit")
+                            rpc_http_error_status(413, -32600, "request exceeds MCP service limit")
                         }
                         HttpParse::Request(request) => {
                             dispatch_http_request(
@@ -228,7 +224,8 @@ fn send_http_reply(vnet: &VNet, handle: api::NetHandle, reply: HttpReply) -> Res
         reply.body.len(),
         reply.body
     );
-    vnet.send_tcp_all(handle, response.as_bytes()).map_err(|_| ())
+    vnet.send_tcp_all(handle, response.as_bytes())
+        .map_err(|_| ())
 }
 
 #[derive(Debug)]
@@ -393,9 +390,7 @@ where
     }
     // Native loopback clients omit Origin. Reject browser-originated traffic
     // to prevent DNS rebinding from reaching kernel authority.
-    if request.headers.origin_present
-        || request.headers.host.as_deref() != Some(local_host)
-    {
+    if request.headers.origin_present || request.headers.host.as_deref() != Some(local_host) {
         return HttpReply::empty(403);
     }
     if request.method != "POST" {
@@ -489,7 +484,6 @@ where
             };
             let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
             let reply = handler(ToolCall {
-                id: id.clone(),
                 name: String::from(name),
                 arguments,
             })
@@ -508,6 +502,12 @@ where
 
 fn rpc_http_error(code: i32, message: &str) -> HttpReply {
     rpc_error(Value::Null, code, message)
+}
+
+fn rpc_http_error_status(status: u16, code: i32, message: &str) -> HttpReply {
+    let mut reply = rpc_error(Value::Null, code, message);
+    reply.status = status;
+    reply
 }
 
 fn rpc_result(id: Value, result: Value) -> HttpReply {
@@ -552,6 +552,27 @@ fn tool_result(id: Value, text: String, is_error: bool) -> HttpReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::future::{Future, ready};
+    use core::pin::pin;
+    use core::task::{Context, Poll, Wake, Waker};
+    use std::sync::Arc;
+
+    struct TestWake;
+
+    impl Wake for TestWake {
+        fn wake(self: Arc<Self>) {}
+    }
+
+    fn block_on<F: Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(TestWake));
+        let mut context = Context::from_waker(&waker);
+        let mut future = pin!(future);
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+        }
+    }
 
     fn parse_post(host: &str, body: &str) -> HttpParse {
         let raw = alloc::format!(
@@ -563,7 +584,8 @@ mod tests {
 
     #[test]
     fn post_body_waits_for_complete_content_length() {
-        let mut raw = b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:42130\r\nContent-Length: 16\r\n\r\n".to_vec();
+        let mut raw =
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:42130\r\nContent-Length: 16\r\n\r\n".to_vec();
         assert!(matches!(parse_http_request(&raw), HttpParse::Incomplete));
         raw.extend_from_slice(br#"{"jsonrpc":"2.0"}"#);
         assert!(matches!(parse_http_request(&raw), HttpParse::Request(_)));
@@ -571,7 +593,8 @@ mod tests {
 
     #[test]
     fn oversized_declared_body_is_rejected_before_receive_completes() {
-        let raw = b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:42130\r\nContent-Length: 99999999\r\n\r\n";
+        let raw =
+            b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:42130\r\nContent-Length: 99999999\r\n\r\n";
         assert!(matches!(parse_http_request(raw), HttpParse::TooLarge));
     }
 
@@ -582,5 +605,79 @@ mod tests {
             panic!("expected request");
         };
         assert_eq!(request.body, br#"{"jsonrpc":"2.0"}"#);
+    }
+
+    #[test]
+    fn initialize_and_discovery_return_valid_jsonrpc_ids() {
+        let tools = r#"[{"name":"probe","inputSchema":{"type":"object"}}]"#;
+        let mut handler = |call: ToolCall| ready(ToolReply::Ok(call.name));
+
+        let initialized = block_on(dispatch_jsonrpc(
+            br#"{"jsonrpc":"2.0","id":"init-1","method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+            "test-mcp",
+            "0.1.0",
+            tools,
+            &mut handler,
+        ));
+        assert_eq!(initialized.status, 200);
+        let initialized: Value = serde_json::from_str(&initialized.body).unwrap();
+        assert_eq!(initialized["id"], "init-1");
+        assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(initialized["result"]["serverInfo"]["name"], "test-mcp");
+
+        let listed = block_on(dispatch_jsonrpc(
+            br#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "test-mcp",
+            "0.1.0",
+            tools,
+            &mut handler,
+        ));
+        let listed: Value = serde_json::from_str(&listed.body).unwrap();
+        assert_eq!(listed["id"], 2);
+        assert_eq!(listed["result"]["tools"][0]["name"], "probe");
+    }
+
+    #[test]
+    fn tool_calls_keep_the_request_id_and_surface_tool_errors() {
+        let mut ok_handler = |_call: ToolCall| ready(ToolReply::Ok(String::from("{\"ok\":true}")));
+        let called = block_on(dispatch_jsonrpc(
+            br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"probe","arguments":{}}}"#,
+            "test-mcp",
+            "0.1.0",
+            "[]",
+            &mut ok_handler,
+        ));
+        let called: Value = serde_json::from_str(&called.body).unwrap();
+        assert_eq!(called["id"], 7);
+        assert_eq!(called["result"]["isError"], false);
+        assert_eq!(called["result"]["content"][0]["text"], "{\"ok\":true}");
+
+        let mut error_handler =
+            |_call: ToolCall| ready(ToolReply::Error(String::from("bad argument")));
+        let failed = block_on(dispatch_jsonrpc(
+            br#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"write_file","arguments":{}}}"#,
+            "test-mcp",
+            "0.1.0",
+            "[]",
+            &mut error_handler,
+        ));
+        let failed: Value = serde_json::from_str(&failed.body).unwrap();
+        assert_eq!(failed["id"], 8);
+        assert_eq!(failed["result"]["isError"], true);
+        assert_eq!(failed["result"]["content"][0]["text"], "bad argument");
+    }
+
+    #[test]
+    fn notifications_are_accepted_without_a_body() {
+        let mut handler = |_call: ToolCall| ready(ToolReply::Ok(String::new()));
+        let reply = block_on(dispatch_jsonrpc(
+            br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "test-mcp",
+            "0.1.0",
+            "[]",
+            &mut handler,
+        ));
+        assert_eq!(reply.status, 202);
+        assert!(reply.body.is_empty());
     }
 }

@@ -129,13 +129,7 @@ async fn stat(args: &Value) -> Result<String, String> {
 async fn read_file(args: &Value) -> Result<String, String> {
     let path = required_non_root_path(args)?;
     let offset = optional_u64(args, "offset", 0)?;
-    let length = bounded_usize(
-        args,
-        "length",
-        DEFAULT_READ_BYTES,
-        1,
-        MAX_READ_BYTES,
-    )?;
+    let length = bounded_usize(args, "length", DEFAULT_READ_BYTES, 1, MAX_READ_BYTES)?;
     let disk = root()?;
     let info = authorized::node_info(Actor::Host, disk, &path)
         .await
@@ -204,15 +198,7 @@ async fn write_file(args: &Value) -> Result<String, String> {
         return Err(String::from("file already exists"));
     }
     if !matches!(
-        authorized::write(
-            Actor::Host,
-            disk,
-            &path,
-            &bytes,
-            content_type,
-            false,
-        )
-        .await,
+        authorized::write(Actor::Host, disk, &path, &bytes, content_type, false).await,
         Ok(true)
     ) {
         return Err(String::from("TRUEOSFS did not commit the file"));
