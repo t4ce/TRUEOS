@@ -444,6 +444,33 @@ fn lico_mcp_account(
     }).flatten()
 }
 
+pub(crate) fn codex_mcp_account(actor: crate::r::fs::trueosfs::authorized::Actor) -> Option<AccountId> {
+    let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
+    with_principal_at(vm, epoch, |subject| {
+        matches!(subject.container.app().as_str(), "codex" | "codex-check" | "codex-cli")
+            .then_some(subject.account)
+            .flatten()
+    })
+    .flatten()
+}
+
+fn hull_mcp_instance(actor: crate::r::fs::trueosfs::authorized::Actor) -> Option<(u8, AccountId)> {
+    let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
+    with_principal_at(vm, epoch, |subject| {
+        (subject.container.app().as_str() == "hull")
+            .then_some(subject.account)
+            .flatten()
+    })
+    .flatten()
+    .map(|account| (vm as u8, account))
+}
+
+pub(crate) fn hull_mcp_instance_account(vm_id: u8) -> Option<AccountId> {
+    let epoch = principal_epoch(vm_id)?;
+    let actor = crate::r::fs::trueosfs::authorized::Actor::Vm(vm_id, epoch);
+    hull_mcp_instance(actor).map(|(_, account)| account)
+}
+
 fn callex_control_account(
     actor: crate::r::fs::trueosfs::authorized::Actor,
     archive: &str,
@@ -459,6 +486,10 @@ fn callex_control_account(
 }
 
 pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Actor, local: core::net::SocketAddr) -> Result<(), ()> {
+    if let Some(vm) = crate::allports::hull_mcp_port_vm(local.port()) {
+        if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }
+        return hull_mcp_instance(actor).filter(|(owner, _)| *owner == vm).map(|_| ()).ok_or(());
+    }
     if !matches!(local.port(), CODEX_SQLITE_PORT | LICO_MCP_TCP_PORT | CALLEX_CONTROL_TCP_PORT) { return Ok(()); }
     if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }
     if local.port() == CALLEX_CONTROL_TCP_PORT {
@@ -473,6 +504,13 @@ pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Ac
 
 /// Called before connection establishment and before each oriented transfer.
 pub(crate) fn authorize_tcp_connect(client: crate::r::fs::trueosfs::authorized::Actor, server: crate::r::fs::trueosfs::authorized::Actor, port: u16) -> Result<(), ()> {
+    if let Some(vm) = crate::allports::hull_mcp_port_vm(port) {
+        let account = codex_mcp_account(client).ok_or(())?;
+        return hull_mcp_instance(server)
+            .filter(|(owner, server_account)| *owner == vm && *server_account == account)
+            .map(|_| ())
+            .ok_or(());
+    }
     if port == CALLEX_CONTROL_TCP_PORT {
         let account = callex_control_account(client, "codex.bp").ok_or(())?;
         return (callex_control_account(server, "callex.bp") == Some(account)).then_some(()).ok_or(());

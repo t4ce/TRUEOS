@@ -3653,6 +3653,25 @@ pub fn stage_blueprint_launch(
     if crate::access_key_db::lico_mcp_available(&state.archive, &app_fs_root, state.access_account) {
         process_context.vars.insert(AllocString::from("TRUEOS_LICO_MCP_ACL"), AllocString::from("1"));
     }
+    if state.archive.strip_suffix(".bp").unwrap_or(state.archive.as_str()) == "hull"
+        && let Some(port) = crate::allports::hull_mcp_tcp_port(vm_id)
+    {
+        process_context.vars.insert(
+            AllocString::from("TRUEOS_HULL_MCP_PORT"),
+            alloc::format!("{port}").into(),
+        );
+        process_context.vars.insert(
+            AllocString::from("TRUEOS_HULL_MCP_SLOT"),
+            crate::hv::matrix::receipt_for_vm(vm_id)
+                .map(|receipt| receipt.slot)
+                .unwrap_or_else(|| alloc::format!("hull{vm_id}"))
+                .into(),
+        );
+        process_context.vars.insert(
+            AllocString::from("TRUEOS_HULL_MCP_VM"),
+            alloc::format!("{vm_id}").into(),
+        );
+    }
     if codex_sqlite_service {
         process_context.vars.insert(AllocString::from("TRUEOS_CODEX_SQLITE_STORAGE"),
             AllocString::from(crate::access_key_db::CODEX_SQLITE_STORAGE));

@@ -57,11 +57,27 @@ pub mod services {
     pub const LICO_MCP_TCP_PORT: u16 = 42_127;
     /// Loopback MCP control endpoint for HyperVMCP.
     pub const HYPERV_MCP_TCP_PORT: u16 = 42_129;
+    /// Per-instance Hull browser endpoints occupy one loopback port per VM ID.
+    pub const HULL_MCP_TCP_PORT_BASE: u16 = 43_000;
+    pub const HULL_MCP_TCP_PORT_COUNT: u16 = 64;
     /// Loopback MCP endpoint for kernel-side HTTP network operations.
     pub const NETWORK_MCP_TCP_PORT: u16 = 42_130;
     /// Loopback MCP endpoint for direct TRUEOSFS operations.
     pub const FILESYSTEM_MCP_TCP_PORT: u16 = 42_131;
     pub const GAMESERVER_TACTICS_TCP_PORT: u16 = 1337;
+}
+
+pub fn hull_mcp_tcp_port(vm_id: u8) -> Option<u16> {
+    if vm_id as u16 >= services::HULL_MCP_TCP_PORT_COUNT {
+        None
+    } else {
+        Some(services::HULL_MCP_TCP_PORT_BASE + vm_id as u16)
+    }
+}
+
+pub fn hull_mcp_port_vm(port: u16) -> Option<u8> {
+    let offset = port.checked_sub(services::HULL_MCP_TCP_PORT_BASE)?;
+    (offset < services::HULL_MCP_TCP_PORT_COUNT).then_some(offset as u8)
 }
 
 pub mod mail {

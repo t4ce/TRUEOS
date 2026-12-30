@@ -57,6 +57,7 @@ pub(crate) fn is_virtual_read(path: &str) -> bool {
         || path.starts_with("vFile:microfont-mask/")
         || path.starts_with("vFile:hull-image/")
         || path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX)
+        || path.starts_with(crate::r::services::hull_mcp_registry::VFILE_PREFIX)
         || path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX)
         || crate::r::services::ide_workspace_service::is_read(path)
         || path == trueos_ide::store_protocol::REPLY
@@ -602,6 +603,33 @@ fn start_codex_input_read(owner: u32, path: &str) -> i32 {
     })
 }
 
+fn start_hull_mcp_read(owner: u32, path: &str) -> i32 {
+    crate::allocators::with_host_alloc_domain_strong(|| {
+        let id = start_completed_read_inner(owner, Vec::new());
+        if id < 0 {
+            return id;
+        }
+        let result = crate::r::services::hull_mcp_registry::read_for_owner(owner, path);
+        let mut operations = lock_operations();
+        let Some(operation) = operations
+            .get_mut(&(id as u32))
+            .filter(|operation| operation.owner == owner)
+        else {
+            return FS_ERR_NOT_FOUND;
+        };
+        match result {
+            Ok(bytes) => {
+                operation.state = OperationState::Read(bytes);
+                id
+            }
+            Err(error) => {
+                operations.remove(&(id as u32));
+                error
+            }
+        }
+    })
+}
+
 fn start_vmic_read(owner: u32, path: &str) -> i32 {
     crate::allocators::with_host_alloc_domain_strong(|| {
         let result = crate::r::services::audio_http::voice::read_vmic_for_owner(owner, path);
@@ -659,6 +687,9 @@ pub(crate) fn start_read(owner: u32, path: String) -> i32 {
     }
     if path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX) {
         return start_codex_input_read(owner, &path);
+    }
+    if path.starts_with(crate::r::services::hull_mcp_registry::VFILE_PREFIX) {
+        return start_hull_mcp_read(owner, &path);
     }
     if path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX) {
         return start_vmic_read(owner, &path);
