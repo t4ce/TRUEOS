@@ -296,7 +296,7 @@ version = "0.1.0"
 edition = "2024"
 [workspace]
 [dependencies]
-infer = {{ path = {json.dumps(str(ROOT / "vendor/infer"))}, default-features = false, features = ["alloc"] }}
+infer = {{ path = {json.dumps(str(ROOT.parent / "TRUEOS-V/vendor/infer"))}, default-features = false, features = ["alloc"] }}
 sha2 = {{ version = "=0.10.9", default-features = false }}
 ''')
         env = dict(os.environ)

@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+INFER_ROOT = ROOT.parent / 'TRUEOS-V/vendor/infer'
 
 def item(source, signature):
     start = source.index(signature)
@@ -76,7 +77,7 @@ mod r { pub mod tar { pub struct Entry { pub name: String, pub bytes: Vec<u8>, p
     with tempfile.TemporaryDirectory(prefix='trueos-inference-') as tmp:
         tmp = Path(tmp)
         lib = tmp / 'libinfer.rlib'
-        subprocess.run(['rustc', '--edition=2021', '--crate-name', 'infer', '--crate-type=rlib', str(ROOT / 'vendor/infer/src/lib.rs'), '-o', str(lib)], check=True)
+        subprocess.run(['rustc', '--edition=2021', '--crate-name', 'infer', '--crate-type=rlib', str(INFER_ROOT / 'src/lib.rs'), '-o', str(lib)], check=True)
         source = tmp / 'tests.rs'
         source.write_text(harness)
         subprocess.run(['rustc', '--edition=2024', '--test', str(source), '--extern', f'infer={lib}', '-o', str(tmp / 'tests')], check=True)

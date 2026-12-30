@@ -903,7 +903,7 @@ mod workers { pub fn has_background_worker_slot() -> bool { false } }
         }
         for name, data in webp_fixtures.items():
             (source / ("webp-"+name+".bin")).write_bytes(base64.b64decode(data))
-        (source / "sample.jpg").write_bytes((ROOT / "vendor/infer/testdata/sample.jpg").read_bytes())
+        (source / "sample.jpg").write_bytes((ROOT.parent / "TRUEOS-V/vendor/infer/testdata/sample.jpg").read_bytes())
         (project / "Cargo.toml").write_text(f'''[package]
 name = "hull-image-host-tests"
 version = "0.1.0"

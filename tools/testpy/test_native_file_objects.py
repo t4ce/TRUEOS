@@ -52,7 +52,7 @@ trueos-fs={{path={json.dumps(str(ROOT/'crates/trueos-fs'))}}}
 trueos-math={{path={json.dumps(str(ROOT/'crates/trueos-math'))},features=["alloc"]}}
 spin="0.10"
 sha2={{version="=0.10.9",default-features=false}}
-infer={{path={json.dumps(str(ROOT/'vendor/infer'))},default-features=false}}
+infer={{path={json.dumps(str(ROOT.parent/'TRUEOS-V/vendor/infer'))},default-features=false}}
 trueos-crypto={{path={json.dumps(str(ROOT/'crates/trueos-crypto'))}}}
 ''')
         command=['cargo','+'+toolchain,'test','--offline','--manifest-path',str(path/'Cargo.toml'),'--target','x86_64-unknown-linux-gnu','--target-dir','/tmp/trueos-native-file-object-tests','--','--test-threads=1']

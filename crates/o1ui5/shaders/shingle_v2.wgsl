@@ -23,7 +23,7 @@ struct Shingle {
     atlas_page: u32,
     rotation_sin: f32,
     rotation_cos: f32,
-    _reserved2: u32,
+    rotation_flags: u32,
 };
 
 struct FramePushV2 {
@@ -64,9 +64,13 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     while (pid != NO_PARENT && pid < frame.shingle_count && hops < MAX_PARENT_DEPTH) {
         let pr = shingles[pid];
         let scaled = p.xy * pr.scale;
-        let rotated = vec2<f32>(
-            scaled.x * pr.rotation_cos - scaled.y * pr.rotation_sin,
-            scaled.x * pr.rotation_sin + scaled.y * pr.rotation_cos,
+        let rotated = select(
+            scaled,
+            vec2<f32>(
+                scaled.x * pr.rotation_cos - scaled.y * pr.rotation_sin,
+                scaled.x * pr.rotation_sin + scaled.y * pr.rotation_cos,
+            ),
+            pr.rotation_flags != 0u,
         );
         p = vec3<f32>(rotated, p.z) + pr.origin;
         pid = pr.parent;

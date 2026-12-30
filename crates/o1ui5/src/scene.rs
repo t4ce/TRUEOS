@@ -67,7 +67,8 @@ const _: () = assert!(core::mem::size_of::<Shingle>() == 64);
 const _: () = assert!(core::mem::align_of::<Shingle>() == 64);
 
 impl Shingle {
-    const IDENTITY_ROTATION: [u32; 3] = [0, 0, 1.0f32.to_bits()];
+    const IDENTITY_ROTATION: [u32; 3] = [0; 3];
+    const ROTATION_ENABLED: u32 = 1;
 
     /// Zero-area degenerate shingle dropped in 1 cycle by hardware clipping.
     pub const HIDDEN: Self = Self {
@@ -133,11 +134,17 @@ impl Shingle {
         let mut group = Self::group(x, y, z, sx, sy, parent);
         group._reserved[0] = sin.to_bits();
         group._reserved[1] = cos.to_bits();
+        group._reserved[2] = Self::ROTATION_ENABLED;
         group
     }
 
     #[inline(always)]
     pub fn rotation_sin_cos(&self) -> (f32, f32) {
+        // Reserved-zero shingles predate group rotation and must retain the
+        // identity transform across a kernel update.
+        if self._reserved[2] != Self::ROTATION_ENABLED {
+            return (0.0, 1.0);
+        }
         (
             f32::from_bits(self._reserved[0]),
             f32::from_bits(self._reserved[1]),
@@ -678,6 +685,10 @@ mod tests {
         assert_eq!(core::mem::offset_of!(Shingle, diag), 16);
         assert_eq!(core::mem::offset_of!(Shingle, scale), 24);
         assert_eq!(core::mem::offset_of!(Shingle, color), 32);
+        assert_eq!(
+            Shingle::group(0.0, 0.0, 0.0, 1.0, 1.0, NO_PARENT).rotation_sin_cos(),
+            (0.0, 1.0)
+        );
     }
 
     #[test]
@@ -705,5 +716,23 @@ mod tests {
         let (pos2, _) = scene.resolve_world(1);
         assert_eq!(pos2[0], 145.0);
         assert_eq!(pos2[1], 80.0);
+    }
+
+    #[test]
+    fn rotated_group_turns_children_around_its_origin() {
+        let mut slab = [Shingle::HIDDEN; 4];
+        let mut scene = Scene::new(&mut slab);
+        let root = scene
+            .spawn(Shingle::group_rotated(
+                100.0, 50.0, 0.0, 1.0, 1.0, 1.0, 0.0, NO_PARENT,
+            ))
+            .unwrap();
+        scene
+            .spawn(Shingle::rect(10.0, 0.0, 0.0, 4.0, 4.0, 0xFF00_00FF, root.0))
+            .unwrap();
+
+        let (pos, _) = scene.resolve_world(1);
+        assert!((pos[0] - 100.0).abs() < 1e-6);
+        assert!((pos[1] - 60.0).abs() < 1e-6);
     }
 }

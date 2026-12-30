@@ -7,7 +7,7 @@ edition = "2024"
 default = []
 
 [dependencies]
-infer = { path = "../../vendor/infer", default-features = false }
+infer = { path = "../../../TRUEOS-V/vendor/infer", default-features = false }
 trueos-crypto = { path = "../trueos-crypto" }
 v = { path = "../../../TRUEOS-V" }
 

@@ -1,5 +1,5 @@
 shader: MESA_SHADER_FRAGMENT
-source_blake3: {0x808d9c48, 0x9162683a, 0xad233e4b, 0xfda55f44, 0x064b272c, 0x53b66ea0, 0x3a5dca66, 0x1e6f7b64}
+source_blake3: {0x91073c05, 0x13c97555, 0x82158b0c, 0x90cf8886, 0xe2bb4a6c, 0xa3726b06, 0x72b12ccc, 0x8875a890}
 num_ssbos: 1
 inputs_read: 32-35
 outputs_written: 4
