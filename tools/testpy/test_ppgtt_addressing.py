@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
-from test_clip_position3_uv_texture import item, constant
+from source_contract import item, constant
 
 path = 'src/intel/ppgtt.rs'
 constants = ('PAGE_BYTES', 'GEN12_PPGTT_PHYS_ADDR_BITS', 'GEN12_PPGTT_PHYS_ADDR_LIMIT',

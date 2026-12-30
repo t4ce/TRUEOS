@@ -43,6 +43,16 @@ def environment(target):
             "CARGO_BUILD_RUSTFLAGS", "CARGO_MAKEFLAGS", "MAKEFLAGS", "OUT_DIR", "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_PATH",
         }:
             env.pop(key, None)
+    shared = os.environ.get("TRUEOS_NATIVE_TARGET_CACHE")
+    if shared:
+        shared_target = (Path(shared) / "tokio").resolve()
+        shared_target.mkdir(parents=True, exist_ok=True)
+        target = Path(target)
+        if not target.exists() and not target.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(shared_target, target_is_directory=True)
+        if target.is_symlink() and target.resolve() == shared_target:
+            target = shared_target
     env["CARGO_TARGET_DIR"] = str(target)
     env["CARGO_ENCODED_RUSTFLAGS"] = '--check-cfg=cfg(target_os,values("trueos","zkvm"))'
     env["RUSTC_BOOTSTRAP_SYNTHETIC_TARGET"] = "1"

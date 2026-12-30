@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
-from test_clip_position3_uv_texture import ROOT, item, constant
+from source_contract import ROOT, item, constant
 
 source = '\n'.join(constant('src/dma.rs', n) for n in ('MIN_DMA_BASE', 'DMA_MAX_PHYS'))
 source += item('src/dma.rs', 'alloc_ppgtt_phys')

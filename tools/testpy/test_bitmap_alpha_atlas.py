@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import item
+from source_contract import item
 from test_mouse_visual_cursors import block
 
 

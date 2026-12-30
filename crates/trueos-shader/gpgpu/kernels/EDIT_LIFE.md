@@ -248,7 +248,7 @@ bash tools/build-safe.sh python3 tools/edit_life_shader_bake.py --bake --verify 
   --math-mode relaxed --build-root /tmp/trueos-edit-math/bake-relaxed \
   --publish-dir /tmp/trueos-edit-math/relaxed
 python3 tools/edit_life_shader_compare.py --root /tmp/trueos-edit-math
-python3 tools/testpy/test_edit_life_math.py
+python3 tools/testpy/test_edit_life.py --case math
 ```
 
 Both bakes pass independent clean-root byte reproducibility and `ocloc
@@ -520,19 +520,7 @@ requires separate frontend tools and equivalent generated native code.
 ```sh
 bash tools/build-safe.sh cargo check --release --bin TRUEOS --locked --offline
 python3 tools/testpy/test_edit_life.py
-python3 tools/testpy/test_edit_life_capture.py
-python3 tools/testpy/test_edit_hex_font.py
-python3 tools/testpy/test_edit_hex_paint.py
-python3 tools/testpy/test_edit_hex_shader.py
-python3 tools/testpy/test_edit_life_native.py
-python3 tools/testpy/test_edit_life_encoder.py
-python3 tools/testpy/test_edit_life_imports.py
-python3 tools/testpy/test_edit_life_lane.py
-python3 tools/testpy/test_edit_life_failure.py
-python3 tools/testpy/test_edit_life_publication.py
 python3 tools/testpy/test_terminal_font_scale.py
-python3 tools/testpy/test_edit_life_math.py
-python3 tools/testpy/test_edit_life_division.py
 python3 tools/edit_life_shader_bake.py --verify
 ```
 
@@ -588,7 +576,7 @@ The canonical fixture compares 113,104,724 RGBA bytes between strict and fast
 host math; the current run has zero differing RGB bytes and exact alpha.
 
 An optional standalone reference timing command is
-`python3 tools/testpy/test_edit_life_model.py --benchmark`. It reports compact
+`python3 tools/testpy/test_edit_life.py --benchmark`. It reports compact
 input bytes and CPU fallback timings; these are not native GPU measurements.
 The baked shader and producer have compile/manifest validation. Visual and
 performance validation on the physical target remain outstanding.

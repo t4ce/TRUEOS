@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from test_clip_position3_uv_texture import constant, item
+from source_contract import constant, item
 from test_sdk_metadata_v2 import item as source_item
 
 

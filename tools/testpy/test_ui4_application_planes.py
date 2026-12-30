@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import constant, item
+from source_contract import constant, item
 
 ROOT = Path(__file__).resolve().parents[2]
 MOD = "src/ui4/mod.rs"

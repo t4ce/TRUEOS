@@ -9,7 +9,7 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
-from test_clip_position3_uv_texture import ROOT, constant, item
+from source_contract import ROOT, constant, item
 
 
 def harness_source() -> str:

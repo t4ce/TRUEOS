@@ -37,9 +37,9 @@ edition = "2024"
 [workspace]
 
 [dependencies]
-heapless = "=0.9.1"
+heapless = "=0.9.3"
 spin = "=0.10.1"
-v = { path = ''' + json.dumps(str(ROOT / "crates/trueos-v")) + ''' }
+v = { path = ''' + json.dumps(str(ROOT.parent / "TRUEOS-V")) + ''' }
 trueos-terminal = { path = ''' + json.dumps(str(ROOT / "crates/trueos-terminal")) + ''' }
 
 [lib]

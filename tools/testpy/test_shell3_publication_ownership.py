@@ -7,7 +7,7 @@ publication and read-lease transfers retain the two-buffer deadlock contract.
 from pathlib import Path
 import subprocess
 import tempfile
-from test_clip_position3_uv_texture import ROOT, item
+from source_contract import ROOT, item
 
 
 def harness_source() -> str:

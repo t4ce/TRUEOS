@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import constant
+from source_contract import constant
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "src/intel/display/atomic_flip.rs"

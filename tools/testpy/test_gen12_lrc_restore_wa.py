@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-import test_clip_position3_uv_texture as production
+import source_contract as production
 
 ROOT = Path(__file__).resolve().parents[2]
 production.ROOT = ROOT

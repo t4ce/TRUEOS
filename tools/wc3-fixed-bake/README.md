@@ -85,9 +85,8 @@ polygon offset, nondefault viewport/depth range, and texture addressing beyond
 repeat still fail explicitly. This is not a full OpenGL implementation or an
 FPS result.
 
-Run xpapp host tests, `python3 tools/test_wc3_fixed_shader.py`,
-`python3 tools/test_clip_position3_uv_texture.py`, and
-`python3 tools/test_drawable_depth.py`, then build the kernel and xpapp.
+Run xpapp host tests and `python3 tools/test_wc3_fixed_shader.py`, then build
+the kernel and xpapp.
 Hardware image correctness and performance require a run of the matching pair.
 
 ## Mipmapped filtering

@@ -98,8 +98,8 @@ use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
-#[path="@ROOT@/crates/trueos-v/src/vnet.rs"] mod vnet;
-#[path="@ROOT@/crates/trueos-v/src/vhttp_srv.rs"] mod vhttp_srv;
+#[path="@ROOT@/../TRUEOS-V/src/vnet.rs"] mod vnet;
+#[path="@ROOT@/src/r/fs/vhttp_srv.rs"] mod vhttp_srv;
 #[path="@ROOT@/src/r/fs/content_type_boundary.rs"] pub(crate) mod content_type_boundary;
 #[path="@ROOT@/src/r/fs/http_trueosfs_upload.rs"] mod upload;
 use content_type_boundary::verify_named_bytes;

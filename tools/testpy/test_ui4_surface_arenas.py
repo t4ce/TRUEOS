@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import item, constant
+from source_contract import item, constant
 
 ROOT = Path(__file__).resolve().parents[2]
 SURFACE = "src/r/ui_surface.rs"

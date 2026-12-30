@@ -45,16 +45,6 @@ pub(crate) const HELIO_RETAINED_TRANSFORM_KERNEL_NAME: &str = "helio_retained_tr
 
 pub(crate) const HELIO_RETAINED_TRANSFORM_SOURCE_PATH: &str =
     "Blueprint:Picasso/shaders/trueos/retained-transform-source/helio_retained_transform.clcpp";
-pub(crate) const SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME: &str = "spirit_vfx_background_rgba8";
-pub(crate) const SPIRIT_VFX_BACKGROUND_RGBA8_OPENCL_SOURCE: &str =
-    include_str!("../../../crates/trueos-shader/gpgpu/kernels/spirit_vfx_background_rgba8.clcpp");
-pub(crate) const SPIRIT_VFX_BACKGROUND_RGBA8_SOURCE_PATH: &str =
-    "crates/trueos-shader/gpgpu/kernels/spirit_vfx_background_rgba8.clcpp";
-pub(crate) const SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME: &str = "spirit_vfx_sprite_rgba8";
-pub(crate) const SPIRIT_VFX_SPRITE_RGBA8_OPENCL_SOURCE: &str =
-    include_str!("../../../crates/trueos-shader/gpgpu/kernels/spirit_vfx_sprite_rgba8.clcpp");
-pub(crate) const SPIRIT_VFX_SPRITE_RGBA8_SOURCE_PATH: &str =
-    "crates/trueos-shader/gpgpu/kernels/spirit_vfx_sprite_rgba8.clcpp";
 
 pub(crate) fn kernel_opencl_source(name: &str) -> Option<&'static str> {
     match name {
@@ -81,8 +71,6 @@ pub(crate) fn kernel_opencl_source(name: &str) -> Option<&'static str> {
 
 
 
-        SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME => Some(SPIRIT_VFX_BACKGROUND_RGBA8_OPENCL_SOURCE),
-        SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME => Some(SPIRIT_VFX_SPRITE_RGBA8_OPENCL_SOURCE),
         _ => None,
     }
 }
@@ -128,8 +116,6 @@ pub(crate) fn kernel_source_path(name: &str) -> Option<&'static str> {
 
         HELIO_RETAINED_TRANSFORM_KERNEL_NAME => Some(HELIO_RETAINED_TRANSFORM_SOURCE_PATH),
 
-        SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME => Some(SPIRIT_VFX_BACKGROUND_RGBA8_SOURCE_PATH),
-        SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME => Some(SPIRIT_VFX_SPRITE_RGBA8_SOURCE_PATH),
         _ => None,
     }
 }
@@ -424,49 +410,6 @@ const _: () = {
 // Retained-transform code is carried by Picasso-based apps, never the kernel.
 pub(crate) const HELIO_RETAINED_TRANSFORM_ADLS_BIN: &[u8] = &[];
 pub(crate) const HELIO_RETAINED_TRANSFORM_ADLS_SPV: &[u8] = &[];
-include!("kernels/artifacts/adls/cpp/spirit_vfx_background_rgba8.contract.rs");
-include!("kernels/artifacts/adls/cpp/spirit_vfx_sprite_rgba8.contract.rs");
-embedded_compute_artifact!(pub(crate) SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_BIN, SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_SPV,
-    SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_BIN_STORAGE,
-    "../../../crates/trueos-shader/gpgpu/kernels/artifacts/adls/cpp/spirit_vfx_background_rgba8.bin"
-);
-embedded_compute_artifact!(pub(crate) SPIRIT_VFX_SPRITE_RGBA8_ADLS_BIN, SPIRIT_VFX_SPRITE_RGBA8_ADLS_SPV,
-    SPIRIT_VFX_SPRITE_RGBA8_ADLS_BIN_STORAGE,
-    "../../../crates/trueos-shader/gpgpu/kernels/artifacts/adls/cpp/spirit_vfx_sprite_rgba8.bin"
-);
-pub(crate) const SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_BIN_SHA256: [u8; 32] =
-    SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_CPP_ABI_CONTRACT.zebin_sha256;
-pub(crate) const SPIRIT_VFX_SPRITE_RGBA8_ADLS_BIN_SHA256: [u8; 32] =
-    SPIRIT_VFX_SPRITE_RGBA8_ADLS_CPP_ABI_CONTRACT.zebin_sha256;
-const _: () = assert!(SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_BIN.len() == 224_248);
-const _: () = assert!(SPIRIT_VFX_SPRITE_RGBA8_ADLS_BIN.len() == 658_352);
-const _: () = {
-    let background = SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_CPP_ABI_CONTRACT;
-    let sprite = SPIRIT_VFX_SPRITE_RGBA8_ADLS_CPP_ABI_CONTRACT;
-    assert!(matches!(background.validate(), Ok(())));
-    assert!(matches!(sprite.validate(), Ok(())));
-    assert!(background.target.pci_device_ids.len() == 1);
-    assert!(background.target.pci_device_ids[0] == 0x4680);
-    assert!(background.target.revision_min == 0x0C);
-    assert!(background.target.revision_max == 0x0C);
-    assert!(background.simd_width == 16);
-    assert!(background.scratch_bytes == 0);
-    assert!(background.slm_bytes == 0);
-    assert!(background.cross_thread_data_bytes == 64);
-    assert!(background.per_thread_data_bytes == 96);
-    assert!(background.bindings.len() == 2);
-    assert!(sprite.target.pci_device_ids.len() == 1);
-    assert!(sprite.target.pci_device_ids[0] == 0x4680);
-    assert!(sprite.target.revision_min == 0x0C);
-    assert!(sprite.target.revision_max == 0x0C);
-    assert!(sprite.simd_width == 16);
-    assert!(sprite.scratch_bytes == 0);
-    assert!(sprite.slm_bytes == 0);
-    assert!(sprite.cross_thread_data_bytes == 96);
-    assert!(sprite.per_thread_data_bytes == 96);
-    assert!(sprite.bindings.len() == 3);
-};
-
 const _: () =
     assert!(matches!(ALPHA_BLEND_WORKLIST_RGBA8_ADLS_CPP_ABI_CONTRACT.validate(), Ok(())));
 pub(crate) const HELIO_RETAINED_TRANSFORM_ADLS_BIN_SHA256: [u8; 32] =

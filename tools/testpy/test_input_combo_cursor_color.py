@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import item
+from source_contract import item
 from test_mouse_visual_cursors import block
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +40,7 @@ pub mod usb2 { pub mod hid { pub mod hut {
 #[derive(Clone,Copy)]
 pub struct Ui4CursorSource {controller_id:u32,slot_id:u32,ep_target:u32,hid_kind:u8}
 '''
-    source += "pub mod vinput {\n" + item("crates/trueos-v/src/vinput.rs", "InputComboColor")
+    source += "pub mod vinput {\n" + item("../TRUEOS-V/src/vinput.rs", "InputComboColor")
     source += block(palette, "impl InputComboColor {") + "\n}\n"
     source += "pub mod ui4 { pub mod cursor_frame_inout { use crate::Ui4CursorSource;\n"
     source += item("src/ui4/cursor_frame_inout.rs", "cursor_color")

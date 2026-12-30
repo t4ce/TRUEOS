@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_edit_life_native import function
+from edit_life_contracts.native import function
 
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import constant, item
+from source_contract import constant, item
 from test_vgpu_batch_overlay import block
 
 

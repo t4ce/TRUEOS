@@ -3,18 +3,7 @@ const COPY_RECT_RGBA8_ADLS_GPU: u64 = 0x0D20_0000;
 const ALPHA_BLEND_WORKLIST_RGBA8_ADLS_GPU: u64 = 0x0D30_0000;
 const SKYBOX_SAMPLE_RGB565_ADLS_GPU: u64 = 0x0D38_0000;
 const UI4_NV12_TILE64_TO_RGBA8_FRAME_ADLS_GPU: u64 = 0x0D40_0000;
-const SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_GPU: u64 = 0x0D43_0000;
-// Give both Spirit images dedicated, non-overlapping instruction windows.
-const SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU: u64 = 0x0D47_0000;
-// The knot background ends below 0x0D47_0000 and the sprite below 0x0D52_0000.
-// Keep the standalone demo outside Spirit's shared instruction-base window.
 const CPP_DEMO_RGBA8_ADLS_GPU: u64 = 0x0D60_0000;
-const _: () = {
-    assert!(SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_GPU + SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_BIN.len() as u64
-        <= SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU);
-    assert!(SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU + SPIRIT_VFX_SPRITE_RGBA8_ADLS_BIN.len() as u64
-        <= CPP_DEMO_RGBA8_ADLS_GPU);
-};
 const SHADERTOY_SINE_VISUALIZER_ADLS_GPU: u64 = 0x0D70_0000;
 const PARTICLE_CRAFT_ADLS_GPU: u64 = 0x0D78_0000;
 const _: () = {
@@ -92,13 +81,6 @@ const PARTICLE_CRAFT_BIN_TILES_TEXT_OFFSET_BYTES: u64 =
     PARTICLE_CRAFT_BIN_TILES_ADLS_CPP_ABI_CONTRACT.entry_offset;
 const PARTICLE_CRAFT_RENDER_RGBA8_TEXT_OFFSET_BYTES: u64 =
     PARTICLE_CRAFT_RENDER_RGBA8_ADLS_CPP_ABI_CONTRACT.entry_offset;
-const SPIRIT_VFX_BACKGROUND_TEXT_OFFSET_BYTES: u64 =
-    SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_CPP_ABI_CONTRACT.entry_offset;
-// Both artifacts share one instruction-base window in the two-walker batch.
-const SPIRIT_VFX_SPRITE_TEXT_OFFSET_BYTES: u64 = SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU
-    - SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_GPU
-    + SPIRIT_VFX_SPRITE_RGBA8_ADLS_CPP_ABI_CONTRACT.entry_offset;
-
 const RCS_RING_BASE: usize = 0x0000_2000;
 const RCS_RING_TAIL: usize = RCS_RING_BASE + 0x30;
 const RCS_RING_HEAD: usize = RCS_RING_BASE + 0x34;
@@ -468,51 +450,6 @@ const RGBA8_SCANOUT_RELEASE_MARKER: u32 = 0xC0DE_D102;
 
 
 
-// Spirit VFX uses at most two walkers. The background walker authors a
-// procedural layer. The sprite walker composites a resident Lily frame
-// over the current target, which playback can seed from a baked background.
-const SPIRIT_VFX_SIZE: u32 = 256;
-// Dwords 0..31 retain the original preview-v1 layout. Dword 32 is an
-// append-only clock-face phase consumed only by MagicTimeCircle;
-// dword 4 remains smooth animation time for the independent sprite walker.
-const SPIRIT_VFX_CONTROL_DWORDS: usize = 33;
-const SPIRIT_VFX_CONTROL_BYTES: usize = SPIRIT_VFX_CONTROL_DWORDS * 4;
-const SPIRIT_VFX_PAGE_BYTES: usize = 4096;
-const SPIRIT_VFX_CONTROL_GPU: u64 = 0x090A_0000;
-const _: () = assert!(SPIRIT_VFX_CONTROL_BYTES <= SPIRIT_VFX_PAGE_BYTES);
-const _: () = assert!(SPIRIT_VFX_CONTROL_GPU + SPIRIT_VFX_PAGE_BYTES as u64 <= 0x0A00_0000);
-
-const SPIRIT_VFX_BACKGROUND_IDD_OFFSET_BYTES: usize = 0x6000;
-const SPIRIT_VFX_BACKGROUND_BINDING_TABLE_OFFSET_BYTES: usize = 0x6040;
-const SPIRIT_VFX_BACKGROUND_CONTROL_SURFACE_OFFSET_BYTES: usize = 0x6080;
-const SPIRIT_VFX_BACKGROUND_DST_SURFACE_OFFSET_BYTES: usize = 0x60C0;
-const SPIRIT_VFX_BACKGROUND_PAYLOAD_OFFSET_BYTES: usize = 0x6200;
-const SPIRIT_VFX_SPRITE_IDD_OFFSET_BYTES: usize = 0x6400;
-const SPIRIT_VFX_SPRITE_BINDING_TABLE_OFFSET_BYTES: usize = 0x6440;
-const SPIRIT_VFX_SPRITE_SRC_SURFACE_OFFSET_BYTES: usize = 0x6480;
-const SPIRIT_VFX_SPRITE_CONTROL_SURFACE_OFFSET_BYTES: usize = 0x64C0;
-const SPIRIT_VFX_SPRITE_DST_SURFACE_OFFSET_BYTES: usize = 0x6500;
-const SPIRIT_VFX_SPRITE_PAYLOAD_OFFSET_BYTES: usize = 0x6600;
-
-const SPIRIT_VFX_IDD_BYTES: usize = 8 * core::mem::size_of::<u32>();
-const SPIRIT_VFX_BACKGROUND_CROSS_THREAD_BYTES: usize = 64;
-const SPIRIT_VFX_SPRITE_CROSS_THREAD_BYTES: usize = 96;
-const SPIRIT_VFX_PER_THREAD_BYTES: usize = 96;
-const SPIRIT_VFX_BACKGROUND_INDIRECT_BYTES: usize =
-    SPIRIT_VFX_BACKGROUND_CROSS_THREAD_BYTES + SPIRIT_VFX_PER_THREAD_BYTES;
-const SPIRIT_VFX_SPRITE_INDIRECT_BYTES: usize =
-    SPIRIT_VFX_SPRITE_CROSS_THREAD_BYTES + SPIRIT_VFX_PER_THREAD_BYTES;
-const SPIRIT_VFX_PRE_MARKER_SLOT: usize = 39;
-const SPIRIT_VFX_POST_MARKER_SLOT: usize = 38;
-const SPIRIT_VFX_PRE_MARKER: u32 = 0xC0DE_5F01;
-const SPIRIT_VFX_POST_MARKER: u32 = 0xC0DE_5F02;
-// Temporary TGL background/sprite boundary observation. Execution result
-// storage is private to Spirit; this QWord is separate from POST at 38-39.
-const SPIRIT_VFX_BACKGROUND_COMPLETE_SLOT: usize = 40;
-const SPIRIT_VFX_BACKGROUND_COMPLETE_MARKER: u32 = 0xC0DE_5F03;
-const _: () = assert!(SPIRIT_VFX_BACKGROUND_COMPLETE_SLOT.is_multiple_of(2));
-const _: () = assert!(SPIRIT_VFX_BACKGROUND_COMPLETE_SLOT > SPIRIT_VFX_PRE_MARKER_SLOT);
-
 // Video-frame-only PIPE_CONTROL timestamp QWords. Each timestamp consumes two
 // naturally aligned DWORD result slots. They deliberately do not overlap the
 // shared UI4 completion cookie at slots 24-25.
@@ -524,13 +461,6 @@ const _: () = assert!(UI4_VIDEO_FRAME_GPU_PRE_WALKER_TIMESTAMP_SLOT.is_multiple_
 const _: () = assert!(UI4_VIDEO_FRAME_GPU_POST_WALKER_TIMESTAMP_SLOT.is_multiple_of(2));
 const _: () = assert!(UI4_VIDEO_FRAME_GPU_BATCH_ENTER_TIMESTAMP_SLOT.is_multiple_of(2));
 const _: () = assert!(UI4_VIDEO_FRAME_GPU_POST_RELEASE_TIMESTAMP_SLOT.is_multiple_of(2));
-const SPIRIT_VFX_COMPLETION_TIMEOUT_MS: u64 = 1_000;
-const SPIRIT_VFX_CONTROL_MAGIC: u32 = 0x5356_4658;
-const SPIRIT_VFX_CONTROL_VERSION: u32 = 1;
-const _: () = assert!(
-    SPIRIT_VFX_SPRITE_PAYLOAD_OFFSET_BYTES + SPIRIT_VFX_SPRITE_INDIRECT_BYTES
-        <= DIRECT_RCS_BATCH_BYTES
-);
 const COPY_RECT_POST_MARKER_SLOT: usize = 4;
 // PIPE_CONTROL post-sync writes a QWord, so slot 5 is reserved for the high
 // DWORD of the completion cookie. Keep the diagnostic pre marker outside that

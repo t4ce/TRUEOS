@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import item
+from source_contract import item
 
 ROOT = Path(__file__).resolve().parents[2]
 PATH = 'src/ui4/video_frame.rs'

@@ -1,12 +1,17 @@
 # Spirit VFX two-layer contract
 
+> **Historical runtime record.** Bare-metal Spirit VFX integration has been
+> retired. The shader sources, compiled artifacts, and offline preview tools are
+> retained; the Rust runtime layout and control-panel interface described below
+> are no longer part of TRUEOS.
+
 Spirit replaces the Lab256 visual with two bounded C++ for OpenCL/IGC
 artifacts while
 retaining the already-proven Embassy, GuC, GPU producer-fence, and Intel cursor
 plane path. The worker pool remains `pool_size = 1`; the other three logical
 Spirit fence/pipe channels remain reserved for later activation.
 
-## Presentation chain
+## Retired presentation chain
 
 One 60 Hz Embassy issue produces one detached GuC submission. The default is
 `Transparent + Original / clean`:
@@ -70,7 +75,7 @@ activity mapping and regression commands.
 
 ## Preview-compatible control interface
 
-`src/spirit/Spirit_VFX.rs` mirrors all preview labels, ranges, defaults, effect
+The retired `src/spirit/Spirit_VFX.rs` mirrored all preview labels, ranges, defaults, effect
 IDs, background IDs, and particle selections. `SpiritVfxUiConfig` also mirrors
 the exact `preview.html::configObject()` object shape:
 

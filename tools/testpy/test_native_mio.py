@@ -45,6 +45,18 @@ def environment(target, native_host=False):
         # Test only: native source/dependencies with the prebuilt host std test
         # harness. Actual no-Unix/no_std compilation is checked independently.
         flags[:0] = ["--cfg", 'target_os="trueos"', "-Aexplicit_builtin_cfgs_in_flags"]
+    shared = os.environ.get("TRUEOS_NATIVE_TARGET_CACHE")
+    if shared:
+        # Workspace manifests are isolated per contract, while Cargo can safely
+        # share compiled dependency artifacts with identical compiler flags.
+        shared_target = (Path(shared) / ("native-host" if native_host else "host")).resolve()
+        shared_target.mkdir(parents=True, exist_ok=True)
+        target = Path(target)
+        if not target.exists() and not target.is_symlink():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.symlink_to(shared_target, target_is_directory=True)
+        if target.is_symlink() and target.resolve() == shared_target:
+            target = shared_target
     env["CARGO_TARGET_DIR"] = str(target)
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
     env["RUSTC_BOOTSTRAP_SYNTHETIC_TARGET"] = "1"

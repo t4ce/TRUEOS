@@ -10,10 +10,10 @@ OpenCL-C fallback:
   `artifacts/adls/cpp/spirit_vfx_sprite_rgba8.spv`
 
 The Intel host OpenCL runtime consumes those checked-in SPIR-V images through
-`clCreateProgramWithIL`. TRUEOS consumes the sibling audited Zebin images
-generated from the same C++ sources. Consequently the preview and bare-metal
-paths share the shader source, mode IDs, argument ABI, and control-page ABI;
-only their submission environments differ.
+`clCreateProgramWithIL`. The former bare-metal integration consumed the
+sibling audited Zebin images generated from the same C++ sources and is now
+retired; the preview and historical runtime shared the shader source, mode
+IDs, argument ABI, and control-page ABI.
 
 The panel renders background IDs 2 through 13 in a four-column, three-row grid
 at 60 Hz. Every cell uses the live fixed 256x256 allocation, Lilly scale

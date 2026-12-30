@@ -7,7 +7,7 @@ mod allcaps {
     }
 }
 
-#[path = "@TRUEOS_ROOT@/crates/trueos-v/src/spirit_agents.rs"]
+#[path = "@TRUEOS_ROOT@/../TRUEOS-V/src/spirit_agents.rs"]
 pub mod spirit_agents;
 
 #[path = "@TRUEOS_ROOT@/src/spirit/spirit_thoughts.rs"]

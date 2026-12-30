@@ -40,9 +40,9 @@ def function(name: str, path: str = "src/r/io/input_cabi.rs") -> str:
 
 def main() -> None:
     records = {
-        "TrueosHidCursorEvent": item("crates/trueos-v/src/bp_abi.rs", "TrueosHidCursorEvent"),
-        "MouseMotionCommand": item("crates/trueos-v/src/bp_abi.rs", "MouseMotionCommand"),
-        "KeyboardControlCommand": item("crates/trueos-v/src/bp_abi.rs", "KeyboardControlCommand"),
+        "TrueosHidCursorEvent": item("../TRUEOS-V/src/bp_abi.rs", "TrueosHidCursorEvent"),
+        "MouseMotionCommand": item("../TRUEOS-V/src/bp_abi.rs", "MouseMotionCommand"),
+        "KeyboardControlCommand": item("../TRUEOS-V/src/bp_abi.rs", "KeyboardControlCommand"),
         "TrueosKeyboardOutputEvent": item("src/r/keyboard.rs", "TrueosKeyboardOutputEvent"),
         "MidiInputEventV1": item("src/usb3/hid/midi.rs", "MidiInputEventV1"),
         "TrueosHidHutKeyboardState": item("src/usb3/hid/hut.rs", "TrueosHidHutKeyboardState").replace(
@@ -52,12 +52,19 @@ def main() -> None:
             "#[derive(Copy, Clone, Debug)]", "#[derive(Copy, Clone, Debug, Default)]"
         ),
         "TrueosHidHutTabletState": item("src/usb3/hid/hut.rs", "TrueosHidHutTabletState").replace("#[derive(Copy, Clone, Debug)]", "#[derive(Copy, Clone, Debug, Default)]"),
-        "TrueosInputCombo": item("crates/trueos-v/src/bp_abi.rs", "TrueosInputCombo"),
+        "TrueosInputCombo": item("../TRUEOS-V/src/bp_abi.rs", "TrueosInputCombo"),
     }
     bridge = "\n".join(function(name) for name in [
         "host_input_hut_snapshot_v1", "guest_input_hut_snapshot_v1",
         "guest_hid_hut_read_keyboards", "guest_hid_hut_read_mice", "guest_hid_hut_read_tablets", "guest_input_combo_read", "trueos_cabi_input_combo_read",
     ])
+    # This fixture tests record serialization. Guest visibility filtering has
+    # its own contract tests, so keep the host snapshot path on the underlying
+    # inventory reader while compiling the unchanged ABI function.
+    bridge = bridge.replace(
+        "let wrote = read_keyboard_snapshot_for_caller(&mut keyboards);",
+        "let wrote = crate::usb2::hid::hut::read_keyboards_snapshot(&mut keyboards);",
+    )
     keyboard_cabi = function("trueos_cabi_hid_hut_read_keyboards", "src/usb3/hid/mod.rs")
     mouse_cabi = function("trueos_cabi_hid_hut_read_mice", "src/usb3/hid/mod.rs")
     tablet_cabi = function("trueos_cabi_hid_hut_read_tablets", "src/usb3/hid/mod.rs")
@@ -71,7 +78,11 @@ pub mod vinput {{ {records["TrueosHidCursorEvent"]}
 {records["TrueosInputCombo"]} }}
 mod usb2 {{ pub mod hid {{ pub use crate::vinput::TrueosHidCursorEvent; pub use crate::usb3::hid::hut; }} }}
 mod r {{ pub mod keyboard {{ {records["TrueosKeyboardOutputEvent"]} }}
-pub mod io {{ pub mod input_cabi {{ pub(crate) use crate::{{guest_hid_hut_read_keyboards, guest_hid_hut_read_mice, guest_hid_hut_read_tablets}}; }} }} }}
+pub mod io {{ pub mod input_cabi {{
+pub(crate) fn read_keyboard_snapshot_for_caller(out: &mut [crate::usb3::hid::hut::TrueosHidHutKeyboardState]) -> usize {{
+    crate::usb3::hid::hut::read_keyboards_snapshot(out)
+}}
+pub(crate) use crate::{{guest_hid_hut_read_keyboards, guest_hid_hut_read_mice, guest_hid_hut_read_tablets}}; }} }} }}
 mod usb3 {{ pub mod hid {{
 pub mod midi {{ {records["MidiInputEventV1"]} }}
 pub mod hut {{

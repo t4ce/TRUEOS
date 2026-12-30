@@ -41,7 +41,7 @@ assert meta['sbe'] == {'read_offset_32b':1,'read_length_32b':2,'attributes':3}
 print('Fixed GL shader source, package ID, embedded binaries, ISA and captured payloads agree.')
 
 import tempfile
-from test_clip_position3_uv_texture import item, constant
+from source_contract import item, constant
 
 # Match the production source-input bits to the compiler's actual payload.
 # Source Z/W and plane coefficients are independent PS_EXTRA fields.

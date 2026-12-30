@@ -1,12 +1,17 @@
 # Spirit C++/IGC visual repass
 
+> **Historical runtime record.** TRUEOS no longer links, embeds, or uploads the
+> Spirit VFX kernels. The shader sources, compiled artifacts, and offline preview
+> tools remain available for visual review. References below to Spirit workers,
+> control pages, and runtime tests describe the retired bare-metal integration.
+
 Spirit's C++ shaders provide the visual vocabulary without replacing its
 runtime architecture. The two `.clcpp` entry sources and their headers compile through
 Clang C++ for OpenCL, SPIR-V, and Intel IGC. They are the sole maintained
 Spirit shader sources; there is no parallel OpenCL-C implementation.
 
-The compiler stack is build-time only. TRUEOS embeds the audited SPIR-V and
-Zebin images; the running OS contains no Clang, C++ runtime, `llvm-spirv`,
+The compiler stack is build-time only. The retired runtime embedded the audited
+SPIR-V and Zebin images; it did not contain Clang, a C++ runtime, `llvm-spirv`,
 `ocloc`, or IGC.
 
 ## What changed visually
@@ -53,7 +58,7 @@ spectral ghost/prism/liquid arcs, and a sparse toon-ink cel highlight.
 `Original / clean` ID 0 is byte-behavior-preserving at the shader level and
 does not receive the secondary layer.
 
-## Runtime contract
+## Retired runtime contract
 
 The repass preserves:
 
@@ -84,18 +89,10 @@ instruction base and the sprite entry is relative `0x40040`. Compile-time bounds
 checks keep both images disjoint and below the demo window. A clean batch
 uses the sprite mapping as its instruction base and entry `0x40`.
 
-Host regression checks for the activity envelope, control page, and submission
-encoding:
-
-```sh
-python3 tools/testpy/test_spirit_codex_background.py
-python3 tools/testpy/test_spirit_vfx_command_frontier.py
-python3 tools/testpy/test_spirit_vfx_ppgtt_evidence.py
-```
-
-The first tool can also export a 30 Hz working → unread-ready → acknowledged
-timeline from the actual Rust state machine with
-`--timeline bld/spirit-codex-activity.csv`.
+The direct host regression scripts for the activity envelope, control page,
+and submission encoding were retired with the bare-metal integration. The
+offline tools below remain the supported way to inspect the retained shader
+artifacts.
 
 ## Bake and review
 
@@ -146,8 +143,9 @@ for the active effect, at 15 samples per wall-clock second. Shader time
 continues forward at the selected speed. Playback interpolates adjacent
 samples across batch boundaries and holds the last image if a batch is late.
 
-The original finite loop cache is available through `USE_ROLLING_SEGMENTS`
-in `src/spirit/background_cache.rs`. The Ubuntu background panel can switch
+The retired runtime's original finite loop cache was available through
+`USE_ROLLING_SEGMENTS` in `src/spirit/background_cache.rs`. The offline
+background panel can switch
 between rolling segments, continuous shaders, and cached loops with **C**.
 
 Both playback paths use premultiplied BGRA8 and apply live opacity and

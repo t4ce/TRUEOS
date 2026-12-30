@@ -301,34 +301,6 @@ pub(crate) fn upload_helio_retained_transform_kernel() -> Option<UploadedKernelA
 }
 
 
-pub(crate) fn upload_spirit_vfx_background_rgba8_kernel() -> Option<UploadedKernelArtifact> {
-    if let Some(upload) = *SPIRIT_VFX_BACKGROUND_RGBA8_UPLOAD.lock() {
-        return Some(upload);
-    }
-    let dev = super::claimed_device()?;
-    let upload = upload_ppgtt_resident_artifact(
-        dev,
-        SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_ARTIFACT,
-        SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_GPU,
-    )?;
-    *SPIRIT_VFX_BACKGROUND_RGBA8_UPLOAD.lock() = Some(upload);
-    Some(upload)
-}
-
-pub(crate) fn upload_spirit_vfx_sprite_rgba8_kernel() -> Option<UploadedKernelArtifact> {
-    if let Some(upload) = *SPIRIT_VFX_SPRITE_RGBA8_UPLOAD.lock() {
-        return Some(upload);
-    }
-    let dev = super::claimed_device()?;
-    let upload = upload_ppgtt_resident_artifact(
-        dev,
-        SPIRIT_VFX_SPRITE_RGBA8_ADLS_ARTIFACT,
-        SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU,
-    )?;
-    *SPIRIT_VFX_SPRITE_RGBA8_UPLOAD.lock() = Some(upload);
-    Some(upload)
-}
-
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub(crate) enum GpgpuArtifactReloadError {
     UnknownKernel,
@@ -365,8 +337,6 @@ const GPGPU_KNOWN_ARTIFACT_NAMES: &[&str] = &[
     SHADERTOY_COSMIC_STRANDS_KERNEL_NAME,
     PARTICLE_CRAFT_KERNEL_NAME,
     HELIO_RETAINED_TRANSFORM_KERNEL_NAME,
-    SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME,
-    SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME,
 ];
 
 pub(crate) fn reload_known_kernel_artifact(
@@ -439,9 +409,7 @@ fn known_artifact_address_space(name: &str) -> GpgpuArtifactAddressSpace {
         | SHADERTOY_PALETTE_GRID_KERNEL_NAME
         | SHADERTOY_COSMIC_STRANDS_KERNEL_NAME
         | PARTICLE_CRAFT_KERNEL_NAME
-        | HELIO_RETAINED_TRANSFORM_KERNEL_NAME
-        | SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME
-        | SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME => GpgpuArtifactAddressSpace::CallerPpgtt,
+        | HELIO_RETAINED_TRANSFORM_KERNEL_NAME => GpgpuArtifactAddressSpace::CallerPpgtt,
         _ => GpgpuArtifactAddressSpace::GlobalGgtt,
     }
 }
@@ -479,16 +447,6 @@ fn known_artifact_slot(name: &str) -> Option<GpgpuKnownArtifactSlot> {
             upload: &HELIO_RETAINED_TRANSFORM_UPLOAD,
         }),
 
-        SPIRIT_VFX_BACKGROUND_RGBA8_KERNEL_NAME => Some(GpgpuKnownArtifactSlot {
-            artifact: SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_ARTIFACT,
-            gpu: SPIRIT_VFX_BACKGROUND_RGBA8_ADLS_GPU,
-            upload: &SPIRIT_VFX_BACKGROUND_RGBA8_UPLOAD,
-        }),
-        SPIRIT_VFX_SPRITE_RGBA8_KERNEL_NAME => Some(GpgpuKnownArtifactSlot {
-            artifact: SPIRIT_VFX_SPRITE_RGBA8_ADLS_ARTIFACT,
-            gpu: SPIRIT_VFX_SPRITE_RGBA8_ADLS_GPU,
-            upload: &SPIRIT_VFX_SPRITE_RGBA8_UPLOAD,
-        }),
         SKYBOX_SAMPLE_RGB565_KERNEL_NAME => Some(GpgpuKnownArtifactSlot {
             artifact: SKYBOX_SAMPLE_RGB565_ADLS_ARTIFACT,
             gpu: SKYBOX_SAMPLE_RGB565_ADLS_GPU,

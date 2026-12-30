@@ -11,7 +11,7 @@ import re
 import subprocess
 import tempfile
 
-from test_edit_life_native import function
+from edit_life_contracts.native import function
 from test_vgpu_batch_overlay import block
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 from test_ui4_dock_collapse import harness_source as base_source
-from test_clip_position3_uv_texture import item
+from source_contract import item
 from test_vgpu_batch_overlay import block
 
 ROOT = Path(__file__).resolve().parents[2]

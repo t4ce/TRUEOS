@@ -73,6 +73,7 @@ pub mod vmcall {
 }
 mod net { pub mod adapter {
  #[derive(Clone,Copy)]pub struct NetHandle(pub u32);
+ pub fn is_local_machine_ipv4(_: [u8; 4]) -> bool { false }
  pub fn socket_option(_:usize,handle:NetHandle,option:u32,value:Option<u32>)->Result<u32,i32>{
   if crate::OPTION_FAIL.with(|v|v.get()){return Err(-6);}
   crate::OPTIONS.with(|m|{let mut m=m.borrow_mut();let state=m.entry(handle.0).or_insert((0,64));let slot=match option{1=>&mut state.0,2=>&mut state.1,_=>return Err(-1)};if let Some(value)=value{*slot=value;}Ok(*slot)})

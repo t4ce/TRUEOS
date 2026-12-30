@@ -569,7 +569,7 @@ def main() -> None:
         "extracted_items": {name: hashlib.sha256(body.encode()).hexdigest() for name, body in extracted.items()},
         "source_files": {str(ROOT / path): hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
                          for path in ("src/mio_compat.rs", "src/mio_compat/progress.rs", "src/wait.rs",
-                                      "src/net/adapter.rs", "crates/trueos-v/src/vnet.rs")},
+                                      "src/net/adapter.rs", "../TRUEOS-V/src/vnet.rs")},
         "fixture": str(source), "fixture_sha256": hashlib.sha256(harness.encode()).hexdigest(),
         "log": str(log_path), "limitations": [
             "Host boundary fixture; no physical NIC, VMX instruction, scheduler or timing measurement.",

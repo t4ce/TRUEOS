@@ -14,7 +14,7 @@ import re
 import subprocess
 import tempfile
 
-from test_clip_position3_uv_texture import item
+from source_contract import item
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -152,7 +152,7 @@ microfont = { path = ''' + json.dumps(str(ROOT / "vendor/microfont")) + ''', def
                              ("routing", routing)):
             (work / "src" / f"{name}.rs").write_text(source)
         (work / "src/moving_markers.rs").write_bytes((FIXTURES / "moving_markers.rs").read_bytes())
-        hid = item("crates/trueos-v/src/bp_abi.rs", "TrueosHidCursorEvent")
+        hid = item("../TRUEOS-V/src/bp_abi.rs", "TrueosHidCursorEvent")
         hid_path = "src/usb3/hid/mod.rs"
         hid += "\n".join(re.findall(
             r"^pub(?:\(crate\))? const HID_CURSOR_EVENT_FLAG_[A-Z_]+: u32 = [^;]+;",
