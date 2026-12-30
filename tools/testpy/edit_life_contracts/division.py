@@ -13,6 +13,7 @@ import tempfile
 
 from .hex_shader import KERNEL
 from .math import compiler_path
+from .scenarios import EDIT_LIFE_SCENARIOS
 
 
 DRIVER = r'''
@@ -74,8 +75,7 @@ int main() {
     }
 
     struct Scenario { uint width, height, cell_width, cell_height; };
-    for (Scenario scenario : {Scenario{1, 1, 6, 11}, {2, 2, 7, 13},
-            {1699, 799, 17, 32}, {2560, 31, 17, 31}, {4096, 2160, 256, 256}}) {
+    for (Scenario scenario : {@SCENARIOS@}) {
         const uint gw = ((scenario.width + scenario.cell_width - 1u) / scenario.cell_width) * 6u;
         const uint gh = ((scenario.height + scenario.cell_height - 1u) / scenario.cell_height) * 11u;
         const uint4 viewport{scenario.width, scenario.height, scenario.cell_width, scenario.cell_height};
@@ -123,7 +123,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="trueos-edit-life-division-") as temporary:
         directory = Path(temporary)
         source, binary = directory / "division.cpp", directory / "division"
-        source.write_text(DRIVER.replace("@GEOMETRY@", geometry))
+        scenarios = ", ".join(
+            f"Scenario{{{scenario.width}, {scenario.height}, "
+            f"{scenario.cell_width}, {scenario.cell_height}}}"
+            for scenario in EDIT_LIFE_SCENARIOS
+        )
+        source.write_text(DRIVER.replace("@GEOMETRY@", geometry).replace("@SCENARIOS@", scenarios))
         subprocess.run([compiler_path(None), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
             "-fsanitize=address,undefined", "-fno-sanitize-recover=all", str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)

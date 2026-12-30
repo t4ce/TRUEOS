@@ -12,10 +12,13 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+from source_contract import constant, item
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +95,142 @@ MODULES = (
     "src/usb3/hid/pointer_group.rs",
     "src/virtio_gpu_logo/scanout.rs",
     "src/workers/application_policy.rs",
+    "src/efi/smbios.rs",
+    "src/intel/render/picasso_vue_compare.rs",
+    "src/net/iwl_ax201_scan.rs",
+    "src/r/services/hull_font_service.rs",
+    "src/spirit/gpu_logger.rs",
 )
+
+COMMON_PRELUDE = r'''
+#[macro_export] macro_rules! log_info { ($($tokens:tt)*) => {}; }
+#[macro_export] macro_rules! log_warn { ($($tokens:tt)*) => {}; }
+#[macro_export] macro_rules! log_error { ($($tokens:tt)*) => {}; }
+#[macro_export] macro_rules! log_debug { ($($tokens:tt)*) => {}; }
+#[macro_export] macro_rules! log_important { ($($tokens:tt)*) => {}; }
+'''
+
+# A shim supplies only the kernel-side boundary named by an otherwise pure
+# module. The production module and every inline test are included unchanged.
+SHIMS = {
+    "src/intel/render/picasso_vue_compare.rs": r'''
+mod intel { pub fn dma_flush(_: *const u8, _: usize) {} }
+struct ResidentRenderBuffer { gpu_base: u64, storage_bytes: usize, storage_virt: *mut u8 }
+#[derive(Clone, Copy)]
+struct VsStorageBinding { gpu_addr: u64, byte_len: u32 }
+struct NativeVf { vs_storage_bindings: [VsStorageBinding; 3] }
+struct ResidentChurnForward {
+    geometry: ResidentRenderBuffer, camera: ResidentRenderBuffer,
+    instances: ResidentRenderBuffer, compacted_indices: ResidentRenderBuffer,
+    indirect_args: ResidentRenderBuffer, native_vf: NativeVf,
+    vertex_gpu_addr: u64, vertex_bytes: u32, vertex_stride: u32,
+    index_gpu_addr: u64, index_bytes: u32,
+}
+@PICASSO_RECORD@
+''',
+    "src/r/services/hull_font_service.rs": r'''
+extern crate self as embassy_sync;
+extern crate self as spin;
+extern crate self as trueos_time;
+pub struct Mutex<T>(std::sync::Mutex<T>);
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self { Self(std::sync::Mutex::new(value)) }
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() }
+}
+#[derive(Clone, Copy)]
+pub struct Duration(u64);
+impl Duration { pub const fn from_millis(ms: u64) -> Self { Self(ms) } }
+pub struct Timer;
+impl Timer { pub async fn after(_: Duration) {} }
+pub mod signal {
+    use std::{marker::PhantomData, sync::Mutex};
+    pub struct Signal<M, T>(Mutex<Option<T>>, PhantomData<M>);
+    impl<M, T> Signal<M, T> {
+        pub const fn new() -> Self { Self(Mutex::new(None), PhantomData) }
+        pub fn signal(&self, value: T) { *self.0.lock().unwrap() = Some(value); }
+        pub async fn wait(&self) -> T {
+            loop {
+                if let Some(value) = self.0.lock().unwrap().take() { return value; }
+                std::thread::yield_now();
+            }
+        }
+    }
+}
+mod wait { pub struct EmbassySpinRawMutex; }
+mod ui4 {
+    pub mod text_blit {
+        pub fn stamp() -> u64 { 0 }
+        pub fn nanos(ticks: u64) -> u64 { ticks }
+    }
+    pub fn output_dimensions() -> Option<(u32, u32)> { None }
+    pub fn physical_extent_pixels(_: u32, _: u32) -> Option<(u32, u32)> { None }
+}
+mod intel {
+    pub fn physical_extent_pixels_fraction(_: u32, _: u32, _: u32) -> Option<(u32, u32)> { None }
+}
+mod r { pub mod blocking {
+    pub type BlockingJobFn = Box<dyn FnOnce() + Send + 'static>;
+    pub fn try_spawn_blocking_job_with_purpose(
+        _: BlockingJobFn, _: &'static str,
+    ) -> Result<(), BlockingJobFn> { Err(Box::new(|| {})) }
+} }
+''',
+    "src/spirit/gpu_logger.rs": r'''
+extern crate self as spin;
+extern crate self as trueos_time;
+pub struct Mutex<T>(std::sync::Mutex<T>);
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self { Self(std::sync::Mutex::new(value)) }
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() }
+}
+#[derive(Clone, Copy)]
+pub struct Instant(std::time::Instant);
+impl Instant {
+    pub fn now() -> Self { Self(std::time::Instant::now()) }
+    pub fn as_millis(&self) -> u64 { self.0.elapsed().as_millis() as u64 }
+}
+struct SpiritSurfaceLayout { width: u32, height: u32, pitch_bytes: u32, byte_len: usize }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct GpgpuRect { x: i32, y: i32, width: u32, height: u32 }
+impl GpgpuRect {
+    const fn new(x: i32, y: i32, width: u32, height: u32) -> Self { Self { x, y, width, height } }
+}
+#[derive(Clone, Copy)]
+struct GpgpuSolidRect { rect: GpgpuRect, color_rgba: u32 }
+mod intel { pub mod gpgpu { pub(crate) use crate::{GpgpuRect, GpgpuSolidRect}; } }
+''',
+    "src/net/iwl_ax201_scan.rs": r'''
+mod net {
+    #[path = "@ROOT@/src/net/iwl_ax201_fw.rs"]
+    pub mod iwl_ax201_fw;
+    pub mod wifi {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum WifiSecurity { Open, WEP, WPA, WPA2, WPA3, Unknown }
+        #[derive(Clone, Debug)]
+        pub struct WifiNetwork {
+            pub ssid: String,
+            pub bssid: [u8; 6],
+            pub channel: u8,
+            pub signal_dbm: i8,
+            pub security: WifiSecurity,
+            pub frequency_mhz: u16,
+        }
+    }
+}
+''',
+    "src/efi/smbios.rs": r'''
+mod limine {
+    pub fn smbios_entry_point_addresses() -> Option<(u64, u64)> { None }
+    pub fn try_as_phys_addr(_: u64) -> Option<u64> { None }
+    pub fn memmap_contains_phys_range(_: u64, _: usize) -> bool { false }
+}
+mod pci { pub mod mmio {
+    pub fn map_mmio_region_exact(_: u64, _: usize) -> Result<std::ptr::NonNull<u8>, ()> { Err(()) }
+} }
+''',
+}
+
+CARGO_MODULES = {"src/r/services/hull_font_service.rs"}
 
 
 def toolchain() -> str:
@@ -106,10 +244,29 @@ def toolchain() -> str:
     return match.group(1)
 
 
-def harness(source: Path) -> str:
+def harness(relative: str, source: Path) -> str:
+    shim = SHIMS.get(relative, "").replace("@ROOT@", ROOT.as_posix())
+    if relative == "src/intel/render/picasso_vue_compare.rs":
+        pipeline = "src/intel/render/pipeline.rs"
+        shim = shim.replace(
+            "@PICASSO_RECORD@",
+            constant(pipeline, "PICASSO_VUE_POSITION_RECORD_DWORDS") + "\n"
+            + constant(pipeline, "PICASSO_VUE_PBR_RECORD_DWORDS") + "\n"
+            + item(pipeline, "picasso_vue_record_dwords"),
+        )
+    if shim:
+        return (
+            "#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]\n"
+            "extern crate alloc;\n"
+            + COMMON_PRELUDE + shim
+            + "mod subject { include!(" + json.dumps(str(source)) + "); use super::*; }\n"
+        )
     return (
         "#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]\n"
         "extern crate alloc;\n"
+        + COMMON_PRELUDE
+        + shim
+        + "\n"
         f"#[path={json.dumps(str(source))}]\n"
         "mod subject;\n"
     )
@@ -126,7 +283,34 @@ def run_module(relative: str, work_root: Path, channel: str) -> tuple[str, int, 
     module_dir.mkdir()
     harness_path = module_dir / "harness.rs"
     binary = module_dir / "unit-tests"
-    harness_path.write_text(harness(source))
+    included_source = source
+    if relative in SHIMS:
+        # include! cannot retain inner module docs after the outer shim items.
+        # Normalizing only those documentation markers keeps every executable
+        # token and every inline test byte-for-byte unchanged in the fixture.
+        included_source = module_dir / "source.rs"
+        included_source.write_text(re.sub(r"(?m)^//!", "//", source.read_text()))
+    harness_path.write_text(harness(relative, included_source))
+    if relative in CARGO_MODULES:
+        (module_dir / "Cargo.toml").write_text(
+            '[package]\nname="trueos-source-unit"\nversion="0.0.0"\nedition="2024"\n'
+            '[workspace]\n[lib]\npath="harness.rs"\n[dependencies]\n'
+            f'microfont={{path={json.dumps(str(ROOT / "vendor/microfont"))},default-features=false,features=["raster"]}}\n'
+            'libm="0.2"\n'
+        )
+        executed = subprocess.run(
+            ["cargo", "+" + channel, "test", "--offline", "--quiet",
+             "--manifest-path", str(module_dir / "Cargo.toml"),
+             "--target", "x86_64-unknown-linux-gnu", "--", "--test-threads=1"],
+            cwd=module_dir, capture_output=True, text=True,
+            env={**os.environ, "CARGO_TARGET_DIR": str(ROOT / "tgt/host-src-unit-tests")},
+        )
+        if executed.returncode:
+            return relative, 0, (executed.stdout + executed.stderr).strip()
+        result = re.search(r"test result: ok\. (\d+) passed; 0 failed;", executed.stdout)
+        if result is None:
+            return relative, 0, "Cargo test exited without a pass summary"
+        return relative, int(result.group(1)), None
     compiled = subprocess.run(
         [
             "rustc",

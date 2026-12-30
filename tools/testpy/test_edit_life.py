@@ -8,9 +8,8 @@ from pathlib import Path
 import time
 
 from edit_life_contracts import (
+    adversarial,
     capture,
-    division,
-    encoder,
     failure,
     hex_font,
     hex_paint,
@@ -28,8 +27,7 @@ from edit_life_contracts import (
 CASES = (
     ("terminal", terminal.main),
     ("capture", capture.main),
-    ("division", division.main),
-    ("encoder", encoder.main),
+    ("adversarial", adversarial.main),
     ("failure", failure.main),
     ("imports", imports.main),
     ("lane", lane.main),

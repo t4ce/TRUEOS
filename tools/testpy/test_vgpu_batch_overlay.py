@@ -5,18 +5,13 @@ import re
 import subprocess
 import tempfile
 
+from source_contract import block as balanced_block
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def block(source, start):
-    begin = source.index(start)
-    opening = source.index('{', begin)
-    depth = 1
-    end = opening + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[begin:end]
+    return balanced_block(source, start, is_source=True)
 
 
 def main():

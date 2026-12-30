@@ -11,6 +11,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from .scenarios import EDIT_LIFE_SCENARIOS, INVALID_SCENARIOS
+
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -31,11 +33,56 @@ def compile_fixture(directory: Path, body: str, name: str, test: bool = False) -
     return binary
 
 
-def run(*, benchmark: bool = False) -> None:
+def adversarial_tests() -> str:
+    valid = "\n".join(
+        f"    check({scenario.width}, {scenario.height}, {scenario.cell_width}, {scenario.cell_height});"
+        for scenario in EDIT_LIFE_SCENARIOS
+    )
+    invalid = "\n".join(
+        f"    reject({scenario.width}, {scenario.height}, {scenario.cell_width}, {scenario.cell_height});"
+        for scenario in INVALID_SCENARIOS
+    )
+    return r'''
+#[cfg(test)]
+mod adversarial_viewport_matrix {
+    fn check(width: u32, height: u32, cell_width: u32, cell_height: u32) {
+        let columns = width.div_ceil(cell_width);
+        let rows = height.div_ceil(cell_height);
+        let cells: Vec<[u32; 4]> = (0..columns * rows)
+            .map(|index| [if index % 17 == 0 { 0x80_0000_41 } else { 0x80_0000_20 }, 0xffff_ffff, 0xff00_0000, 0])
+            .collect();
+        let mut life = crate::model::Life::new(width, height).unwrap();
+        assert!(life.snapshot_hex(&cells, columns, cell_width, cell_height, true, true));
+        assert_eq!(life.extent(), (width, height));
+        for (x, y) in [(0, 0), (width / 2, height / 2), (width - 1, height - 1)] {
+            assert_ne!(life.hex_pixel(x, y)[3], 0);
+        }
+    }
+    fn reject(width: u32, height: u32, cell_width: u32, cell_height: u32) {
+        if let Some(mut life) = crate::model::Life::new(width, height) {
+            let columns = width.div_ceil(cell_width.max(1));
+            let rows = height.div_ceil(cell_height.max(1));
+            let cells = vec![[0; 4]; columns as usize * rows as usize];
+            assert!(!life.snapshot_hex(&cells, columns, cell_width, cell_height, true, true));
+        }
+    }
+    #[test]
+    fn cpu_model_accepts_every_encoder_and_division_scenario_and_rejects_invalid_extents() {
+@VALID@
+@INVALID@
+    }
+}
+'''.replace("@VALID@", valid).replace("@INVALID@", invalid)
+
+
+def run(*, benchmark: bool = False, adversarial: bool = False, only_adversarial: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="trueos-edit-life-model-") as temporary:
         directory = Path(temporary)
-        tests = compile_fixture(directory, "", "tests", test=True)
-        subprocess.run([str(tests)], check=True)
+        tests = compile_fixture(directory, adversarial_tests() if adversarial else "", "tests", test=True)
+        command = [str(tests)]
+        if only_adversarial:
+            command += ["--exact", "adversarial_viewport_matrix::cpu_model_accepts_every_encoder_and_division_scenario_and_rejects_invalid_extents"]
+        subprocess.run(command, check=True)
         if benchmark:
             _run_benchmark(directory)
 

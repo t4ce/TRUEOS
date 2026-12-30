@@ -544,7 +544,10 @@ prologue. Expansion tests independently invert the physical nearest mapping for
 partitions cover every physical pixel exactly once. Encoder tests execute the
 actual six-mode encoder against bounded storage, inspecting all eight bindings,
 the five direct vectors, padded canonical pitch, uniform/local-ID payloads and
-the exact batch/result clear ranges. Import-retirement tests check exact physical ownership, missing and
+the exact batch/result clear ranges. One shared adversarial table runs the
+encoder, the C++ canonical partition check and the CPU `Life` model over the
+same 1×1, prime-cell, SIMD16-tail and 4096×2160 scenarios, with separate zero,
+oversized-cell and overflowing-extent rejection cases. Import-retirement tests check exact physical ownership, missing and
 partial imports, cache-policy role reuse, pending work and failure retention.
 Lane tests exercise priority, identity, nonoverlapping control storage,
 optional boot admission, exact quarantine and private-resource retirement.
