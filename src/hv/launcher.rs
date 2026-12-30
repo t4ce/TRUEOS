@@ -64,6 +64,24 @@ pub(crate) fn enqueue(
     request: LaunchRequest,
     observer: Option<Box<dyn LaunchObserver>>,
 ) -> Result<super::matrix::AppReceipt, String> {
+    enqueue_with_observer(request, observer, None)
+}
+
+/// Queue a launch while allowing the caller that selected the presentation
+/// policy to keep its own lifecycle observer alongside one supplied by the
+/// admission requester.
+pub(crate) fn enqueue_with_observer(
+    request: LaunchRequest,
+    observer: Option<Box<dyn LaunchObserver>>,
+    additional: Option<Box<dyn LaunchObserver>>,
+) -> Result<super::matrix::AppReceipt, String> {
+    let mut observers = Vec::with_capacity(2);
+    if let Some(observer) = observer {
+        observers.push(observer);
+    }
+    if let Some(observer) = additional {
+        observers.push(observer);
+    }
     let timing = super::launch_timing::Trace::for_archive(&request.archive);
     let prebind_started = trueos_time::Instant::now();
     let (required, unpacked) = timing.measure("prebind", || super::blueprint::prebind_required_readiness(&request.bytes))?;
@@ -77,7 +95,7 @@ pub(crate) fn enqueue(
         placement: crate::r::spawn_spec::SpawnPlacement::Worker,
     }).map_err(|error| alloc::format!("apps: launch carrier unavailable: {}",error.as_str()))?;
     let (target, receipt) = timing.measure("matrix_reserve", || super::matrix::reserve(&request.archive, &request.bytes))?;
-    if observer.is_some() {
+    if !observers.is_empty() {
         super::matrix::observe_completion(&target);
     }
     let frontend = request.frontend;
@@ -92,7 +110,7 @@ pub(crate) fn enqueue(
         }
     }
     let queue = timing.span("launch_queue");
-    let task = match launch_task(request, target.clone(), required, unpacked, observer, timing, queue, worker.lease) {
+    let task = match launch_task(request, target.clone(), required, unpacked, observers, timing, queue, worker.lease) {
         Ok(task) => task,
         Err(_) => {
             super::matrix::discard(&target);
@@ -119,7 +137,7 @@ async fn launch_task(
     target: crate::shell3::MatrixTarget,
     required: u32,
     unpacked: Vec<u8>,
-    observer: Option<Box<dyn LaunchObserver>>,
+    observers: Vec<Box<dyn LaunchObserver>>,
     timing: super::launch_timing::Trace,
     mut queue: super::launch_timing::Span,
     queue_carrier: super::lane::LaneLease,
@@ -131,10 +149,10 @@ async fn launch_task(
     let live = || {
         crate::shell3::matrix_target::matrix_slot_is_live(&crate::shell3::matrix_target_slot_lease(
             &target,
-        )) && observer.as_ref().map_or(true, |owner| owner.is_live())
+        )) && observers.iter().all(|owner| owner.is_live())
     };
     let finish = |vm, error: Option<String>, reason: Option<String>| {
-        if let Some(owner) = &observer {
+        for owner in &observers {
             owner.finished(&target, vm, error.as_deref(), reason.as_deref());
         }
         if let Some(error) = &error {
@@ -197,7 +215,7 @@ async fn launch_task(
                 result
                     .map(|()| {
                         let run = super::vm_run_generation(vm);
-                        if let Some(owner) = &observer {
+                        for owner in &observers {
                             owner.started(vm);
                         }
                         (vm, run)
@@ -230,7 +248,7 @@ async fn launch_task(
         let state = super::vm_state(vm);
         // Offline publication precedes Matrix retirement. Observed launches
         // must wait for that retirement snapshot, rather than race teardown.
-        if observer.is_none()
+        if observers.is_empty()
             && (super::vm_run_generation(vm) != run || (!state.running && !state.starting))
         {
             break;

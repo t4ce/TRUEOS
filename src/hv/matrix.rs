@@ -156,6 +156,36 @@ pub(crate) fn app(name: &str, lifetime: Option<u64>) -> Option<AppReceipt> {
         })
         .map(|entry| entry.receipt.clone())
 }
+
+/// Find a live VM for an archive name, used to observe post-download launches whose
+/// requester went through the App Store controller rather than the direct launch path.
+pub(crate) fn running_app_by_archive(name: &str) -> Option<(AppReceipt, u8)> {
+    let wanted = name.strip_suffix(".bp").unwrap_or(name);
+    let receipts = APPS
+        .lock()
+        .iter()
+        .map(|entry| entry.receipt.clone())
+        .filter(|receipt| {
+            receipt
+                .app
+                .strip_suffix(".bp")
+                .unwrap_or(receipt.app.as_str())
+                .eq_ignore_ascii_case(wanted)
+        })
+        .collect::<Vec<_>>();
+    receipts.into_iter().find_map(|receipt| {
+        running_app(&receipt.slot, receipt.lifetime)
+    })
+}
+
+pub(crate) fn running_app(slot: &str, lifetime: u64) -> Option<(AppReceipt, u8)> {
+    let vm = vm_for_slot(slot, lifetime)?;
+    let state = super::vm_state(vm);
+    if !state.running || state.starting || state.stop_requested {
+        return None;
+    }
+    app(slot, Some(lifetime)).map(|receipt| (receipt, vm))
+}
 pub(crate) fn vm_for_lease(lease: &MatrixSlotLease) -> Option<u8> {
     super::trueos_vm_ids
         .iter()

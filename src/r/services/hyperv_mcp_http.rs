@@ -75,7 +75,7 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
             (
                 200,
                 format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List installed buildins and blueprints plus launchable apps from the latest App Store online catalogue","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Asynchronously ask the App Store to reload the upstream catalogue, then call list_apps to observe the new revision","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch an installed app or install-and-launch an online catalogue app by ID. Terminal apps open in a fresh Shell3; UI4-only and headless apps stay in their Matrix slot without taking over the caller terminal","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health, installed apps, and online catalogue state","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List installed buildins and blueprints plus launchable apps from the latest App Store online catalogue","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Asynchronously ask the App Store to reload the upstream catalogue, then call list_apps to observe the new revision","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch an installed app or install-and-launch an online catalogue app by ID. Wait up to 3 seconds for a directly launched app to report VM admission, failure, or exit, and return its Matrix slot when known. An online request reports App Store controller progress without claiming the requested app started. Terminal apps open in a fresh Shell3; UI4-only and headless apps stay in their Matrix slot without taking over the caller terminal","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health, installed apps, and online catalogue state","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
                 ),
             )
         }
@@ -92,6 +92,58 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
             };
             rpc_error(&id.to_string(), -32601, "Method not found")
         }
+    }
+}
+
+/// Production MCP entry point. All calls except `start_app` use the immediate dispatcher; a launch
+/// gets a bounded observation window so its tool result can contain lifecycle evidence instead of
+/// merely a handle that still has to be checked by the caller.
+async fn handle_mcp_request_observed(body: &[u8]) -> (u16, String) {
+    let Ok(request) = serde_json::from_slice::<Value>(body) else {
+        return handle_mcp_request(body);
+    };
+    if request.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return handle_mcp_request(body);
+    }
+    let Some(id) = request.get("id") else {
+        return handle_mcp_request(body);
+    };
+    let Some(params) = request.get("params") else {
+        return handle_mcp_request(body);
+    };
+    if params.get("name").and_then(Value::as_str) != Some("start_app") {
+        return handle_mcp_request(body);
+    }
+    let id = id.to_string();
+    let args = params.get("arguments").unwrap_or(&Value::Null);
+    let Some(app_id) = args.get("app_id").and_then(Value::as_str) else {
+        return invalid_params(&id, "missing app_id");
+    };
+    let dock_corner = args
+        .get("dock_corner")
+        .and_then(Value::as_str)
+        .and_then(|corner| match corner {
+            "TopLeft" => Some(DockCorner::TopLeft),
+            "TopRight" => Some(DockCorner::TopRight),
+            "BottomLeft" => Some(DockCorner::BottomLeft),
+            "BottomRight" => Some(DockCorner::BottomRight),
+            _ => None,
+        });
+    let target_window = args
+        .get("target_window")
+        .and_then(Value::as_u64)
+        .map(|window| window as u32);
+    let request = StartAppRequest {
+        app_id: String::from(app_id),
+        dock_corner,
+        target_window,
+    };
+    match hyperv_mcp_service::start_app_detailed(request) {
+        Ok(handle) => match hyperv_mcp_service::wait_for_start_app(handle).await {
+            Some(status) => tool_ok(&id, &start_observation_payload(&status)),
+            None => mcp_error(&id, HyperVMcpError::InvalidHandle),
+        },
+        Err(error) => tool_error(&id, &error),
     }
 }
 
@@ -141,6 +193,104 @@ fn json_string(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+fn optional_json_string(value: Option<&str>) -> String {
+    value.map_or_else(|| String::from("null"), json_string)
+}
+
+fn start_observation_payload(status: &hyperv_mcp_service::StartAppStatus) -> String {
+    use crate::shell3::service::AppLaunchSource;
+    use hyperv_mcp_service::StartAppPhase;
+
+    let source = match status.source {
+        Some(AppLaunchSource::AppDb) => "appdb",
+        Some(AppLaunchSource::AppStoreRequested) => "app_store_requested",
+        Some(AppLaunchSource::AppStoreDownloaded) => "app_store",
+        None => "unknown",
+    };
+    let controller = matches!(status.source, Some(AppLaunchSource::AppStoreRequested));
+    let reported_error = status.error.as_deref().or_else(|| {
+        controller
+            .then_some(status.exit_reason.as_deref())
+            .flatten()
+            .and_then(|reason| reason.strip_prefix("apps:info:"))
+    });
+    let state = if controller {
+        match status.phase {
+            StartAppPhase::Failed => "app_store_failed",
+            StartAppPhase::Exited if reported_error.is_some() => "app_store_failed",
+            StartAppPhase::Exited => "app_store_finished_unverified",
+            StartAppPhase::Queued | StartAppPhase::Started => "pending_online_launch",
+        }
+    } else {
+        match status.phase {
+            StartAppPhase::Queued => "pending",
+            StartAppPhase::Started => "started",
+            StartAppPhase::Exited => "exited",
+            StartAppPhase::Failed => "failed",
+        }
+    };
+    let message = match (controller, status.phase) {
+        (false, StartAppPhase::Started) => {
+            "The launch worker reported VM admission. This confirms the app VM started; it does not prove that the UI is usable or that it will remain running."
+        }
+        (false, StartAppPhase::Queued) => {
+            "Launch admission succeeded, but no VM start or failure was reported within 3000 ms. Startup remains unverified."
+        }
+        (false, StartAppPhase::Exited) => {
+            "The VM started and exited during the observation window. See exit_reason for the reported cause, if any."
+        }
+        (false, StartAppPhase::Failed) => {
+            "The launch worker reported that the app failed before or during VM startup."
+        }
+        (true, StartAppPhase::Failed) => {
+            "The App Store launch controller failed. The requested online app was not confirmed running."
+        }
+        (true, StartAppPhase::Exited) if reported_error.is_some() => {
+            "The App Store reported an error while fetching or preparing the online app. The requested app was not confirmed running."
+        }
+        (true, StartAppPhase::Exited) => {
+            "The App Store controller exited. The requested online app may still have been handled, but MCP did not receive a confirmed app launch."
+        }
+        (true, StartAppPhase::Queued | StartAppPhase::Started) => {
+            "The app was not in AppDB, so an online pull was requested. App Store is handling the fetch and separate app launch; the requested app has not been confirmed running."
+        }
+    };
+    let vm_slot = status.vm.map_or_else(|| String::from("null"), |vm| vm.to_string());
+    let app_slot = if controller {
+        String::from("null")
+    } else {
+        json_string(&status.slot)
+    };
+    let app_vm_slot = if controller {
+        String::from("null")
+    } else {
+        vm_slot.clone()
+    };
+    let controller_field = if controller {
+        let phase = match status.phase {
+            StartAppPhase::Queued => "queued",
+            StartAppPhase::Started => "started",
+            StartAppPhase::Exited => "exited",
+            StartAppPhase::Failed => "failed",
+        };
+        format!(
+            r#","app_store_controller":{{"phase":"{phase}","matrix_slot":{},"vm_slot":{vm_slot}}}"#,
+            json_string(&status.slot)
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"{{{{"handle":{},"app_id":{},"state":"{state}","source":"{source}","matrix_slot":{app_slot},"vm_slot":{app_vm_slot},"confirmed_started":{},"message":{},"error":{},"exit_reason":{}{controller_field}}}}}"#,
+        status.handle.0,
+        json_string(&status.app_id),
+        !controller && status.phase == StartAppPhase::Started,
+        json_string(message),
+        optional_json_string(reported_error),
+        optional_json_string(status.exit_reason.as_deref()),
+    )
 }
 
 fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
@@ -211,9 +361,26 @@ fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
                 if idx != 0 {
                     items.push(',');
                 }
+                let phase = match entry.phase {
+                    hyperv_mcp_service::StartAppPhase::Queued => "queued",
+                    hyperv_mcp_service::StartAppPhase::Started => "started",
+                    hyperv_mcp_service::StartAppPhase::Exited => "exited",
+                    hyperv_mcp_service::StartAppPhase::Failed => "failed",
+                };
+                let source = match entry.source {
+                    Some(crate::shell3::service::AppLaunchSource::AppDb) => "appdb",
+                    Some(crate::shell3::service::AppLaunchSource::AppStoreRequested) => {
+                        "app_store_requested"
+                    }
+                    Some(crate::shell3::service::AppLaunchSource::AppStoreDownloaded) => "app_store",
+                    None => "unknown",
+                };
+                let vm_slot = entry.vm.map_or_else(|| String::from("null"), |vm| vm.to_string());
                 items.push_str(&format!(
-                    r#"{{"handle":{},"app_id":"{}"}}"#,
-                    entry.handle.0, entry.app_id
+                    r#"{{"handle":{},"app_id":{},"phase":"{phase}","source":"{source}","matrix_slot":{},"vm_slot":{vm_slot}}}"#,
+                    entry.handle.0,
+                    json_string(&entry.app_id),
+                    json_string(&entry.slot),
                 ));
             }
             let payload = format!(r#"{{"running":[{items}]}}"#);
@@ -277,10 +444,15 @@ fn mcp_error(id: &str, err: HyperVMcpError) -> (u16, String) {
         HyperVMcpError::InvalidHandle => "invalid handle",
         HyperVMcpError::Busy => "busy",
     };
+    tool_error(id, msg)
+}
+
+fn tool_error(id: &str, message: &str) -> (u16, String) {
     (
         200,
         format!(
-            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":"{msg}"}}],"isError":true}}}}"#
+            r#"{{"jsonrpc":"2.0","id":{id},"result":{{"content":[{{"type":"text","text":{}}}],"isError":true}}}}"#,
+            json_string(message)
         ),
     )
 }
@@ -322,6 +494,7 @@ impl HttpReply {
     }
 }
 
+#[cfg(test)]
 fn dispatch_http_request(
     method: &str,
     path: &str,
@@ -348,6 +521,36 @@ fn dispatch_http_request(
         return HttpReply::empty(400);
     }
     let (status, body) = handle_mcp_request(body);
+    HttpReply {
+        status,
+        body,
+        allow_post: false,
+    }
+}
+
+async fn dispatch_http_request_observed(
+    method: &str,
+    path: &str,
+    headers: &HttpHeaders<'_>,
+    body: &[u8],
+) -> HttpReply {
+    if path != MCP_PATH {
+        return HttpReply::empty(404);
+    }
+    if headers.origin_present || headers.host != Some(LOCAL_HOST) {
+        return HttpReply::empty(403);
+    }
+    if method != "POST" {
+        let mut reply = HttpReply::empty(405);
+        reply.allow_post = true;
+        return reply;
+    }
+    if let Some(version) = headers.protocol_version
+        && !SUPPORTED_VERSIONS.contains(&version)
+    {
+        return HttpReply::empty(400);
+    }
+    let (status, body) = handle_mcp_request_observed(body).await;
     HttpReply {
         status,
         body,
@@ -554,7 +757,9 @@ pub async fn hyperv_mcp_http_task() {
                             path,
                             headers,
                             body,
-                        } => dispatch_http_request(method, path, &headers, body),
+                        } => {
+                            dispatch_http_request_observed(method, path, &headers, body).await
+                        }
                     };
                     let reason = match reply.status {
                         200 => "OK",
@@ -735,5 +940,75 @@ mod tests {
         assert_eq!(reply.status, 200);
         let response: Value = serde_json::from_str(&reply.body).expect("JSON-RPC error");
         assert_eq!(response["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn launch_response_distinguishes_vm_admission_from_an_app_store_controller() {
+        let direct = hyperv_mcp_service::StartAppStatus {
+            handle: AppHandle(7),
+            app_id: String::from("gridpaper"),
+            phase: hyperv_mcp_service::StartAppPhase::Started,
+            source: Some(crate::shell3::service::AppLaunchSource::AppDb),
+            slot: String::from("app-gridpaper-3"),
+            vm: Some(4),
+            error: None,
+            exit_reason: None,
+        };
+        let payload: Value = serde_json::from_str(&start_observation_payload(&direct))
+            .expect("direct launch payload");
+        assert_eq!(payload["state"], "started");
+        assert_eq!(payload["confirmed_started"], true);
+        assert_eq!(payload["matrix_slot"], "app-gridpaper-3");
+        assert_eq!(payload["vm_slot"], 4);
+
+        let online = hyperv_mcp_service::StartAppStatus {
+            handle: AppHandle(8),
+            app_id: String::from("large-download"),
+            phase: hyperv_mcp_service::StartAppPhase::Started,
+            source: Some(crate::shell3::service::AppLaunchSource::AppStoreRequested),
+            slot: String::from("app-apps-9"),
+            vm: Some(6),
+            error: None,
+            exit_reason: None,
+        };
+        let payload: Value = serde_json::from_str(&start_observation_payload(&online))
+            .expect("online launch payload");
+        assert_eq!(payload["state"], "pending_online_launch");
+        assert_eq!(payload["confirmed_started"], false);
+        assert_eq!(payload["app_store_controller"]["vm_slot"], 6);
+        assert!(payload["matrix_slot"].is_null());
+
+        let downloaded = hyperv_mcp_service::StartAppStatus {
+            phase: hyperv_mcp_service::StartAppPhase::Started,
+            source: Some(crate::shell3::service::AppLaunchSource::AppStoreDownloaded),
+            slot: String::from("app-large-download-11"),
+            vm: Some(8),
+            ..online
+        };
+        let payload: Value = serde_json::from_str(&start_observation_payload(&downloaded))
+            .expect("downloaded launch payload");
+        assert_eq!(payload["state"], "started");
+        assert_eq!(payload["source"], "app_store");
+        assert_eq!(payload["confirmed_started"], true);
+        assert_eq!(payload["matrix_slot"], "app-large-download-11");
+        assert!(payload.get("app_store_controller").is_none());
+
+        let failed_fetch = hyperv_mcp_service::StartAppStatus {
+            handle: AppHandle(9),
+            app_id: String::from("large-download"),
+            phase: hyperv_mcp_service::StartAppPhase::Exited,
+            source: Some(crate::shell3::service::AppLaunchSource::AppStoreRequested),
+            slot: String::from("app-apps-10"),
+            vm: Some(5),
+            error: None,
+            exit_reason: Some(String::from(
+                "apps:info:Could not fetch app catalog (https://trueos.eu/apps). DNS lookup failed",
+            )),
+        };
+        let payload: Value = serde_json::from_str(&start_observation_payload(&failed_fetch))
+            .expect("failed fetch payload");
+        assert_eq!(payload["state"], "app_store_failed");
+        assert_eq!(payload["confirmed_started"], false);
+        assert!(payload["error"].as_str().unwrap().starts_with("Could not fetch"));
     }
 }

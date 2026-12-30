@@ -14,8 +14,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use spin::Mutex;
 
+use crate::shell3::service::AppLaunchSource;
+
 /// Idle grace window before the single pull-mode AppDB instance is closed.
 pub const APPDB_IDLE_CLOSE_MS: u64 = 8_000;
+/// Bound how long an MCP launch waits for a directly launched app to reach VM admission.
+/// Downloads and the bounded readiness window can legitimately take longer.
+pub const START_APP_OBSERVE_MS: u64 = 3_000;
+/// Give a just-admitted app one short observation interval so an immediate exit is reported.
+pub const START_APP_SETTLE_MS: u64 = 250;
 
 /// Optional target corner when launching an app window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,6 +77,28 @@ pub enum AppRunState {
     Paused,
 }
 
+/// Observed launch progress for an MCP handle. `Started` and `Exited` are reports from the
+/// actual launch worker, not inferences from elapsed time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StartAppPhase {
+    Queued,
+    Started,
+    Exited,
+    Failed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StartAppStatus {
+    pub handle: AppHandle,
+    pub app_id: String,
+    pub phase: StartAppPhase,
+    pub source: Option<AppLaunchSource>,
+    pub slot: String,
+    pub vm: Option<u8>,
+    pub error: Option<String>,
+    pub exit_reason: Option<String>,
+}
+
 /// Snapshot returned by `status`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AppStatus {
@@ -77,6 +106,10 @@ pub struct AppStatus {
     pub app_id: String,
     pub state: AppRunState,
     pub dock_corner: Option<DockCorner>,
+    pub phase: StartAppPhase,
+    pub source: Option<AppLaunchSource>,
+    pub slot: String,
+    pub vm: Option<u8>,
 }
 
 /// Summary returned by `peer`.
@@ -106,6 +139,12 @@ struct RunningApp {
     dock_corner: Option<DockCorner>,
     slot: String,
     lifetime: u64,
+    phase: StartAppPhase,
+    source: Option<AppLaunchSource>,
+    vm: Option<u8>,
+    error: Option<String>,
+    exit_reason: Option<String>,
+    online_baseline_lifetime: Option<u64>,
 }
 
 struct State {
@@ -292,48 +331,251 @@ pub fn set_catalog(entries: Vec<AppEntry>) {
 /// frame, and headless services remain attached only to their Matrix slot.
 /// An explicit `target_window` retains the caller-selected frontend route.
 pub fn start_app(req: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
+    start_app_detailed(req).map_err(|_| HyperVMcpError::NotFound)
+}
+
+/// Detailed admission entry point for MCP transports that can return the actual launch error.
+pub fn start_app_detailed(req: StartAppRequest) -> Result<AppHandle, String> {
     if req.app_id.is_empty() {
-        return Err(HyperVMcpError::NotFound);
+        return Err(String::from("app_id must not be empty"));
     }
+    let online_baseline_lifetime = crate::hv::matrix::running_app_by_archive(&req.app_id)
+        .map(|(receipt, _)| receipt.lifetime);
+    let handle = {
+        let mut state = STATE.lock();
+        let handle = AppHandle(state.next_handle);
+        state.next_handle = state.next_handle.wrapping_add(1);
+        state.running.push(RunningApp {
+            handle,
+            app_id: req.app_id.clone(),
+            state: AppRunState::Running,
+            dock_corner: req.dock_corner,
+            slot: String::new(),
+            lifetime: 0,
+            phase: StartAppPhase::Queued,
+            source: None,
+            vm: None,
+            error: None,
+            exit_reason: None,
+            online_baseline_lifetime,
+        });
+        handle
+    };
+    let observer: alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver> =
+        alloc::boxed::Box::new(StartAppObserver { handle });
     let explicit_frontend = req.target_window
         .and_then(crate::ui4::WindowId::from_raw)
         .and_then(crate::shell3::tui::frontend_for_window);
     let launched = if let Some(frontend) = explicit_frontend {
-        crate::shell3::service::launch_app(req.app_id.as_str(), frontend).map(|app| {
-            crate::shell3::tui::queue_launch(frontend.id, app.clone());
-            app
-        })
+        crate::shell3::service::launch_app_observed(req.app_id.as_str(), frontend, Some(observer))
+            .map(|(app, source)| {
+                crate::shell3::tui::queue_launch(frontend.id, app.clone());
+                (app, source)
+            })
     } else {
-        crate::shell3::service::launch_app_for_hypervisor(req.app_id.as_str()).map(|(app, _)| app)
+        crate::shell3::service::launch_app_for_hypervisor_observed(
+            req.app_id.as_str(),
+            Some(observer),
+        )
+        .map(|(app, _, source)| (app, source))
     };
-    let (slot, lifetime) = match launched {
-        Ok(app) => {
+    match launched {
+        Ok((app, source)) => {
             let slot = app.slot.clone();
             let lifetime = app.lifetime;
             crate::log_info!(target: "hyperv_mcp";
                 "hyperv_mcp: start_app app={} target_window={:?} frontend={:?} slot={} queued=true\n",
                 req.app_id, req.target_window, explicit_frontend.map(|frontend| frontend.id), app.slot);
-            (slot, lifetime)
+            let mut state = STATE.lock();
+            if let Some(entry) = state.running.iter_mut().find(|entry| entry.handle == handle) {
+                entry.slot = slot;
+                entry.lifetime = lifetime;
+                entry.source = Some(source);
+            }
         }
         Err(err) => {
             crate::log_warn!(target: "hyperv_mcp";
                 "hyperv_mcp: launch_app failed app={} target_window={:?} frontend={:?} err={}\n",
                 req.app_id, req.target_window, explicit_frontend.map(|frontend| frontend.id), err);
-            return Err(HyperVMcpError::NotFound);
+            STATE.lock().running.retain(|entry| entry.handle != handle);
+            return Err(err);
         }
-    };
-    let mut state = STATE.lock();
-    let handle = AppHandle(state.next_handle);
-    state.next_handle = state.next_handle.wrapping_add(1);
-    state.running.push(RunningApp {
-        handle,
-        app_id: req.app_id,
-        state: AppRunState::Running,
-        dock_corner: req.dock_corner,
-        slot,
-        lifetime,
-    });
+    }
     Ok(handle)
+}
+
+struct StartAppObserver {
+    handle: AppHandle,
+}
+
+impl crate::hv::launcher::LaunchObserver for StartAppObserver {
+    fn started(&self, vm: u8) {
+        if let Some(entry) = STATE
+            .lock()
+            .running
+            .iter_mut()
+            .find(|entry| entry.handle == self.handle)
+        {
+            entry.phase = StartAppPhase::Started;
+            entry.vm = Some(vm);
+        }
+    }
+
+    fn finished(
+        &self,
+        target: &crate::shell3::MatrixTarget,
+        vm: Option<u8>,
+        error: Option<&str>,
+        reason: Option<&str>,
+    ) {
+        if let Some(entry) = STATE
+            .lock()
+            .running
+            .iter_mut()
+            .find(|entry| entry.handle == self.handle)
+        {
+            if entry.source != Some(AppLaunchSource::AppStoreDownloaded) {
+                if vm.is_some() {
+                    entry.vm = vm;
+                    if entry.phase == StartAppPhase::Queued {
+                        entry.phase = StartAppPhase::Started;
+                    }
+                }
+                if let Some(error) = error {
+                    entry.phase = StartAppPhase::Failed;
+                    entry.error = Some(String::from(error));
+                } else {
+                    entry.phase = StartAppPhase::Exited;
+                }
+                entry.exit_reason = reason.map(String::from);
+            }
+        }
+        // The observed launch keeps its Matrix identity through retirement so
+        // completion and the VM identity cannot race. For a VM that actually
+        // started, this observer now owns the final release.
+        if vm.is_some() {
+            crate::hv::matrix::discard(target);
+        }
+    }
+}
+
+/// The App Store controller is a separate VM. Once its pull requests a launch, look for the
+/// downloaded archive's actual VM in the Matrix registry and promote that evidence onto the
+/// original handle. A lifetime that was already running before the request is not new evidence.
+fn observe_online_target(handle: AppHandle) {
+    let candidate = STATE
+        .lock()
+        .running
+        .iter()
+        .find(|entry| {
+            entry.handle == handle
+                && entry.source == Some(AppLaunchSource::AppStoreRequested)
+        })
+        .map(|entry| (entry.app_id.clone(), entry.online_baseline_lifetime));
+    let Some((app_id, baseline)) = candidate else {
+        return;
+    };
+    let Some((receipt, vm)) = crate::hv::matrix::running_app_by_archive(&app_id) else {
+        return;
+    };
+    if Some(receipt.lifetime) == baseline {
+        return;
+    }
+    if let Some(entry) = STATE
+        .lock()
+        .running
+        .iter_mut()
+        .find(|entry| entry.handle == handle)
+    {
+        entry.source = Some(AppLaunchSource::AppStoreDownloaded);
+        entry.phase = StartAppPhase::Started;
+        entry.slot = receipt.slot;
+        entry.lifetime = receipt.lifetime;
+        entry.vm = Some(vm);
+        entry.error = None;
+        entry.exit_reason = None;
+    }
+}
+
+fn refresh_downloaded_target(handle: AppHandle) {
+    let target = STATE
+        .lock()
+        .running
+        .iter()
+        .find(|entry| {
+            entry.handle == handle
+                && entry.source == Some(AppLaunchSource::AppStoreDownloaded)
+                && entry.phase == StartAppPhase::Started
+        })
+        .map(|entry| (entry.slot.clone(), entry.lifetime));
+    let Some((slot, lifetime)) = target else {
+        return;
+    };
+    if crate::hv::matrix::running_app(&slot, lifetime).is_some() {
+        return;
+    }
+    if let Some(entry) = STATE
+        .lock()
+        .running
+        .iter_mut()
+        .find(|entry| entry.handle == handle)
+    {
+        entry.phase = StartAppPhase::Exited;
+    }
+}
+
+pub fn start_app_status(handle: AppHandle) -> Option<StartAppStatus> {
+    STATE
+        .lock()
+        .running
+        .iter()
+        .find(|entry| entry.handle == handle)
+        .map(start_status)
+}
+
+fn start_status(entry: &RunningApp) -> StartAppStatus {
+    StartAppStatus {
+        handle: entry.handle,
+        app_id: entry.app_id.clone(),
+        phase: entry.phase,
+        source: entry.source,
+        slot: entry.slot.clone(),
+        vm: entry.vm,
+        error: entry.error.clone(),
+        exit_reason: entry.exit_reason.clone(),
+    }
+}
+
+/// Observe one MCP launch for a bounded, caller-friendly window. A direct AppDB launch can
+/// report actual VM admission or failure as soon as it happens. An online request first launches
+/// App Store, so its controller VM is retained as context but is never mistaken for the requested
+/// app; that target is still pending until the store finishes its separate download and launch.
+pub async fn wait_for_start_app(handle: AppHandle) -> Option<StartAppStatus> {
+    use trueos_time::{Duration, Instant, Timer};
+
+    let deadline = Instant::now() + Duration::from_millis(START_APP_OBSERVE_MS);
+    let mut started_at = None;
+    loop {
+        observe_online_target(handle);
+        refresh_downloaded_target(handle);
+        let status = start_app_status(handle)?;
+        let direct_started = matches!(
+            status.source,
+            Some(AppLaunchSource::AppDb | AppLaunchSource::AppStoreDownloaded)
+        )
+            && status.phase == StartAppPhase::Started;
+        let terminal = matches!(status.phase, StartAppPhase::Exited | StartAppPhase::Failed);
+        let settled_start = if direct_started {
+            let started = *started_at.get_or_insert_with(Instant::now);
+            Instant::now() >= started + Duration::from_millis(START_APP_SETTLE_MS)
+        } else {
+            false
+        };
+        if settled_start || terminal || Instant::now() >= deadline {
+            return Some(status);
+        }
+        Timer::after(Duration::from_millis(25)).await;
+    }
 }
 
 fn control_slot(slot: &str, lifetime: u64, action: &str) {
@@ -436,11 +678,16 @@ pub fn status() -> Vec<AppStatus> {
         .lock()
         .running
         .iter()
+        .filter(|entry| matches!(entry.phase, StartAppPhase::Queued | StartAppPhase::Started))
         .map(|entry| AppStatus {
             handle: entry.handle,
             app_id: entry.app_id.clone(),
             state: entry.state,
             dock_corner: entry.dock_corner,
+            phase: entry.phase,
+            source: entry.source,
+            slot: entry.slot.clone(),
+            vm: entry.vm,
         })
         .collect()
 }
@@ -449,7 +696,7 @@ pub fn status() -> Vec<AppStatus> {
 pub fn peer() -> PeerInfo {
     let state = STATE.lock();
     PeerInfo {
-        running_apps: state.running.len(),
+        running_apps: active_app_count(&state),
         catalog_apps: state.catalog.len(),
         refresh_seq: state.refresh_seq,
     }
@@ -460,7 +707,7 @@ pub fn probe() -> ProbeResult {
     let state = STATE.lock();
     ProbeResult {
         healthy: true,
-        running_apps: state.running.len(),
+        running_apps: active_app_count(&state),
         refresh_seq: state.refresh_seq,
         online_catalog_apps: state.catalog.len(),
         online_catalog_revision: state.catalog_revision,
@@ -469,5 +716,13 @@ pub fn probe() -> ProbeResult {
 
 /// Return the number of currently tracked running handles.
 pub fn running_count() -> usize {
-    STATE.lock().running.len()
+    active_app_count(&STATE.lock())
+}
+
+fn active_app_count(state: &State) -> usize {
+    state
+        .running
+        .iter()
+        .filter(|entry| matches!(entry.phase, StartAppPhase::Queued | StartAppPhase::Started))
+        .count()
 }

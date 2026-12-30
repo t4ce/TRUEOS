@@ -9,6 +9,13 @@ mod first_presentation;
 
 pub(crate) use crate::hv::matrix::AppReceipt as QueuedBlueprint;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppLaunchSource {
+    AppDb,
+    AppStoreRequested,
+    AppStoreDownloaded,
+}
+
 const TOPOLOGY_TASK_POOL_CAPACITY: usize = crate::percpu::CPU_SLOT_LIMIT;
 static SHELL_WORK_AVAILABLE: crate::wait::WaitQueue = crate::wait::WaitQueue::new();
 static SHELL3_KEYBOARD_EVENTS: spin::Mutex<VecDeque<crate::ui4::Ui4KeyboardEvent>> =
@@ -89,6 +96,14 @@ pub(crate) fn launch_app(
     name: &str,
     frontend: super::tui::Frontend,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
+    launch_app_observed(name, frontend, None).map(|(app, _)| app)
+}
+
+pub(crate) fn launch_app_observed(
+    name: &str,
+    frontend: super::tui::Frontend,
+    observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
+) -> Result<(QueuedBlueprint, AppLaunchSource), alloc::string::String> {
     let resolved = crate::r::restart::startup_alias_blueprint(name)
         .unwrap_or_else(|| alloc::string::String::from(name));
     let archive = if resolved.ends_with(".bp") {
@@ -97,10 +112,12 @@ pub(crate) fn launch_app(
         alloc::format!("{resolved}.bp")
     };
     if let Some(bytes) = crate::app_db::get(&archive)? {
-        return launch_bytes(archive, bytes, frontend);
+        return launch_bytes_with_script_observed(archive, bytes, frontend, None, observer)
+            .map(|app| (app, AppLaunchSource::AppDb));
     }
     let selector = archive.strip_suffix(".bp").unwrap_or(&archive);
-    launch_appstore(selector, frontend)
+    launch_appstore_observed(selector, frontend, observer)
+        .map(|app| (app, AppLaunchSource::AppStoreRequested))
 }
 
 pub(crate) fn launch_alias(
@@ -125,6 +142,13 @@ pub(crate) fn launch_alias(
 pub(crate) fn launch_app_for_hypervisor(
     name: &str,
 ) -> Result<(QueuedBlueprint, crate::hv::blueprint::BlueprintLaunchPresentation), alloc::string::String> {
+    launch_app_for_hypervisor_observed(name, None).map(|(app, presentation, _)| (app, presentation))
+}
+
+pub(crate) fn launch_app_for_hypervisor_observed(
+    name: &str,
+    observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
+) -> Result<(QueuedBlueprint, crate::hv::blueprint::BlueprintLaunchPresentation, AppLaunchSource), alloc::string::String> {
     let resolved = crate::r::restart::startup_alias_blueprint(name)
         .unwrap_or_else(|| alloc::string::String::from(name));
     let archive = if resolved.ends_with(".bp") { resolved } else { alloc::format!("{resolved}.bp") };
@@ -144,6 +168,7 @@ pub(crate) fn launch_app_for_hypervisor(
             store,
             crate::hv::BlueprintConsoleSurface::Terminal,
             Some(alloc::format!("pull {selector}\n")),
+            observer,
         )?;
         if let Err(error) =
             request_shell3_with_startup(Some(super::startup::Startup::QueuedBlueprint {
@@ -153,7 +178,11 @@ pub(crate) fn launch_app_for_hypervisor(
             abort_queued_launch(&app);
             return Err(alloc::format!("apps: Shell3 launch failed: {error:?}"));
         }
-        return Ok((app, crate::hv::blueprint::BlueprintLaunchPresentation::VisualTerminal));
+        return Ok((
+            app,
+            crate::hv::blueprint::BlueprintLaunchPresentation::VisualTerminal,
+            AppLaunchSource::AppStoreRequested,
+        ));
     };
     let presentation = crate::hv::blueprint::blueprint_launch_presentation(&bytes)?;
     let terminal = matches!(
@@ -170,6 +199,7 @@ pub(crate) fn launch_app_for_hypervisor(
             crate::hv::BlueprintConsoleSurface::Text
         },
         None,
+        observer,
     )?;
     if terminal {
         if let Err(error) =
@@ -181,7 +211,7 @@ pub(crate) fn launch_app_for_hypervisor(
             return Err(alloc::format!("apps: Shell3 launch failed: {error:?}"));
         }
     }
-    Ok((app, presentation))
+    Ok((app, presentation, AppLaunchSource::AppDb))
 }
 
 fn launch_bytes_detached(
@@ -189,6 +219,7 @@ fn launch_bytes_detached(
     bytes: Vec<u8>,
     console_surface: crate::hv::BlueprintConsoleSurface,
     script: Option<alloc::string::String>,
+    additional: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
     let observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>> = match archive.as_str() {
         "os.bp" => Some(alloc::boxed::Box::new(ShellLaunch)),
@@ -199,7 +230,7 @@ fn launch_bytes_detached(
     request.script = script;
     request.args = if archive == "os.bp" { super::os::arguments() } else { Vec::new() };
     request.console_surface = console_surface;
-    crate::hv::launcher::enqueue(request, observer)
+    crate::hv::launcher::enqueue_with_observer(request, observer, additional)
 }
 
 fn abort_queued_launch(app: &QueuedBlueprint) {
@@ -213,6 +244,14 @@ pub(super) fn launch_appstore(
     selector: &str,
     frontend: super::tui::Frontend,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
+    launch_appstore_observed(selector, frontend, None)
+}
+
+fn launch_appstore_observed(
+    selector: &str,
+    frontend: super::tui::Frontend,
+    observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
+) -> Result<QueuedBlueprint, alloc::string::String> {
     if selector.is_empty()
         || selector
             .chars()
@@ -222,11 +261,12 @@ pub(super) fn launch_appstore(
     }
     let store = crate::app_db::get("apps.bp")?
         .ok_or_else(|| alloc::string::String::from("apps: apps.bp is missing from AppDB"))?;
-    launch_bytes_with_script(
+    launch_bytes_with_script_observed(
         "apps.bp".into(),
         store,
         frontend,
         Some(alloc::format!("pull {selector}\n")),
+        observer,
     )
 }
 
@@ -275,11 +315,30 @@ pub(crate) fn launch_bytes_with_script(
     frontend: super::tui::Frontend,
     script: Option<alloc::string::String>,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
+    launch_bytes_with_script_observed(archive, bytes, frontend, script, None)
+}
+
+fn launch_bytes_with_script_observed(
+    archive: alloc::string::String,
+    bytes: Vec<u8>,
+    frontend: super::tui::Frontend,
+    script: Option<alloc::string::String>,
+    observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
+) -> Result<QueuedBlueprint, alloc::string::String> {
     let account = super::tui::frontend_access_account(frontend);
     let remote_input_origin = crate::app_db::is_remote_input_controller(&archive, &bytes)
         .then(|| super::tui::capture_remote_input_origin(frontend)).flatten();
     let args = if archive == "os.bp" { super::os::arguments() } else { Vec::new() };
-    launch_bytes_with_args(archive, bytes, frontend, script, args, account, remote_input_origin)
+    launch_bytes_with_args(
+        archive,
+        bytes,
+        frontend,
+        script,
+        args,
+        account,
+        remote_input_origin,
+        observer,
+    )
 }
 
 /// Guest-originated requests carry their bound principal, including `None`.
@@ -296,7 +355,16 @@ pub(crate) fn launch_bytes_with_script_for_account(
     } else {
         Vec::new()
     };
-    launch_bytes_with_args(archive, bytes, frontend, script, args, access_account, None)
+    launch_bytes_with_args(
+        archive,
+        bytes,
+        frontend,
+        script,
+        args,
+        access_account,
+        None,
+        None,
+    )
 }
 fn launch_bytes_with_args(
     archive: alloc::string::String,
@@ -306,6 +374,7 @@ fn launch_bytes_with_args(
     args: Vec<alloc::string::String>,
     access_account: Option<trueos_crypto::AccountId>,
     remote_input_origin: Option<super::tui::RemoteInputOrigin>,
+    additional: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>>,
 ) -> Result<QueuedBlueprint, alloc::string::String> {
     let observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>> = match archive.as_str() {
         "os.bp" => Some(alloc::boxed::Box::new(ShellLaunch)),
@@ -319,7 +388,7 @@ fn launch_bytes_with_args(
     request.remote_input_origin = remote_input_origin;
     request.frontend = Some(frontend);
     request.console_surface = crate::hv::BlueprintConsoleSurface::Terminal;
-    crate::hv::launcher::enqueue(request, observer)
+    crate::hv::launcher::enqueue_with_observer(request, observer, additional)
 }
 
 /// Read app names through the current app.db API, using the archive basename
@@ -1170,7 +1239,16 @@ async fn edit_aka_task(frontend: super::tui::Frontend, access_account: Option<tr
     let result = async {
         let path = crate::r::startup_config::edit_path().await?;
         let bytes = crate::app_db::get("edit.bp")?.ok_or("Aka: edit builtin unavailable")?;
-        launch_bytes_with_args("edit.bp".into(), bytes, frontend, None, alloc::vec![path], access_account, None)
+        launch_bytes_with_args(
+            "edit.bp".into(),
+            bytes,
+            frontend,
+            None,
+            alloc::vec![path],
+            access_account,
+            None,
+            None,
+        )
     }
     .await;
     match result {
