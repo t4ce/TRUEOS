@@ -444,28 +444,30 @@ fn lico_mcp_account(
     }).flatten()
 }
 
-pub(crate) fn codex_mcp_account(actor: crate::r::fs::trueosfs::authorized::Actor) -> Option<AccountId> {
+pub(crate) fn codex_mcp_account(
+    actor: crate::r::fs::trueosfs::authorized::Actor,
+) -> Option<Option<AccountId>> {
     let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
     with_principal_at(vm, epoch, |subject| {
         matches!(subject.container.app().as_str(), "codex" | "codex-check" | "codex-cli")
             .then_some(subject.account)
-            .flatten()
     })
     .flatten()
 }
 
-fn hull_mcp_instance(actor: crate::r::fs::trueosfs::authorized::Actor) -> Option<(u8, AccountId)> {
+fn hull_mcp_instance(
+    actor: crate::r::fs::trueosfs::authorized::Actor,
+) -> Option<(u8, Option<AccountId>)> {
     let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
     with_principal_at(vm, epoch, |subject| {
         (subject.container.app().as_str() == "hull")
             .then_some(subject.account)
-            .flatten()
     })
     .flatten()
     .map(|account| (vm as u8, account))
 }
 
-pub(crate) fn hull_mcp_instance_account(vm_id: u8) -> Option<AccountId> {
+pub(crate) fn hull_mcp_instance_account(vm_id: u8) -> Option<Option<AccountId>> {
     let epoch = principal_epoch(vm_id)?;
     let actor = crate::r::fs::trueosfs::authorized::Actor::Vm(vm_id, epoch);
     hull_mcp_instance(actor).map(|(_, account)| account)
