@@ -199,7 +199,7 @@ impl Shell3 {
                     self.select_matrix_slot_index(0);
                 }
                 Some(Target::Slot(name)) => {
-                    self.parse_operator(&alloc::format!("§{name}"));
+                    self.select_matrix_slot_name(&name);
                 }
                 Some(Target::Alias(name)) => {
                     self.launch_named_app(&name, true);

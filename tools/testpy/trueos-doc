@@ -34,21 +34,20 @@ TOPICS: dict[str, dict[str, Any]] = {
                'status': 'retired',
                'replacement': 'shell3'},
     "headjack": {
-        "summary": 'The § operator selects or drops Matrix slots; submit it with Enter while Shell3 owns input.',
+        "summary": 'The § operator launches online apps or selects and drops Matrix slots; submit it with Enter while Shell3 owns input.',
         "operators": [
             {"input": "§", "effect": "Select the default Matrix slot."},
-            {"input": "§<slot>", "effect": 'Select or create a named slot in the command pane; use tui to enter its retained terminal.'},
+            {"input": "§<selector>", "effect": 'Fetch and launch one online app; selector has 1 to 16 characters without whitespace or §.'},
             {"input": "§<slot>§", "effect": 'Drop the named Matrix slot and its retained attachment.'},
             {"input": "§§", "effect": 'Drop the default Matrix slot.'},
-            {"input": "§§<selector>", "effect": 'Fetch and launch one online app; selector has 1 to 16 characters without whitespace or §.'},
         ],
         "invariants": ['Inside an active app terminal, § remains ordinary app input.',
                        'Selecting a retained slot does not automatically enter its TUI.'],
-        "sources": ['src/shell3/shell3.rs::parse_operator', 'src/shell3/names.rs::fastspawn_selector'],
+        "sources": ['src/shell3/shell3.rs::parse_operator', 'src/shell3/names.rs::parse_operator'],
     },
     "tui": {
         "summary": "Shell3 Matrix-slot navigation selects the command pane. Explicit tui enters or resumes that slot's terminal UI without restarting its app.",
-        "sequence": ["Connect to Shell3 over SSH port 22 with a PTY", "launch an app through AppDB or its alias", "TAB leaves a VM terminal UI and keeps its VM and document state alive", "select the retained slot with §<slot> followed by Enter; navigation stays in the command pane", "type tui at the selected slot's prompt to request terminal entry", "the app acknowledges re-entry, restores terminal modes and redraws its retained frame"],
+        "sequence": ["Connect to Shell3 over SSH port 22 with a PTY", "launch an app through AppDB or its alias", "TAB leaves a VM terminal UI and keeps its VM and document state alive", "select the retained slot from the Matrix status row; navigation stays in the command pane", "type tui at the selected slot's prompt to request terminal entry", "the app acknowledges re-entry, restores terminal modes and redraws its retained frame"],
         "vm_controls": ["tui", "env", "smp", "esc", "stop", "pause", "resume", "kill"],
         "notes": ["Selecting an existing slot never automatically enters its TUI, for either Blueprint apps or native helpers.", "The tui command can explicitly take over the selected app's terminal attachment from another Shell3.", "TAB leaves a VMX terminal before ordinary app input routing; the § character inside an active app remains ordinary app input.", "Navigating away cancels an unacknowledged re-entry request so a late app poll cannot take Shell3 input."],
         "sources": ["src/shell3/tui.rs::select_for_navigation", "src/shell3/tui.rs::request_takeover", "src/shell3/shell3.rs::echo_recognized_prompt", "src/hv/mod.rs::blueprint_terminal_surface_snapshot"],
@@ -297,7 +296,7 @@ TOPICS: dict[str, dict[str, Any]] = {
     },
     "apps": {'summary': 'Shell3 CMD launches exact names from the regular AppDB, including the embedded kernel '
                         'builtins and downloaded apps.',
-             'launch': 'Use an exact displayed AppDB or Aka name in CMD. §§Appname plus Enter fetches and launches '
+             'launch': 'Use an exact displayed AppDB or Aka name in CMD. §Appname plus Enter fetches and launches '
                        'an online app.',
              'lifecycle': 'HV exposes status, peer, probe and start/stop/pause/resume/kill pickers. Selected VM '
                           'slots expose tui/env/smp/esc/stop/pause/resume/kill controls.',
@@ -316,7 +315,7 @@ TOPICS: dict[str, dict[str, Any]] = {
             'HV. In an active VM terminal, the first TAB leaves the TUI and retains the VM; the next TAB '
             'cycles the mode.',
      'recognition': 'Exact known command or app names execute as recognized. Use gpu, not a command with '
-                    'appended arguments. Matrix operators and §§Appname are submitted with Enter.',
+                    'appended arguments. Matrix operators and §Appname are submitted with Enter.',
      'sources': ['src/shell3/shell3.rs::set_mode',
                  'src/shell3/shell3.rs::echo_recognized_prompt',
                  'src/shell3/names.rs']},

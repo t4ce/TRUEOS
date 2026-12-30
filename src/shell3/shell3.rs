@@ -2287,68 +2287,36 @@ impl Shell3 {
         self.refresh_mode_title();
     }
 
-    /// Operator contract: §, §id, §id§, §§, and §§Appname, submitted by Enter.
+    /// Operator contract: §, §§, §id§, and §Appname, submitted by Enter.
     pub fn parse_operator(&mut self, input: &str) -> bool {
-        if let Some(name) = names::fastspawn_selector(input) {
-            match service::launch_appstore(name, self.tui_frontend()) {
-                Ok(app) => self.select_queued_app(app),
-                Err(error) => MatrixSlots::echo(
-                    self.active_matrix_slot.as_deref(),
-                    self.active_matrix_lifetime,
-                    error,
-                ),
-            }
-            return true;
-        }
-        let Some(rest) = input.strip_prefix(OPERATOR) else {
+        let Some(operator) = names::parse_operator(input) else {
             return false;
         };
-        if rest.is_empty() {
-            return self.select_matrix_slot_index(0);
-        }
-        if rest == "§" {
-            MatrixSlots::drop_slot(None);
-            return true;
-        }
-        let (name, dropping) = match rest.strip_suffix(OPERATOR) {
-            Some(name) => (name, true),
-            None => (rest, false),
-        };
-        // Slot ids are a single token; embedded operators are not patterns.
-        if name.is_empty()
-            || name
-                .chars()
-                .any(|ch| ch == OPERATOR || ch.is_whitespace() || ch.is_control())
-        {
-            return false;
-        }
-        if dropping {
-            if !MatrixSlots::drop_slot(Some(name)) {
-                return false;
+        match operator {
+            names::Operator::OnlineLaunch(name) => {
+                match service::launch_appstore(name, self.tui_frontend()) {
+                    Ok(app) => self.select_queued_app(app),
+                    Err(error) => MatrixSlots::echo(
+                        self.active_matrix_slot.as_deref(),
+                        self.active_matrix_lifetime,
+                        error,
+                    ),
+                }
+                true
             }
-            self.reconcile_matrix_selection();
-            return true;
+            names::Operator::DefaultSlot => self.select_matrix_slot_index(0),
+            names::Operator::DropDefaultSlot => {
+                MatrixSlots::drop_slot(None);
+                true
+            }
+            names::Operator::DropSlot(name) => {
+                if !MatrixSlots::drop_slot(Some(name)) {
+                    return false;
+                }
+                self.reconcile_matrix_selection();
+                true
+            }
         }
-        if !tui::park(self.tui_frontend) {
-            return false;
-        }
-        let lifetime = MatrixSlots::ensure_named(name);
-        if self.command_feedback.is_some() {
-            self.latched_navigation = Some(LatchedNavigation::Slot {
-                name: name.to_string(),
-                lifetime: Some(lifetime),
-            });
-            return true;
-        }
-        self.active_matrix_slot = Some(name.to_string());
-        self.active_matrix_lifetime = Some(lifetime);
-        self.matrix_selection_dirty = true;
-        self.matrix_scroll = 0;
-        self.matrix_column = 0;
-        self.matrix_drag = None;
-        tui::select_for_navigation(self.tui_frontend(), name);
-        service::notify_work();
-        true
     }
 
     pub(super) fn stop_active_vmx(&mut self) -> bool {

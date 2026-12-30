@@ -226,26 +226,77 @@ pub(super) const VME_GROUP: NameGroup = NameGroup {
     ],
 };
 
-/// Global online fastspawn is submitted by Enter, never exact-name recognition.
-pub(super) fn fastspawn_selector(input: &str) -> Option<&str> {
-    let name = input.strip_prefix("§§")?;
-    if name.is_empty() || name.chars().count() > 16
-        || name.chars().any(|ch| ch == '§' || ch.is_whitespace() || ch.is_control()) {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Operator<'a> {
+    DefaultSlot,
+    DropDefaultSlot,
+    OnlineLaunch(&'a str),
+    DropSlot(&'a str),
+}
+
+fn valid_slot_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .chars()
+            .any(|ch| ch == super::OPERATOR || ch.is_whitespace() || ch.is_control())
+}
+
+/// Operator grammar submitted by Enter, never exact-name recognition.
+pub(super) fn parse_operator(input: &str) -> Option<Operator<'_>> {
+    let rest = input.strip_prefix(super::OPERATOR)?;
+    if rest.is_empty() {
+        return Some(Operator::DefaultSlot);
     }
-    Some(name)
+    if rest == "§" {
+        return Some(Operator::DropDefaultSlot);
+    }
+    if let Some(name) = rest.strip_suffix(super::OPERATOR) {
+        return valid_slot_name(name).then_some(Operator::DropSlot(name));
+    }
+    (valid_slot_name(rest) && rest.chars().count() <= 16).then_some(Operator::OnlineLaunch(rest))
 }
 #[cfg(test)]
-mod fastspawn_tests {
-    use super::fastspawn_selector;
-    #[test] fn accepts_one_to_sixteen_characters_and_preserves_case() {
-        assert_eq!(fastspawn_selector("§§Appname"),Some("Appname"));
-        assert_eq!(fastspawn_selector("§§abcdefghijklmnop"),Some("abcdefghijklmnop"));
-        assert_eq!(fastspawn_selector("§§é"),Some("é"));
+mod operator_tests {
+    use super::{Operator, parse_operator};
+
+    #[test]
+    fn single_operator_launches_apps_with_short_selectors() {
+        assert_eq!(
+            parse_operator("§Appname"),
+            Some(Operator::OnlineLaunch("Appname"))
+        );
+        assert_eq!(
+            parse_operator("§abcdefghijklmnop"),
+            Some(Operator::OnlineLaunch("abcdefghijklmnop"))
+        );
+        assert_eq!(parse_operator("§é"), Some(Operator::OnlineLaunch("é")));
     }
-    #[test] fn leaves_bare_operator_and_slot_forms_outside_fastspawn() {
-        for input in ["§", "§§", "§sh1", "§sh1§", "§§§", "§§a§", "§§a b", "§§a\n", "§§abcdefghijklmnopq"] {
-            assert_eq!(fastspawn_selector(input),None,"{input:?}");
+
+    #[test]
+    fn empty_forms_select_or_drop_default_and_closed_form_drops_named_slot() {
+        assert_eq!(parse_operator("§"), Some(Operator::DefaultSlot));
+        assert_eq!(parse_operator("§§"), Some(Operator::DropDefaultSlot));
+        assert_eq!(parse_operator("§sh1§"), Some(Operator::DropSlot("sh1")));
+        assert_eq!(
+            parse_operator("§abcdefghijklmnopq§"),
+            Some(Operator::DropSlot("abcdefghijklmnopq"))
+        );
+    }
+
+    #[test]
+    fn retired_double_prefix_and_triple_operator_are_invalid() {
+        for input in [
+            "§§Appname",
+            "§§§",
+            "§§a§",
+            "§§a b",
+            "§§a\n",
+            "§§abcdefghijklmnopq",
+        ] {
+            assert_eq!(parse_operator(input), None, "{input:?}");
+        }
+        for input in ["", "Appname", "§a§b", "§ app", "§a b", "§abcdefghijklmnopq"] {
+            assert_eq!(parse_operator(input), None, "{input:?}");
         }
     }
 }
