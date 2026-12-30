@@ -183,6 +183,39 @@ pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_refresh_apps() -> u64 {
     hyperv_mcp_service::refresh_apps()
 }
 
+/// Publish the complete successfully fetched online catalogue from the Apps buildin. Names are
+/// newline-separated archive basenames; the MCP service validates them and performs no network
+/// I/O. Calls from other guest programs are rejected.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_publish_online_apps_v1(
+    apps_ptr: *const u8,
+    apps_len: usize,
+) -> i32 {
+    const MAX_CATALOG_BYTES: usize = 256 * 1024;
+    if apps_ptr.is_null() || apps_len > MAX_CATALOG_BYTES {
+        return -22;
+    }
+    if let Some(vm) = crate::hv::current_hull_guest_context_vm_id()
+        && crate::hv::app_vm_archive(vm).as_deref() != Some("apps.bp")
+    {
+        return -1;
+    }
+    let bytes = unsafe { slice::from_raw_parts(apps_ptr, apps_len) };
+    let Ok(text) = str::from_utf8(bytes) else {
+        return -22;
+    };
+    let archives: alloc::vec::Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+        .collect();
+    match hyperv_mcp_service::publish_online_catalog(&archives) {
+        Ok(_) => archives.len().min(i32::MAX as usize) as i32,
+        Err(_) => -22,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn trueos_cabi_hyperv_mcp_probe() -> i32 {
     if hyperv_mcp_service::probe().healthy {

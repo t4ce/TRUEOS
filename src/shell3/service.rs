@@ -140,6 +140,29 @@ pub(super) fn launch_appstore(
     )
 }
 
+/// Ask the existing App Store Blueprint to reload `https://trueos.eu/apps` and publish the
+/// resulting catalogue back to HyperVMCP. A script launch skips terminal initialization, so this
+/// is a bounded one-shot refresh rather than a second visible store window.
+pub(crate) fn request_appstore_catalog_refresh() -> Result<(), alloc::string::String> {
+    let store = crate::app_db::get("apps.bp")?
+        .ok_or_else(|| alloc::string::String::from("apps.bp is missing from AppDB"))?;
+    let frontend = crate::shell3::tui::local_frontends()
+        .first()
+        .copied()
+        .unwrap_or(super::tui::Frontend {
+            id: 0,
+            cols: 80,
+            rows: 24,
+        });
+    launch_bytes_with_script(
+        "apps.bp".into(),
+        store,
+        frontend,
+        Some(alloc::string::String::from("refresh\n")),
+    )?;
+    Ok(())
+}
+
 fn launch_archive(
     archive: alloc::string::String,
     frontend: super::tui::Frontend,

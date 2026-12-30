@@ -104,6 +104,23 @@ impl VNet {
         Self::open_with_queue_options(device_index, VNET_EVENT_QUEUE_DEPTH_DEFAULT, false)
     }
 
+    /// Open a timer-polled client on the first network device that can accept sockets.
+    ///
+    /// Kernel services must not assume device index zero is provisioned or has carrier. In
+    /// particular, loopback-capable stacks can live on a later enumerated device.
+    pub(crate) fn open_polled_usable() -> Option<Self> {
+        for device_index in 0..crate::net::device_count() {
+            let usable = crate::net::adapter::ipv4_at(device_index).is_some()
+                || crate::net::link_state_at(device_index)
+                    .map(|state| state.up)
+                    .unwrap_or(false);
+            if usable && let Some(vnet) = Self::open_polled(device_index) {
+                return Some(vnet);
+            }
+        }
+        None
+    }
+
     fn open_with_queue_options(
         device_index: usize,
         event_queue_depth: usize,

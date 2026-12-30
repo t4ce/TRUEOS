@@ -75,7 +75,7 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
             (
                 200,
                 format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List available AppDB blueprints and buildins","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Refresh the online AppDB blueprint catalog","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch a buildin or AppDB blueprint by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health and counters","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List installed buildins and blueprints plus launchable apps from the latest App Store online catalogue","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Asynchronously ask the App Store to reload the upstream catalogue, then call list_apps to observe the new revision","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch an installed app or install-and-launch an online catalogue app by ID","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health, installed apps, and online catalogue state","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
                 ),
             )
         }
@@ -159,28 +159,49 @@ fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
         "probe" => {
             let p = hyperv_mcp_service::probe();
             let payload = format!(
-                r#"{{"healthy":{},"running_apps":{},"refresh_seq":{}}}"#,
-                p.healthy, p.running_apps, p.refresh_seq
+                r#"{{"healthy":{},"running_apps":{},"refresh_seq":{},"online_catalog_apps":{},"online_catalog_revision":{}}}"#,
+                p.healthy,
+                p.running_apps,
+                p.refresh_seq,
+                p.online_catalog_apps,
+                p.online_catalog_revision
             );
             tool_ok(id, &payload)
         }
         "refresh_apps" => {
             let seq = hyperv_mcp_service::refresh_apps();
-            let payload = format!(r#"{{"refresh_seq":{seq}}}"#);
+            let p = hyperv_mcp_service::probe();
+            let payload = format!(
+                r#"{{"refresh_seq":{seq},"online_catalog_revision":{},"status":"requested"}}"#,
+                p.online_catalog_revision
+            );
             tool_ok(id, &payload)
         }
         "list_apps" => {
             let apps = hyperv_mcp_service::list_apps();
+            let p = hyperv_mcp_service::probe();
             let mut items = String::new();
             for (idx, entry) in apps.iter().enumerate() {
                 if idx != 0 {
                     items.push(',');
                 }
-                items.push('"');
-                items.push_str(&entry.id);
-                items.push('"');
+                let kind = match entry.kind {
+                    hyperv_mcp_service::AppKind::Buildin => "buildin",
+                    hyperv_mcp_service::AppKind::Blueprint => "blueprint",
+                };
+                items.push_str(&format!(
+                    r#"{{"id":{},"kind":"{kind}","installed":{},"online":{},"launchable":true}}"#,
+                    json_string(&entry.id),
+                    entry.installed,
+                    entry.online
+                ));
             }
-            let payload = format!(r#"{{"apps":[{items}]}}"#);
+            let payload = format!(
+                r#"{{"apps":[{items}],"online_catalog":{{"loaded":{},"revision":{},"app_count":{}}}}}"#,
+                p.online_catalog_revision != 0,
+                p.online_catalog_revision,
+                p.online_catalog_apps
+            );
             tool_ok(id, &payload)
         }
         "status" => {
@@ -438,7 +459,7 @@ pub async fn hyperv_mcp_http_task() {
     const POLL_MS: u64 = 5;
     const LISTENER_RETRY_MS: u64 = 250;
 
-    let Some(vnet) = VNet::open(0) else {
+    let Some(vnet) = VNet::open_polled_usable() else {
         crate::log_warn!(
             target: "hyperv_mcp";
             "hyperv_mcp_http: no network device for loopback listener port={}\n",
@@ -460,7 +481,16 @@ pub async fn hyperv_mcp_http_task() {
     loop {
         let now = Instant::now();
         if listener.is_none() && now >= listener_retry {
-            let _ = vnet.submit(api::Command::OpenTcpListen { port: LISTEN_PORT });
+            if vnet
+                .submit(api::Command::OpenTcpListen { port: LISTEN_PORT })
+                .is_err()
+            {
+                crate::log_warn!(
+                    target: "hyperv_mcp";
+                    "hyperv_mcp_http: listen submit rejected port={}\n",
+                    LISTEN_PORT
+                );
+            }
             listener_retry = now + Duration::from_millis(LISTENER_RETRY_MS);
         }
 
@@ -558,6 +588,14 @@ pub async fn hyperv_mcp_http_task() {
                     if let Some(idx) = sessions.iter().position(|(h, _)| *h == handle) {
                         sessions.remove(idx);
                     }
+                }
+                api::Event::Error { msg } => {
+                    crate::log_warn!(
+                        target: "hyperv_mcp";
+                        "hyperv_mcp_http: vnet error port={} msg={}\n",
+                        LISTEN_PORT,
+                        msg
+                    );
                 }
                 _ => {}
             }

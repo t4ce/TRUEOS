@@ -57,6 +57,14 @@ pub(crate) fn is_seeded_buildin(archive: &str, bytes: &[u8]) -> bool {
     })
 }
 
+/// Whether an archive name belongs to the immutable buildin seed, independent of whether a
+/// downloaded bundle has since replaced its bytes with the same filename.
+pub(crate) fn is_seeded_buildin_archive(archive: &str) -> bool {
+    BUILDIN_DIGESTS
+        .get()
+        .is_some_and(|entries| entries.iter().any(|(name, _)| name == archive))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AppEntry {
     pub archive: String,

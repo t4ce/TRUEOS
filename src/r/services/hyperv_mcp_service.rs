@@ -38,6 +38,8 @@ pub enum AppKind {
 pub struct AppEntry {
     pub id: String,
     pub kind: AppKind,
+    pub installed: bool,
+    pub online: bool,
 }
 
 /// Request payload for `start_app`.
@@ -91,6 +93,8 @@ pub struct ProbeResult {
     pub healthy: bool,
     pub running_apps: usize,
     pub refresh_seq: u64,
+    pub online_catalog_apps: usize,
+    pub online_catalog_revision: u64,
 }
 
 /// Running app record tracked by the HyperVMCP service.
@@ -105,10 +109,12 @@ struct RunningApp {
 }
 
 struct State {
+    /// Catalogue entries published by the trusted App Store buildin after a successful fetch.
     catalog: Vec<AppEntry>,
     running: Vec<RunningApp>,
     next_handle: u64,
     refresh_seq: u64,
+    catalog_revision: u64,
     appdb_active: bool,
     appdb_last_used_ms: u64,
 }
@@ -120,6 +126,7 @@ impl State {
             running: Vec::new(),
             next_handle: 1,
             refresh_seq: 0,
+            catalog_revision: 0,
             appdb_active: false,
             appdb_last_used_ms: 0,
         }
@@ -154,35 +161,128 @@ pub fn appdb_active() -> bool {
     STATE.lock().appdb_active
 }
 
-/// Advertise the currently cached AppDB/buildin catalog (`list_apps`).
-///
-/// Pulls directly from `shell3::service::appdb_names_snapshot()` so there is
-/// only one source of truth for the online blueprint catalog.
+/// Advertise installed buildins/blueprints together with the last online catalogue published by
+/// the App Store. Installed entries are launchable now; online-only entries are launchable
+/// through the App Store's existing download-and-install path.
 pub fn list_apps() -> Vec<AppEntry> {
-    let (_gen, names) = crate::shell3::service::appdb_names_snapshot();
-    names
-        .into_iter()
-        .map(|id| AppEntry {
-            id,
+    let online = STATE.lock().catalog.clone();
+    let mut apps = Vec::new();
+    for installed in crate::app_db::list().unwrap_or_default() {
+        let id = strip_bp_suffix(installed.archive.as_str());
+        let is_online = online
+            .iter()
+            .any(|entry| entry.id.eq_ignore_ascii_case(id));
+        apps.push(AppEntry {
+            id: String::from(id),
+            kind: if crate::app_db::is_seeded_buildin_archive(installed.archive.as_str()) {
+                AppKind::Buildin
+            } else {
+                AppKind::Blueprint
+            },
+            installed: true,
+            online: is_online,
+        });
+    }
+    for entry in online {
+        if apps
+            .iter()
+            .any(|installed| installed.id.eq_ignore_ascii_case(entry.id.as_str()))
+        {
+            continue;
+        }
+        apps.push(AppEntry {
+            id: entry.id,
             kind: AppKind::Blueprint,
-        })
-        .collect()
+            installed: false,
+            online: true,
+        });
+    }
+    apps.sort_by(|left, right| {
+        left.id
+            .to_ascii_lowercase()
+            .cmp(&right.id.to_ascii_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    apps
 }
 
-/// Trigger a pull-mode catalog refresh (`refresh_apps`).
+fn strip_bp_suffix(value: &str) -> &str {
+    let suffix = value.len().saturating_sub(3);
+    if suffix < value.len()
+        && value.is_char_boundary(suffix)
+        && value[suffix..].eq_ignore_ascii_case(".bp")
+    {
+        &value[..suffix]
+    } else {
+        value
+    }
+}
+
+fn valid_online_app_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+        })
+}
+
+/// Publish a complete online catalogue fetched and parsed by the App Store buildin.
 ///
-/// Calls `shell3::service::refresh_appdb_names()` directly so the single
-/// AppDB authority refreshes the online catalog.
+/// The MCP service does not perform network I/O. It only caches the names that the App Store
+/// successfully fetched from `https://trueos.eu/apps`, validates their identifiers, and merges
+/// them with the installed AppDB view at read time.
+pub fn publish_online_catalog(archives: &[String]) -> Result<u64, &'static str> {
+    if archives.len() > 4096 {
+        return Err("online catalogue exceeds entry limit");
+    }
+    let mut entries = Vec::with_capacity(archives.len());
+    for archive in archives {
+        let id = strip_bp_suffix(archive.trim());
+        if !valid_online_app_id(id) {
+            return Err("online catalogue contains invalid app id");
+        }
+        if entries
+            .iter()
+            .any(|entry: &AppEntry| entry.id.eq_ignore_ascii_case(id))
+        {
+            continue;
+        }
+        entries.push(AppEntry {
+            id: String::from(id),
+            kind: AppKind::Blueprint,
+            installed: false,
+            online: true,
+        });
+    }
+    entries.sort_by(|left, right| {
+        left.id
+            .to_ascii_lowercase()
+            .cmp(&right.id.to_ascii_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let mut state = STATE.lock();
+    state.catalog = entries;
+    state.catalog_revision = state.catalog_revision.wrapping_add(1);
+    Ok(state.catalog_revision)
+}
+
+/// Refresh installed names and ask the App Store buildin to reload the upstream catalogue.
+/// Publication from that bounded one-shot refresh updates the online snapshot asynchronously.
 pub fn refresh_apps() -> u64 {
     crate::shell3::service::refresh_appdb_names();
+    if let Err(error) = crate::shell3::service::request_appstore_catalog_refresh() {
+        crate::log_warn!(target: "hyperv_mcp"; "hyperv_mcp: appstore refresh request failed: {error}\n");
+    }
     let mut state = STATE.lock();
     state.refresh_seq = state.refresh_seq.wrapping_add(1);
     state.refresh_seq
 }
 
-/// Seed or replace the cached catalog (used by the pull-mode AppDB adapter).
+/// Seed or replace the cached catalogue for kernel-internal callers.
 pub fn set_catalog(entries: Vec<AppEntry>) {
-    STATE.lock().catalog = entries;
+    let mut state = STATE.lock();
+    state.catalog = entries;
+    state.catalog_revision = state.catalog_revision.wrapping_add(1);
 }
 
 /// Launch an app via HyperVMCP (`start_app`).
@@ -370,6 +470,8 @@ pub fn probe() -> ProbeResult {
         healthy: true,
         running_apps: state.running.len(),
         refresh_seq: state.refresh_seq,
+        online_catalog_apps: state.catalog.len(),
+        online_catalog_revision: state.catalog_revision,
     }
 }
 
