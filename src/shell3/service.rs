@@ -119,6 +119,96 @@ pub(crate) fn launch_alias(
     launch_appstore(selector, frontend)
 }
 
+/// Kernel-owned launches choose presentation from the linked Blueprint:
+/// terminal users get a fresh Shell3, UI4-only apps keep their own frame, and
+/// silent services stay detached in their Matrix slot.
+pub(crate) fn launch_app_for_hypervisor(
+    name: &str,
+) -> Result<(QueuedBlueprint, crate::hv::blueprint::BlueprintLaunchPresentation), alloc::string::String> {
+    let resolved = crate::r::restart::startup_alias_blueprint(name)
+        .unwrap_or_else(|| alloc::string::String::from(name));
+    let archive = if resolved.ends_with(".bp") { resolved } else { alloc::format!("{resolved}.bp") };
+    let Some(bytes) = crate::app_db::get(&archive)? else {
+        let selector = archive.strip_suffix(".bp").unwrap_or(&archive);
+        if selector.is_empty()
+            || selector
+                .chars()
+                .any(|ch| ch == '§' || ch.is_whitespace() || ch.is_control())
+        {
+            return Err("apps: invalid appstore selector".into());
+        }
+        let store = crate::app_db::get("apps.bp")?
+            .ok_or_else(|| alloc::string::String::from("apps: apps.bp is missing from AppDB"))?;
+        let app = launch_bytes_detached(
+            "apps.bp".into(),
+            store,
+            crate::hv::BlueprintConsoleSurface::Terminal,
+            Some(alloc::format!("pull {selector}\n")),
+        )?;
+        if let Err(error) =
+            request_shell3_with_startup(Some(super::startup::Startup::QueuedBlueprint {
+                app: app.clone(),
+            }))
+        {
+            abort_queued_launch(&app);
+            return Err(alloc::format!("apps: Shell3 launch failed: {error:?}"));
+        }
+        return Ok((app, crate::hv::blueprint::BlueprintLaunchPresentation::VisualTerminal));
+    };
+    let presentation = crate::hv::blueprint::blueprint_launch_presentation(&bytes)?;
+    let terminal = matches!(
+        presentation,
+        crate::hv::blueprint::BlueprintLaunchPresentation::VisualTerminal
+            | crate::hv::blueprint::BlueprintLaunchPresentation::Both
+    );
+    let app = launch_bytes_detached(
+        archive,
+        bytes,
+        if terminal {
+            crate::hv::BlueprintConsoleSurface::Terminal
+        } else {
+            crate::hv::BlueprintConsoleSurface::Text
+        },
+        None,
+    )?;
+    if terminal {
+        if let Err(error) =
+            request_shell3_with_startup(Some(super::startup::Startup::QueuedBlueprint {
+                app: app.clone(),
+            }))
+        {
+            abort_queued_launch(&app);
+            return Err(alloc::format!("apps: Shell3 launch failed: {error:?}"));
+        }
+    }
+    Ok((app, presentation))
+}
+
+fn launch_bytes_detached(
+    archive: alloc::string::String,
+    bytes: Vec<u8>,
+    console_surface: crate::hv::BlueprintConsoleSurface,
+    script: Option<alloc::string::String>,
+) -> Result<QueuedBlueprint, alloc::string::String> {
+    let observer: Option<alloc::boxed::Box<dyn crate::hv::launcher::LaunchObserver>> = match archive.as_str() {
+        "os.bp" => Some(alloc::boxed::Box::new(ShellLaunch)),
+        "apps.bp" => Some(alloc::boxed::Box::new(AppsLaunch)),
+        _ => None,
+    };
+    let mut request = crate::hv::launcher::LaunchRequest::new(archive.clone(), bytes);
+    request.script = script;
+    request.args = if archive == "os.bp" { super::os::arguments() } else { Vec::new() };
+    request.console_surface = console_surface;
+    crate::hv::launcher::enqueue(request, observer)
+}
+
+fn abort_queued_launch(app: &QueuedBlueprint) {
+    let target = crate::shell3::MatrixTarget::from_lease(
+        crate::shell3::MatrixSlotLease::from_identity(app.slot.clone(), app.lifetime),
+    );
+    crate::hv::matrix::discard(&target);
+}
+
 pub(super) fn launch_appstore(
     selector: &str,
     frontend: super::tui::Frontend,

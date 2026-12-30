@@ -173,3 +173,65 @@ pub(crate) fn prebind_required_readiness(module_bytes: &[u8]) -> Result<(u32, Ve
     }
     Ok((required, unpacked))
 }
+
+/// How a Blueprint presents itself when the kernel, rather than a human typing
+/// into Shell3, chooses its launch target.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BlueprintLaunchPresentation {
+    VisualTerminal,
+    Ui4,
+    Both,
+    Headless,
+}
+
+/// Classify the final linked imports rather than trusting package names or UI
+/// hints. A visual terminal and a UI4 frame are independent presentation
+/// channels; either, both, or neither is valid.
+pub(crate) fn blueprint_launch_presentation(
+    module_bytes: &[u8],
+) -> Result<BlueprintLaunchPresentation, String> {
+    let module = super::parse_blueprint(module_bytes).map_err(String::from)?;
+    let unpacked = super::unpack_blueprint(&module).map_err(String::from)?;
+    let imports = super::elf_imports(unpacked.as_slice()).map_err(String::from)?;
+    Ok(classify_imports(imports.iter().map(|import| import.name)))
+}
+
+fn classify_imports<'a>(
+    imports: impl Iterator<Item = &'a str>,
+) -> BlueprintLaunchPresentation {
+    let mut terminal = false;
+    let mut ui4 = false;
+    for name in imports {
+        terminal |= matches!(
+            name,
+            "trueos_cabi_shell_attached_read_byte"
+                | "trueos_cabi_shell_attached_read_v1"
+                | "trueos_cabi_shell_attached_write"
+                | "trueos_cabi_shell_attached_write_v1"
+        );
+        ui4 |= name.starts_with("trueos_cabi_ui4_") || name.starts_with("trueos_cabi_vgpu_ui4_");
+    }
+    match (terminal, ui4) {
+        (true, true) => BlueprintLaunchPresentation::Both,
+        (true, false) => BlueprintLaunchPresentation::VisualTerminal,
+        (false, true) => BlueprintLaunchPresentation::Ui4,
+        (false, false) => BlueprintLaunchPresentation::Headless,
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::{BlueprintLaunchPresentation, classify_imports};
+
+    #[test]
+    fn launch_presentation_uses_terminal_and_ui4_channels_independently() {
+        let terminal = ["trueos_cabi_shell_attached_read_byte"];
+        let ui4 = ["trueos_cabi_ui4_scene_frame_open_visual"];
+        let both = [terminal[0], ui4[0]];
+        let service = ["trueos_cabi_blueprint_terminal_lease_current_v1"];
+        assert_eq!(classify_imports(terminal.into_iter()), BlueprintLaunchPresentation::VisualTerminal);
+        assert_eq!(classify_imports(ui4.into_iter()), BlueprintLaunchPresentation::Ui4);
+        assert_eq!(classify_imports(both.into_iter()), BlueprintLaunchPresentation::Both);
+        assert_eq!(classify_imports(service.into_iter()), BlueprintLaunchPresentation::Headless);
+    }
+}

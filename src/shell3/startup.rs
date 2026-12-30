@@ -24,6 +24,9 @@ pub(crate) enum Startup {
         script: Option<String>,
         access_account: Option<trueos_crypto::AccountId>,
     },
+    QueuedBlueprint {
+        app: crate::shell3::service::QueuedBlueprint,
+    },
 }
 
 impl Startup {
@@ -32,7 +35,10 @@ impl Startup {
             Self::GuestShell { access_account } | Self::Blueprint { access_account, .. } => {
                 Some(*access_account)
             }
-            Self::Link { .. } | Self::AudioLink { .. } | Self::AppDb { .. } => None,
+            Self::Link { .. }
+            | Self::AudioLink { .. }
+            | Self::AppDb { .. }
+            | Self::QueuedBlueprint { .. } => None,
         }
     }
 
@@ -111,6 +117,22 @@ impl Startup {
                         // clear that route before a TUI's initial lease claim.
                         shell.select_queued_app(app);
                     }
+                    Err(error) => super::MatrixSlots::echo(
+                        shell.active_matrix_slot.as_deref(),
+                        shell.active_matrix_lifetime,
+                        error,
+                    ),
+                }
+            }
+            Self::QueuedBlueprint { app } => {
+                let target = crate::shell3::MatrixTarget::from_lease(
+                    crate::shell3::MatrixSlotLease::from_identity(
+                        app.slot.clone(),
+                        app.lifetime,
+                    ),
+                );
+                match super::tui::attach(shell.tui_frontend(), &target) {
+                    Ok(()) => shell.select_queued_app(app),
                     Err(error) => super::MatrixSlots::echo(
                         shell.active_matrix_slot.as_deref(),
                         shell.active_matrix_lifetime,

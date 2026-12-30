@@ -287,46 +287,38 @@ pub fn set_catalog(entries: Vec<AppEntry>) {
 
 /// Launch an app via HyperVMCP (`start_app`).
 ///
-/// Currently validates and records the handle; follow-up wiring dispatches
-/// directly to the kernel's buildin/blueprint launch path and optional UI4
-/// dock corner placement.
+/// Kernel-initiated launches choose presentation from the Blueprint's linked
+/// imports: terminal apps adopt a fresh Shell3, UI4-only apps keep their own
+/// frame, and headless services remain attached only to their Matrix slot.
+/// An explicit `target_window` retains the caller-selected frontend route.
 pub fn start_app(req: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
     if req.app_id.is_empty() {
         return Err(HyperVMcpError::NotFound);
     }
-    let (live_count, frontend) = if let Some(raw_window) = req.target_window
-        && let Some(window_id) = crate::ui4::WindowId::from_raw(raw_window)
-        && let Some(bound) = crate::shell3::tui::frontend_for_window(window_id)
-    {
-        (1, bound)
+    let explicit_frontend = req.target_window
+        .and_then(crate::ui4::WindowId::from_raw)
+        .and_then(crate::shell3::tui::frontend_for_window);
+    let launched = if let Some(frontend) = explicit_frontend {
+        crate::shell3::service::launch_app(req.app_id.as_str(), frontend).map(|app| {
+            crate::shell3::tui::queue_launch(frontend.id, app.clone());
+            app
+        })
     } else {
-        let live = crate::shell3::tui::local_frontends();
-        let slot_idx = STATE.lock().running.len();
-        let frontend = if !live.is_empty() {
-            live[slot_idx % live.len()]
-        } else {
-            crate::shell3::tui::Frontend {
-                id: 0,
-                cols: 80,
-                rows: 24,
-            }
-        };
-        (live.len(), frontend)
+        crate::shell3::service::launch_app_for_hypervisor(req.app_id.as_str()).map(|(app, _)| app)
     };
-    let (slot, lifetime) = match crate::shell3::service::launch_app(req.app_id.as_str(), frontend) {
+    let (slot, lifetime) = match launched {
         Ok(app) => {
             let slot = app.slot.clone();
             let lifetime = app.lifetime;
             crate::log_info!(target: "hyperv_mcp";
-                "hyperv_mcp: start_app app={} live={} target_window={:?} frontend={} slot={} queued=true\n",
-                req.app_id, live_count, req.target_window, frontend.id, app.slot);
-            crate::shell3::tui::queue_launch(frontend.id, app);
+                "hyperv_mcp: start_app app={} target_window={:?} frontend={:?} slot={} queued=true\n",
+                req.app_id, req.target_window, explicit_frontend.map(|frontend| frontend.id), app.slot);
             (slot, lifetime)
         }
         Err(err) => {
             crate::log_warn!(target: "hyperv_mcp";
-                "hyperv_mcp: launch_app failed app={} live={} target_window={:?} frontend={} err={}\n",
-                req.app_id, live_count, req.target_window, frontend.id, err);
+                "hyperv_mcp: launch_app failed app={} target_window={:?} frontend={:?} err={}\n",
+                req.app_id, req.target_window, explicit_frontend.map(|frontend| frontend.id), err);
             return Err(HyperVMcpError::NotFound);
         }
     };

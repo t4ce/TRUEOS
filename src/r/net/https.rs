@@ -893,9 +893,10 @@ fn build_http_request(target: &FetchTarget, request: &HttpsRequest<'_>) -> Resul
         req.push_str("\r\n");
     }
     if !request_has_header(request, "Accept") {
-        // crates.io serves its page routes only when HTML is explicitly
-        // accepted. Keep the wildcard for generic binary/stylesheet fetches.
-        req.push_str("Accept: */*,text/html;q=0.9\r\n");
+        // Sites that negotiate HTML (including PeerTube) reject a wildcard
+        // whose explicit HTML alternative has lower quality. Use the browser
+        // ordering while retaining */* for generic assets and downloads.
+        req.push_str("Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n");
     }
     if !request_has_header(request, "Accept-Encoding") {
         req.push_str("Accept-Encoding: identity\r\n");
@@ -4256,7 +4257,7 @@ mod http_fetch_tests {
     use super::*;
 
     #[test]
-    fn default_accept_includes_html_and_preserves_explicit_accept() {
+    fn default_accept_matches_browser_negotiation_and_preserves_explicit_accept() {
         let target = parse_fetch_url("https://crates.io/crates/microfont").unwrap();
         let mut request = HttpsRequest {
             method: "GET",
@@ -4266,7 +4267,9 @@ mod http_fetch_tests {
             body: &[],
         };
         let encoded = String::from_utf8(build_http_request(&target, &request).unwrap()).unwrap();
-        assert!(encoded.contains("\r\nAccept: */*,text/html;q=0.9\r\n"));
+        assert!(encoded.contains(
+            "\r\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n"
+        ));
         request
             .headers
             .push((String::from("Accept"), String::from("application/json")));
