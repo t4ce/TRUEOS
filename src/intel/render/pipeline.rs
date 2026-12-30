@@ -1225,12 +1225,12 @@ fn retained_viewport_naga_y_flipped(
     native_sampled: bool,
     ribbon_sampled: bool,
     voxy_headless: bool,
-    shingle_floor_v2: bool,
 ) -> bool {
-    // ShingleFloorV2 is Naga-baked too, but samples its atlas through storage
-    // bindings instead of a native texture, so `native_sampled` cannot detect
-    // it. Its WebGPU-style pixel projection needs the Naga Y orientation.
-    (native_sampled && !ribbon_sampled) || voxy_headless || shingle_floor_v2
+    // ShingleFloorV2's WGSL already contains the complete pixel projection in
+    // FramePushV2::ortho. It therefore keeps the default viewport orientation;
+    // treating it as a Naga-flipped native-sampled pipeline double-flips both
+    // Hull and OSM.
+    (native_sampled && !ribbon_sampled) || voxy_headless
 }
 
 #[cfg(test)]
@@ -1258,9 +1258,13 @@ mod retained_viewport_tests {
     }
 
     #[test]
-    fn shingle_floor_uses_the_naga_viewport_orientation() {
-        assert!(retained_viewport_naga_y_flipped(false, false, false, true));
-        assert!(!retained_viewport_naga_y_flipped(false, false, false, false));
+    fn shingle_floor_v2_keeps_the_default_orthographic_viewport() {
+        let flipped = retained_viewport_naga_y_flipped(false, false, false);
+        assert!(!flipped);
+        let scale = retained_viewport_y_scale(720, flipped);
+        for (clip_y, expected_row) in [(1.0, 0.0), (0.0, 360.0), (-1.0, 720.0)] {
+            assert_eq!(clip_y * scale + 360.0, expected_row);
+        }
     }
 }
 
@@ -1802,14 +1806,10 @@ fn write_triangle_probe_state_with_flush(
     sf_clip_viewport.fill(0);
     sf_clip_viewport[0] = (draw.target_w as f32 * 0.5).to_bits();
     // The GLSL ribbon uses the same clip-space orientation as its outline.
-    let shingle_floor_v2 = draw.native.is_some_and(|native| {
-        native.operation == TriangleNativeDrawOperation::ShingleFloorV2
-    });
     let naga_y_flipped = retained_viewport_naga_y_flipped(
         native_sampled,
         ribbon_sampled,
         draw.voxy_headless,
-        shingle_floor_v2,
     );
     sf_clip_viewport[1] = retained_viewport_y_scale(draw.target_h, naga_y_flipped).to_bits();
     sf_clip_viewport[2] = 1.0f32.to_bits();
