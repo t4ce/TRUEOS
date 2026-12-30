@@ -91,6 +91,8 @@ define_started_flags!(
     LOGTOTCP_STARTED,
     AUDIO_HTTP_STARTED,
     HYPERV_MCP_HTTP_STARTED,
+    NETWORK_MCP_HTTP_STARTED,
+    FILESYSTEM_MCP_HTTP_STARTED,
     AUDIO_PLAYBACK_CLOCK_STARTED,
     HDA_SERVICE_STARTED,
     GNA_SERVICE_STARTED,
@@ -809,6 +811,18 @@ fn spawn_hyperv_mcp_http(spawner: Spawner) -> SpawnAttempt {
     })
 }
 
+fn spawn_network_mcp_http(spawner: Spawner) -> SpawnAttempt {
+    spawn_local(spawner, |_spawner| {
+        crate::r::services::network_mcp_http::network_mcp_http_task()
+    })
+}
+
+fn spawn_filesystem_mcp_http(spawner: Spawner) -> SpawnAttempt {
+    spawn_local(spawner, |_spawner| {
+        crate::r::services::filesystem_mcp_http::filesystem_mcp_http_task()
+    })
+}
+
 fn spawn_audio_playback_clock(spawner: Spawner) -> SpawnAttempt {
     spawn_local(spawner, |_| super::audio_playback::audio_playback_clock_task())
 }
@@ -959,7 +973,7 @@ const BP_AUTOSTART_READY: u32 =
     crate::r::readiness::BACKGROUND_AP_WORKER_READY | crate::r::readiness::VTHREAD_HW_TAG_READY;
 // Own the AtomicBool fields in a static array; an interior-mutable temporary
 // cannot be promoted behind a shared slice reference.
-const TASK_COUNT: usize = 64
+const TASK_COUNT: usize = 66
     + cfg!(feature = "trueos_h264_encode_stream") as usize
     + 2 * cfg!(feature = "legacy_vm_checkpoint") as usize;
 static TASKS: [TaskSpec; TASK_COUNT] = [
@@ -1338,6 +1352,18 @@ static TASKS: [TaskSpec; TASK_COUNT] = [
         crate::r::readiness::NET_ANY_CONFIGURED,
         &HYPERV_MCP_HTTP_STARTED,
         spawn_hyperv_mcp_http,
+    ),
+    TaskSpec::enabled(
+        "network-mcp-http",
+        crate::r::readiness::NET_ANY_CONFIGURED,
+        &NETWORK_MCP_HTTP_STARTED,
+        spawn_network_mcp_http,
+    ),
+    TaskSpec::enabled(
+        "filesystem-mcp-http",
+        crate::r::readiness::NET_ANY_CONFIGURED,
+        &FILESYSTEM_MCP_HTTP_STARTED,
+        spawn_filesystem_mcp_http,
     ),
     TaskSpec::enabled_gated(
         "user-input-record-writer",

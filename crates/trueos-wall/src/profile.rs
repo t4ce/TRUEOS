@@ -78,6 +78,8 @@ pub(crate) const KERNEL_SERVICES: &[AppProfile] = &[
     ),
     service("h264-stream", &[udp(Network, &[], &[9650])]),
     service("hyperv-mcp", &[tcp(Local, &[42_129], &[])]),
+    service("network-mcp", &[tcp(Local, &[42_130], &[])]),
+    service("filesystem-mcp", &[tcp(Local, &[42_131], &[])]),
 ];
 
 pub(crate) const BUILDIN_PROFILES: &[AppProfile] = &[
@@ -136,7 +138,9 @@ pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[
             tcp(
                 Local,
                 &[1455, 1457],
-                &[1455, 1457, 9773, 9774, 11_435, 42_116, 42_127, 42_129],
+                &[
+                    1455, 1457, 9773, 9774, 11_435, 42_116, 42_127, 42_129, 42_130, 42_131,
+                ],
             ),
         ],
     ),

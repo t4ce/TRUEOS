@@ -57,6 +57,10 @@ pub mod services {
     pub const LICO_MCP_TCP_PORT: u16 = 42_127;
     /// Loopback MCP control endpoint for HyperVMCP.
     pub const HYPERV_MCP_TCP_PORT: u16 = 42_129;
+    /// Loopback MCP endpoint for kernel-side HTTP network operations.
+    pub const NETWORK_MCP_TCP_PORT: u16 = 42_130;
+    /// Loopback MCP endpoint for direct TRUEOSFS operations.
+    pub const FILESYSTEM_MCP_TCP_PORT: u16 = 42_131;
     pub const GAMESERVER_TACTICS_TCP_PORT: u16 = 1337;
 }
 
