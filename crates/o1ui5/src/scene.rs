@@ -47,7 +47,7 @@ pub const fn rgba_to_xrgb(c: u32) -> u32 {
 /// - `uv_size`: byte 40..44 (`[u16;2]`)  — page-local texel extent (w, h)
 /// - `kind_flags`: byte 44..48 (`u32`)   — low byte = fill/sampling kind
 /// - `atlas_page`: byte 48..52 (`u32`)   — page index inside `PageAtlas`
-/// - `_reserved`: byte 52..64 (12 bytes) — reserved for future use
+/// - `_reserved`: byte 52..64 (12 bytes) — parent sin/cos bits, then reserved
 #[repr(C, align(64))]
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Shingle {
@@ -67,6 +67,8 @@ const _: () = assert!(core::mem::size_of::<Shingle>() == 64);
 const _: () = assert!(core::mem::align_of::<Shingle>() == 64);
 
 impl Shingle {
+    const IDENTITY_ROTATION: [u32; 3] = [0, 0, 1.0f32.to_bits()];
+
     /// Zero-area degenerate shingle dropped in 1 cycle by hardware clipping.
     pub const HIDDEN: Self = Self {
         origin: [0.0, 0.0, 0.0],
@@ -78,7 +80,7 @@ impl Shingle {
         uv_size: [0, 0],
         kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
         atlas_page: 0,
-        _reserved: [0; 3],
+        _reserved: Self::IDENTITY_ROTATION,
     };
 
     /// Construct a visible rectangle shingle in local coordinates.
@@ -94,7 +96,7 @@ impl Shingle {
             uv_size: [0, 0],
             kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
             atlas_page: 0,
-            _reserved: [0; 3],
+            _reserved: Self::IDENTITY_ROTATION,
         }
     }
 
@@ -111,8 +113,35 @@ impl Shingle {
             uv_size: [0, 0],
             kind_flags: SHINGLE_KIND_SOLID_OPAQUE,
             atlas_page: 0,
-            _reserved: [0; 3],
+            _reserved: Self::IDENTITY_ROTATION,
         }
+    }
+
+    /// Construct an invisible group whose children rotate clockwise in screen
+    /// coordinates by `sin`/`cos`, then receive the group's scale and origin.
+    #[inline]
+    pub const fn group_rotated(
+        x: f32,
+        y: f32,
+        z: f32,
+        sx: f32,
+        sy: f32,
+        sin: f32,
+        cos: f32,
+        parent: u32,
+    ) -> Self {
+        let mut group = Self::group(x, y, z, sx, sy, parent);
+        group._reserved[0] = sin.to_bits();
+        group._reserved[1] = cos.to_bits();
+        group
+    }
+
+    #[inline(always)]
+    pub fn rotation_sin_cos(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self._reserved[0]),
+            f32::from_bits(self._reserved[1]),
+        )
     }
 
     #[inline(always)]
@@ -150,7 +179,7 @@ impl Shingle {
             uv_size: region.uv_size,
             kind_flags: kind & SHINGLE_KIND_MASK,
             atlas_page: region.page,
-            _reserved: [0; 3],
+            _reserved: Self::IDENTITY_ROTATION,
         }
     }
 }
@@ -358,8 +387,11 @@ impl<'a> Scene<'a> {
             let Some(pr) = self.slab.get(pid as usize) else {
                 break;
             };
-            p[0] = p[0] * pr.scale[0] + pr.origin[0];
-            p[1] = p[1] * pr.scale[1] + pr.origin[1];
+            let x = p[0] * pr.scale[0];
+            let y = p[1] * pr.scale[1];
+            let (sin, cos) = pr.rotation_sin_cos();
+            p[0] = x * cos - y * sin + pr.origin[0];
+            p[1] = x * sin + y * cos + pr.origin[1];
             p[2] += pr.origin[2];
             size[0] *= pr.scale[0];
             size[1] *= pr.scale[1];

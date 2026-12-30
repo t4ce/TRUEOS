@@ -21,8 +21,8 @@ struct Shingle {
     uv_size_packed: u32,
     kind_flags: u32,
     atlas_page: u32,
-    _reserved0: u32,
-    _reserved1: u32,
+    rotation_sin: f32,
+    rotation_cos: f32,
     _reserved2: u32,
 };
 
@@ -63,7 +63,12 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     var hops = 0u;
     while (pid != NO_PARENT && pid < frame.shingle_count && hops < MAX_PARENT_DEPTH) {
         let pr = shingles[pid];
-        p = vec3<f32>(p.xy * pr.scale, p.z) + pr.origin;
+        let scaled = p.xy * pr.scale;
+        let rotated = vec2<f32>(
+            scaled.x * pr.rotation_cos - scaled.y * pr.rotation_sin,
+            scaled.x * pr.rotation_sin + scaled.y * pr.rotation_cos,
+        );
+        p = vec3<f32>(rotated, p.z) + pr.origin;
         pid = pr.parent;
         hops = hops + 1u;
     }

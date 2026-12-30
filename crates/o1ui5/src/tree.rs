@@ -684,7 +684,7 @@ impl TreeGenerator {
                 uv_size: [0, 0],
                 kind_flags: 0,
                 atlas_page: 0,
-                _reserved: [0; 3],
+                _reserved: [0, 0, 1.0f32.to_bits()],
             },
             NodeMeta::new(
                 NODE_BRANCH_GROWING,
@@ -769,7 +769,7 @@ impl TreeGenerator {
                 uv_size: [0, 0],
                 kind_flags: 0,
                 atlas_page: 0,
-                _reserved: [0; 3],
+                _reserved: [0, 0, 1.0f32.to_bits()],
             },
             NodeMeta::new(NODE_CANOPY, colony_index, 0, colony.group.0, seed, x, y),
         );
@@ -857,7 +857,7 @@ impl TreeGenerator {
                 uv_size: [0, 0],
                 kind_flags: 0,
                 atlas_page: 0,
-                _reserved: [0; 3],
+                _reserved: [0, 0, 1.0f32.to_bits()],
             },
             NodeMeta::new(
                 NODE_BRANCH_GROWING,
