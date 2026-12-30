@@ -7,7 +7,7 @@ edition = "2024"
 default = []
 
 [dependencies]
-infer = { git = "https://github.com/t4ce/infer.git", rev = "edd2a6401bfd38d71e3d0c90ec9cdfbaba609338", default-features = false }
+infer = { path = "../../vendor/infer", default-features = false }
 trueos-crypto = { path = "../trueos-crypto" }
 v = { path = "../../../TRUEOS-V" }
 

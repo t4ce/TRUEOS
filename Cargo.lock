@@ -1030,7 +1030,6 @@ dependencies = [
 [[package]]
 name = "infer"
 version = "0.22.0-trueos.1"
-source = "git+https://github.com/t4ce/infer.git?rev=edd2a6401bfd38d71e3d0c90ec9cdfbaba609338#edd2a6401bfd38d71e3d0c90ec9cdfbaba609338"
 
 [[package]]
 name = "inout"

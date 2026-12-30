@@ -97,4 +97,20 @@ mod tests {
             Err(IngressTypeError::Mismatch { .. })
         ));
     }
+
+    #[test]
+    fn flxc_ingress_requires_the_versioned_flux_cartridge_header() {
+        let mut cartridge = [0u8; 12];
+        cartridge[..8].copy_from_slice(b"TRFLXC01");
+        cartridge[8..12].copy_from_slice(&(256u32).to_le_bytes());
+        assert_eq!(
+            verify_named_bytes("common/flux/cartridges/robot.flxc", &cartridge),
+            Ok(ContentTypeId::FLUX_CARTRIDGE)
+        );
+        cartridge[0] = b'X';
+        assert!(matches!(
+            verify_named_bytes("common/flux/cartridges/robot.flxc", &cartridge),
+            Err(IngressTypeError::Mismatch { .. })
+        ));
+    }
 }
