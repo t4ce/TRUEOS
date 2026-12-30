@@ -93,6 +93,14 @@ const HV_GROUP_1: [NameEntry; 1] = [
     def test_it_runs_outside_the_repository_by_absolute_path(self) -> None:
         self.assertEqual(run('topic', '§', cwd=Path('/tmp'))['name'], 'headjack')
 
+    def test_headjack_documents_the_current_operator_grammar(self) -> None:
+        operators = {entry['input']: entry['effect'] for entry in run('topic', '§')['operators']}
+        self.assertIn('Fetch and launch one online app', operators['§<selector>'])
+        self.assertIn('Drop the named Matrix slot', operators['§<slot>§'])
+        self.assertIn('Drop the default Matrix slot', operators['§§'])
+        self.assertNotIn('§§<selector>', operators)
+        self.assertNotIn('Select or create', json.dumps(operators))
+
     def test_search_discovers_current_rig_builds_and_access(self) -> None:
         self.assertEqual(run('search', 'cargo rig appdb build')['results'][0]['name'], 'rig-builds')
         self.assertEqual(run('search', 'testrig ssh shell port')['results'][0]['name'], 'rig')
