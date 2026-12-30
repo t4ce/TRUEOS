@@ -97,6 +97,7 @@ MODULES = (
     "src/workers/application_policy.rs",
     "src/efi/smbios.rs",
     "src/intel/render/picasso_vue_compare.rs",
+    "src/intel/render/shader_control_quarantine.rs",
     "src/net/iwl_ax201_scan.rs",
     "src/r/services/hull_font_service.rs",
     "src/spirit/gpu_logger.rs",

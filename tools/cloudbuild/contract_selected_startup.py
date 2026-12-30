@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -152,7 +153,8 @@ fn main() {
         source.write_text(harness)
         cls.binary = directory / "startup"
         subprocess.run([shutil.which("rustc"), "--edition=2021", str(source), "-o", str(cls.binary)],
-                       cwd=directory, check=True, capture_output=True, text=True, timeout=30)
+                       cwd=directory, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+                       check=True, capture_output=True, text=True, timeout=30)
 
     def test_selected_defaults_and_explicit_online_startup(self):
         result = subprocess.run([str(self.binary)], capture_output=True, text=True, timeout=10)

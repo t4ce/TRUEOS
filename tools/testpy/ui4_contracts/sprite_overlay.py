@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from test_bcs_plan import harness_source as bcs_planner_harness
 from source_contract import constant, item
-from test_vgpu_batch_overlay import block
+from .source_blocks import block
 
 ROOT = Path(__file__).resolve().parents[3]
 

@@ -4,7 +4,7 @@
 Exercise every legal PNG colour/depth combination, all filters, Adam7, split
 IDAT chunks and zlib block strategies. Both png and fdeflate use the kernel's
 vendored sources. Only the disabled kernel row scheduler is replaced on host.
-Run with ``python3 tools/testpy/test_png_decoder.py``; no network is used.
+Run with ``python3 tools/testpy/test_image_decoders.py``; no network is used.
 """
 
 import json

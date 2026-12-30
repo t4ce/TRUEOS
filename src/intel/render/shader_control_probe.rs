@@ -11,7 +11,8 @@ pub(crate) struct ShaderControlProof {
 
 // Only one diagnostic can own this test at a time. An ambiguous retirement
 // retains the resources and disables further allocations by this probe.
-static SHADER_CONTROL_PROBE_QUARANTINED: Mutex<bool> = Mutex::new(false);
+static SHADER_CONTROL_PROBE_QUARANTINED: Mutex<shader_control_quarantine::ShaderControlQuarantine> =
+    Mutex::new(shader_control_quarantine::ShaderControlQuarantine::new());
 
 /// Test CPU cache publication followed by a shader sample of the same memory.
 /// Each draw must retire before the CPU reads the result or reuses a slot.
@@ -45,9 +46,7 @@ pub(crate) fn probe_shader_control() -> Result<ShaderControlProof, &'static str>
     let mut quarantined = SHADER_CONTROL_PROBE_QUARANTINED
         .try_lock()
         .ok_or("shader-control-probe-busy")?;
-    if *quarantined {
-        return Err("shader-control-probe-quarantined");
-    }
+    quarantined.begin()?;
 
     let mut mesh = None;
     let mut slots = [None, None];
@@ -176,7 +175,7 @@ pub(crate) fn probe_shader_control() -> Result<ShaderControlProof, &'static str>
     // Unmapping serializes translation changes. Only the exact release
     // above proves that the shader and render-target accesses have finished.
     if !retired {
-        *quarantined = true;
+        quarantined.ambiguous_retirement();
         crate::log_error!(target: "render";
             "shader-control-probe: retirement uncertain; retaining input and output mappings\n");
         return result;
@@ -191,7 +190,7 @@ pub(crate) fn probe_shader_control() -> Result<ShaderControlProof, &'static str>
     });
     let mesh_released = mesh.as_ref().is_none_or(release_resident_triangle_mesh);
     if !(target_released && slots_released && mesh_released) {
-        *quarantined = true;
+        quarantined.ambiguous_retirement();
         return Err("shader-control-probe-cleanup");
     }
     result

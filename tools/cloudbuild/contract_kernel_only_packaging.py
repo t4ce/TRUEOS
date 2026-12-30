@@ -214,7 +214,8 @@ class BuildScriptSeedTests(unittest.TestCase):
                            "\nfn main() { generate_app_buildins(); }\n")
         cls.binary = cls.directory / "seed"
         subprocess.run([shutil.which("rustc"), "--edition=2021", str(harness), "-o", str(cls.binary)],
-                       cwd=cls.directory, check=True, capture_output=True, timeout=30)
+                       cwd=cls.directory, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+                       check=True, capture_output=True, timeout=30)
 
     @classmethod
     def tearDownClass(cls):

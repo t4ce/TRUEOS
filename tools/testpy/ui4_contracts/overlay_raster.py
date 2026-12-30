@@ -4,7 +4,7 @@
 The kernel cannot link as a host test crate. Extract its production raster
 functions and data types, stub only the unused GPU/pipe handles, and compare
 their output with a scalar reference. Run from any directory with
-``python3 tools/testpy/test_ui4_overlay_raster.py``; only rustc is required.
+Run through ``python3 tools/testpy/test_ui4_display_planes.py --case overlay-raster``.
 """
 
 from pathlib import Path

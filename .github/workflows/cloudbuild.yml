@@ -64,13 +64,9 @@ jobs:
 
       - name: Test selector and build admission contracts
         run: |
-          python3 -m unittest discover -s tools/cloudbuild -p test_build_plan.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_per_app_plan.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_kernel_only_ci.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_per_app_ci.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_kernel_only_packaging.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_selected_buildins.py -v
-          python3 -m unittest discover -s tools/cloudbuild -p test_selected_startup.py -v
+          python3 tools/cloudbuild/test_plan_contracts.py
+          python3 tools/cloudbuild/test_ci_worker_packaging.py
+          python3 tools/cloudbuild/test_service.py
 
       - name: Check out pinned builtins
         if: steps.inputs.outputs.buildins_enabled == 'true'

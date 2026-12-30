@@ -21,6 +21,25 @@ def names(text):
     return set(text.split())
 
 
+def kernel_exported_symbols():
+    """Return no-mangle exports and the external v ABI declarations they satisfy."""
+    symbols = set()
+    for path in (ROOT / "src").rglob("*.rs"):
+        source = path.read_text(errors="ignore")
+        for match in re.finditer(
+            r'#\[(?:unsafe\(no_mangle\)|no_mangle)\](?:\s*#\[[^\n]*\])*'
+            r'\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?extern\s+"C"\s+fn\s+(\w+)',
+            source,
+        ):
+            symbols.add(match.group(1))
+    abi = ROOT.parent / "TRUEOS-V/src/bp_abi.rs"
+    if abi.is_file():
+        symbols.update(re.findall(
+            r'\bfn\s+(trueos_cabi_\w+)\s*\(', abi.read_text(errors="ignore")
+        ))
+    return symbols
+
+
 # Semantic families are explicit; the legacy Unix classifier stays unchanged.
 # In particular, a TRUEOS prefix does not establish a different implementation.
 FAMILIES = {
@@ -241,6 +260,8 @@ def audit(builtins, kernel_target=None):
         users = [name for name, value in consumers.items() if family in value["families"]]
         inventory[family] = {"consumer_count": len(users), "consumers": users,
                              "imported_symbols": sorted(all_imports & group)}
+    declared_exports = kernel_exported_symbols()
+    unknown = sorted(all_imports - resolvers.keys() - declared_exports)
     return {
         "utc": datetime.now(timezone.utc).isoformat(), "builtins_directory": str(builtins),
         "scope": "Selected compact builtin ELF imports, package hashes, and current kernel resolver source.",
@@ -260,11 +281,12 @@ def audit(builtins, kernel_target=None):
         "selected_missing_modules": missing,
         "resolver_sources": [file_info(path) for path in sources],
         "generated_cabi_resolver_available": bool(generated),
+        "declared_kernel_exports": sorted(all_imports & declared_exports),
         "allocation_implementation_evidence": alloc,
         "consumer_count": len(consumers), "consumers": consumers, "families": inventory,
         "import_implementations": {name: resolvers[name] for name in sorted(all_imports)
                                    if name in resolvers},
-        "unknown_resolver_imports": sorted(all_imports - resolvers.keys()),
+        "unknown_resolver_imports": unknown,
     }
 
 
@@ -274,6 +296,7 @@ def main():
                         help="Builtin output directory (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="Write JSON here instead of stdout")
     parser.add_argument("--kernel-target-dir", type=Path, help="Cargo target directory for this generation's resolver evidence")
+    parser.add_argument("--strict", action="store_true", help="Fail unless every imported symbol has a resolver or declared kernel export")
     args = parser.parse_args()
     try:
         result = audit(args.builtins.resolve(), args.kernel_target_dir.resolve() if args.kernel_target_dir else None)
@@ -284,6 +307,8 @@ def main():
         args.output.write_text(data)
     else:
         print(data, end="")
+    if args.strict and result["unknown_resolver_imports"]:
+        parser.exit(1, f"audit_platform_contracts: {len(result['unknown_resolver_imports'])} unresolved imported symbols\n")
 
 
 if __name__ == "__main__":

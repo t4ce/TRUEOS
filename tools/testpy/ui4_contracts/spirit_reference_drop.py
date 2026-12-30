@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 from edit_life_contracts.native import function
-from test_vgpu_batch_overlay import block
+from .source_blocks import block
 
 ROOT = Path(__file__).resolve().parents[3]
 

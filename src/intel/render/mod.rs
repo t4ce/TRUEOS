@@ -191,6 +191,7 @@ include!("primary.rs");
 include!("coverage_mask.rs");
 mod native_font_probe_contract;
 include!("native_font_probe.rs");
+mod shader_control_quarantine;
 include!("shader_control_probe.rs");
 include!("hair_control.rs");
 include!("emomodel_skin.rs");

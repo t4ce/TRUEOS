@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 
-from test_vgpu_batch_overlay import block
+from ui4_contracts.source_blocks import block
 
 ROOT = Path(__file__).resolve().parents[2]
 

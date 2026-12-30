@@ -5,7 +5,7 @@ The kernel is freestanding. This harness compiles its production policy and
 PNG/JPEG/BMP/ICO/WebP decoders, plus real service admission and cache checks. Worker
 scheduling, UI ownership, and filesystem operations use deterministic mocks.
 It does not use the network, TRUEOS storage, or graphics hardware.
-Run with ``python3 tools/testpy/test_hull_image_policy.py``.
+Run with ``python3 tools/testpy/test_image_decoders.py``.
 """
 
 import json

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 from source_contract import between, block as path_block, constant, item, matching
-from test_vgpu_batch_overlay import block
+from .source_blocks import block
 
 
 ROOT = Path(__file__).resolve().parents[3]

@@ -6,7 +6,7 @@ import tempfile
 
 from .dock_collapse import harness_source as base_source
 from source_contract import item
-from test_vgpu_batch_overlay import block
+from .source_blocks import block
 
 ROOT = Path(__file__).resolve().parents[3]
 
