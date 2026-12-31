@@ -17,8 +17,8 @@ pub(crate) struct DragPreview {
 
 // Keep the small overlay's existing 12×22 cell size without first reducing
 // native coverage to a 6×11 binary bitmap and then enlarging it.
-const PREVIEW_CELL_WIDTH: usize = microfont::FWIDTH * 2;
-const PREVIEW_CELL_HEIGHT: usize = microfont::FHEIGHT * 2;
+const PREVIEW_CELL_WIDTH: usize = v::microfont::FWIDTH * 2;
+const PREVIEW_CELL_HEIGHT: usize = v::microfont::FHEIGHT * 2;
 
 fn preview(label: &str) -> Option<Arc<DragPreview>> {
     // Apps compose their own labels, including optional text frames. Keep

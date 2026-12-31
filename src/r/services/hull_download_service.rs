@@ -119,9 +119,9 @@ pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Re
         }
         let (caller, run) = buildin_caller(owner, actor, "hull.bp")?;
         let url_len = usize::from(u16::from_le_bytes(
-            bytes[9..11].try_into().map_err(|_| FS_ERR_BAD_PARAM)?,
+            bytes[10..12].try_into().map_err(|_| FS_ERR_BAD_PARAM)?,
         ));
-        let url = core::str::from_utf8(&bytes[17..17 + url_len]).map_err(|_| FS_ERR_BAD_PARAM)?;
+        let url = core::str::from_utf8(&bytes[18..18 + url_len]).map_err(|_| FS_ERR_BAD_PARAM)?;
         crate::r::net::https::authorize_url_for_caller(url, caller)
             .map_err(|_| FS_ERR_PERMISSION_DENIED)?;
         let spawner = crate::workers::pick_background_spawner().ok_or(FS_ERR_IO)?;

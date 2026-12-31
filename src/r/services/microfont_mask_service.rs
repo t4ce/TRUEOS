@@ -23,8 +23,8 @@ const fn is_extra_line(ch: char) -> bool {
 const fn extra_count() -> usize {
     let mut count = 0;
     let mut i = 0;
-    while i < microfont::raster_line::GLYPH_CHARACTERS.len() {
-        if is_extra_line(microfont::raster_line::GLYPH_CHARACTERS[i]) { count += 1; }
+    while i < v::microfont::raster_line::GLYPH_CHARACTERS.len() {
+        if is_extra_line(v::microfont::raster_line::GLYPH_CHARACTERS[i]) { count += 1; }
         i += 1;
     }
     count
@@ -37,8 +37,8 @@ const fn is_extra_quad(ch: char) -> bool {
 const fn extra_quad_count() -> usize {
     let mut count = 0;
     let mut i = 0;
-    while i < microfont::raster_quad::GLYPH_CHARACTERS.len() {
-        if is_extra_quad(microfont::raster_quad::GLYPH_CHARACTERS[i]) { count += 1; }
+    while i < v::microfont::raster_quad::GLYPH_CHARACTERS.len() {
+        if is_extra_quad(v::microfont::raster_quad::GLYPH_CHARACTERS[i]) { count += 1; }
         i += 1;
     }
     count
@@ -115,10 +115,10 @@ pub(crate) fn glyph_slot(ch: char) -> Option<usize> {
         '\u{2500}'..='\u{257f}' => Some(BOX_START + ch as usize - 0x2500),
         '\u{2580}'..='\u{259f}' => Some(BLOCK_START + ch as usize - 0x2580),
         '\u{2800}'..='\u{28ff}' => Some(BRAILLE_START + ch as usize - 0x2800),
-        _ => microfont::raster_line::GLYPH_CHARACTERS.iter()
+        _ => v::microfont::raster_line::GLYPH_CHARACTERS.iter()
             .copied().filter(|&candidate| is_extra_line(candidate))
             .position(|candidate| candidate == ch).map(|index| EXTRA_START + index)
-            .or_else(|| microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
+            .or_else(|| v::microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
                 .filter(|&candidate| is_extra_quad(candidate))
                 .position(|candidate| candidate == ch).map(|index| EXTRA_QUAD_START + index)),
     }
@@ -198,8 +198,8 @@ fn append_quad(
     vertices.extend(corners.map(|p| [at[0] + p[0], at[1] + p[1], -(slot as f32 + 1.0)]));
     indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
 }
-fn endpoint_params(strip: &microfont::raster_line::Strip, slot: usize) -> [u32; 16] {
-    use microfont::raster_line::Boundary::End;
+fn endpoint_params(strip: &v::microfont::raster_line::Strip, slot: usize) -> [u32; 16] {
+    use v::microfont::raster_line::Boundary::End;
     let mut p = [0.0f32; 16];
     let origin = cell_origin(slot);
     for (offset, index, start) in [(0, 0, true), (4, strip.points.len() - 1, false)] {
@@ -283,7 +283,7 @@ pub(super) fn corner_triangle(
     Some(triangle)
 }
 
-fn append_join(out: &mut Vec<[f32; 3]>, slot: usize, triple: &[microfont::raster_line::Point]) {
+fn append_join(out: &mut Vec<[f32; 3]>, slot: usize, triple: &[v::microfont::raster_line::Point]) {
     let points = core::array::from_fn::<_, 3, _>(|i| {
         [triple[i].x() as f32 + 0.5, triple[i].y() as f32 + 0.5]
     });
@@ -332,8 +332,8 @@ fn append_join(out: &mut Vec<[f32; 3]>, slot: usize, triple: &[microfont::raster
         [code, b[0], b[1]],
     ]);
 }
-pub(super) fn append_strip_joins(out: &mut Vec<[f32; 3]>, slot: usize, strip: &microfont::raster_line::Strip) {
-    use microfont::raster_line::Boundary::Junction;
+pub(super) fn append_strip_joins(out: &mut Vec<[f32; 3]>, slot: usize, strip: &v::microfont::raster_line::Strip) {
+    use v::microfont::raster_line::Boundary::Junction;
     let points: Vec<_> = strip.iter_points().collect();
     for triple in points.windows(3) {
         append_join(out, slot, triple);
@@ -355,17 +355,17 @@ fn upload_glyphs() -> Result<ResidentGlyphs, &'static str> {
     };
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for &ch in microfont::raster_quad::GLYPH_CHARACTERS {
-        if microfont::raster_quad::corner_curve_quads(ch, 0, None).is_some() { continue; }
+    for &ch in v::microfont::raster_quad::GLYPH_CHARACTERS {
+        if v::microfont::raster_quad::corner_curve_quads(ch, 0, None).is_some() { continue; }
         let slot = glyph_slot(ch).ok_or("microfont-glyph-slot")?;
-        if let Some(quads) = microfont::raster_quad::glyph_quads(ch) {
+        if let Some(quads) = v::microfont::raster_quad::glyph_quads(ch) {
             for quad in quads {
                 append_quad(&mut vertices, &mut indices, slot, quad.vertices);
             }
         }
     }
     upload(&mut resident, &vertices, &indices, Topology::TriangleList, [0; 16])?;
-    for ch in (' '..='~').chain(microfont::raster_line::GLYPH_CHARACTERS.iter()
+    for ch in (' '..='~').chain(v::microfont::raster_line::GLYPH_CHARACTERS.iter()
         .copied().filter(|&ch| is_extra_line(ch))) {
         upload_line_glyph(&mut resident, ch,
             glyph_slot(ch).ok_or("microfont-glyph-slot")?)?;
@@ -381,22 +381,22 @@ fn upload_glyphs() -> Result<ResidentGlyphs, &'static str> {
 fn rounded_quad_budget(config: AtlasConfig) -> u8 {
     let height = config.glyph_height_px.unwrap_or(config.glyph_scale * 11);
     let reference = crate::ui4::physical_extent_pixels(10, 10).map(|(_, h)| h);
-    microfont::raster_quad::GLYPH_CHARACTERS.iter().filter_map(|&ch|
-        microfont::raster_quad::corner_curve_quads(ch, height, reference))
-        .max().unwrap_or(microfont::raster_quad::MIN_CURVE_QUADS)
+    v::microfont::raster_quad::GLYPH_CHARACTERS.iter().filter_map(|&ch|
+        v::microfont::raster_quad::corner_curve_quads(ch, height, reference))
+        .max().unwrap_or(v::microfont::raster_quad::MIN_CURVE_QUADS)
 }
 
 /// Upload the small bounded variant set once. Font size selects one draw;
 /// regular glyph buffers and all variant buffers remain immutable afterwards.
 fn upload_rounded_glyphs(resident: &mut ResidentGlyphs, single: Option<char>) -> Result<(), &'static str> {
-    for count in microfont::raster_quad::MIN_CURVE_QUADS..=microfont::raster_quad::MAX_CURVE_QUADS {
+    for count in v::microfont::raster_quad::MIN_CURVE_QUADS..=v::microfont::raster_quad::MAX_CURVE_QUADS {
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
-        for &ch in microfont::raster_quad::GLYPH_CHARACTERS {
+        for &ch in v::microfont::raster_quad::GLYPH_CHARACTERS {
             if single.is_some_and(|only| only != ch)
-                || microfont::raster_quad::corner_curve_quads(ch, 0, None).is_none() { continue; }
+                || v::microfont::raster_quad::corner_curve_quads(ch, 0, None).is_none() { continue; }
             let slot = if single.is_some() { 0 } else { glyph_slot(ch).ok_or("microfont-glyph-slot")? };
-            for quad in microfont::raster_quad::glyph_quads_with_curve_quads(ch, count).ok_or("microfont-corner-recipe")? {
+            for quad in v::microfont::raster_quad::glyph_quads_with_curve_quads(ch, count).ok_or("microfont-corner-recipe")? {
                 append_quad(&mut vertices, &mut indices, slot, quad.vertices);
             }
         }
@@ -425,7 +425,7 @@ fn finish_upload(resident: &mut ResidentGlyphs) -> Result<(), &'static str> {
 fn upload_line_glyph(resident: &mut ResidentGlyphs, glyph: char, slot: usize) -> Result<(), &'static str> {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    let Some(strips) = microfont::raster_line::glyph_strips(glyph) else {
+    let Some(strips) = v::microfont::raster_line::glyph_strips(glyph) else {
         return Ok(());
     };
     let at = cell_origin(slot);
@@ -470,7 +470,7 @@ fn native_mask_geometry(
     config: AtlasConfig, width: u32, height: u32,
 ) -> Result<crate::virtio_gpu_logo::NativeMaskGeometry, &'static str> {
     use crate::virtio_gpu_logo::{NativeMaskGeometry, NativeMaskVertex};
-    use microfont::raster_line::Point;
+    use v::microfont::raster_line::Point;
     let mut geometry = NativeMaskGeometry { lines: Vec::new(), points: Vec::new(),
         quads: Vec::new(), line_width_px: config.line_width_px };
     let radius = config.line_width_px * 0.5;
@@ -492,11 +492,11 @@ fn native_mask_geometry(
         let length = libm::sqrtf(delta[0] * delta[0] + delta[1] * delta[1]);
         (length > 1e-6).then(|| [delta[0] / length, delta[1] / length])
     };
-    let glyphs = (' '..='~').chain(microfont::raster_line::GLYPH_CHARACTERS.iter().copied()
+    let glyphs = (' '..='~').chain(v::microfont::raster_line::GLYPH_CHARACTERS.iter().copied()
         .filter(|&ch| is_extra_line(ch)))
         .filter_map(|ch| glyph_slot(ch).map(|slot| (ch, slot)));
     for (ch, slot) in glyphs {
-        let Some(strips) = microfont::raster_line::glyph_strips(ch) else { continue; };
+        let Some(strips) = v::microfont::raster_line::glyph_strips(ch) else { continue; };
         for strip in strips {
             let points: Vec<_> = strip.iter_points().map(|p| point(slot, p)).collect();
             for segment in points.windows(2) {
@@ -509,11 +509,11 @@ fn native_mask_geometry(
             // supplemental endpoint caps and bevel/circular join patches.
         }
     }
-    let quads = microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
+    let quads = v::microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
         .filter_map(|ch| glyph_slot(ch).map(|slot| (ch, slot)));
     let budget = rounded_quad_budget(config);
     for (ch, slot) in quads {
-        if let Some(quads) = microfont::raster_quad::glyph_quads_with_curve_quads(ch, budget) {
+        if let Some(quads) = v::microfont::raster_quad::glyph_quads_with_curve_quads(ch, budget) {
             for quad in quads {
                 geometry.quads.extend(quad.vertices.map(|at|
                     vertex(pixel(slot, at), [0.0; 4], [0.0; 4])));
@@ -738,8 +738,8 @@ impl OwnedAlphaAtlas {
             AlphaAtlasSource::Native => {
                 // Unminted raster slots stay absent so consumers can apply
                 // their missing-glyph policy independently of bitmap coverage.
-                if ch != ' ' && microfont::raster_line::glyph_strips(ch).is_none()
-                    && microfont::raster_quad::glyph_quads(ch).is_none()
+                if ch != ' ' && v::microfont::raster_line::glyph_strips(ch).is_none()
+                    && v::microfont::raster_quad::glyph_quads(ch).is_none()
                     && !('\u{2500}'..='\u{259f}').contains(&ch)
                     && !('\u{2800}'..='\u{28ff}').contains(&ch) {
                     return None;
@@ -783,9 +783,9 @@ impl OwnedAlphaAtlas {
     }
     pub(crate) fn glyphs(&self) -> impl Iterator<Item = (char, &[u8])> + '_ {
         (' '..='~').chain('\u{2500}'..='\u{259f}').chain('\u{2800}'..='\u{28ff}')
-            .chain(microfont::raster_line::GLYPH_CHARACTERS.iter().copied()
+            .chain(v::microfont::raster_line::GLYPH_CHARACTERS.iter().copied()
                 .filter(|&ch| is_extra_line(ch)))
-            .chain(microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
+            .chain(v::microfont::raster_quad::GLYPH_CHARACTERS.iter().copied()
                 .filter(|&ch| is_extra_quad(ch)))
             .filter_map(|ch| self.glyph(ch).map(|pixels| (ch, pixels)))
     }

@@ -39,7 +39,6 @@ def main():
         (directory / "Cargo.toml").write_text(
             '[package]\nname="trueos-spirit-reference-drop-tests"\nversion="0.0.0"\nedition="2024"\n'
             '[workspace]\n[dependencies]\nspin="0.10"\n'
-            f'microfont={{path={json.dumps(str(ROOT / "vendor/microfont"))},default-features=false,features=["raster"]}}\n'
         )
         subprocess.run([
             "cargo", "+" + channel, "test", "--offline", "--manifest-path", str(directory / "Cargo.toml"),

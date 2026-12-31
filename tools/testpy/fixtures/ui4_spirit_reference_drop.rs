@@ -10,6 +10,7 @@ impl Instant {
     pub fn as_millis(&self) -> u64 { 0 }
 }
 pub mod vdrag { pub const PATH_LIST_V1: u32 = 1; }
+pub mod microfont { pub const FWIDTH: usize = 6; pub const FHEIGHT: usize = 11; }
 #[derive(Default)]
 struct World {
     current: Option<r::services::codex_input_service::Target>,

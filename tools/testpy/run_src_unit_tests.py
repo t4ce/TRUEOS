@@ -255,8 +255,8 @@ impl Device {
 
 CARGO_DEPENDENCIES = {
     "src/r/services/hull_font_service.rs": (
-        'microfont={path=' + json.dumps(str(ROOT / "vendor/microfont"))
-        + ',default-features=false,features=["raster"]}\nlibm="0.2"\n'
+        'v={path=' + json.dumps(str(ROOT.parent / "TRUEOS-V"))
+        + '}\nlibm="0.2"\n'
     ),
     "src/r/services/mcp_http.rs": 'serde_json="1.0"\n',
     "src/r/services/hyperv_mcp_http.rs": 'serde_json="1.0"\n',

@@ -39,23 +39,13 @@ fn cell_extent_for_em(scale: u32, em_half_mm: u32) -> Option<(u32, u32)> {
         height
     } else {
         crate::ui4::output_dimensions()?;
-        (microfont::FHEIGHT as u32).checked_mul(scale)?
+        (v::microfont::FHEIGHT as u32).checked_mul(scale)?
     };
-    let width = height.checked_mul(microfont::FWIDTH as u32)?
-        .checked_add(microfont::FHEIGHT as u32 / 2)? / microfont::FHEIGHT as u32;
+    let width = height.checked_mul(v::microfont::FWIDTH as u32)?
+        .checked_add(v::microfont::FHEIGHT as u32 / 2)? / v::microfont::FHEIGHT as u32;
     (width != 0 && height != 0).then_some((width, height))
 }
 
-/// Paper's grid text em is one 5-mm cell per scale step. Share its exact
-/// physical conversion and rounded advance with other UI text consumers;
-/// the glyph pixels still come from the one service-lifetime R8 atlas.
-pub(crate) fn grid_cell_extent(scale: u32) -> Option<(u32, u32)> {
-    if !(1..=8).contains(&scale) { return None; }
-    let millimeters = 5 * scale;
-    let height = crate::ui4::physical_extent_pixels(millimeters, millimeters)?.1;
-    let width = height.checked_mul(6)?.checked_add(5)? / 11;
-    (width != 0 && height != 0).then_some((width, height))
-}
 static FONT: spin::Once<Font> = spin::Once::new();
 static PREPARING: AtomicBool = AtomicBool::new(false);
 type Reply = Signal<crate::wait::EmbassySpinRawMutex, Result<(), &'static str>>;
@@ -205,7 +195,7 @@ pub(crate) fn bold_glyph_with_face(
 
 /// Square R8 tile within the two-cell advance, with one virtual column of spacing.
 pub(crate) fn emoji_mask_size(cell_width: u32, cell_height: u32) -> u32 {
-    let virtual_width = microfont::FWIDTH as u32;
+    let virtual_width = v::microfont::FWIDTH as u32;
     let separator = (cell_width.saturating_add(virtual_width / 2) / virtual_width).max(1);
     cell_height.min(cell_width.saturating_mul(2).saturating_sub(separator))
 }
@@ -461,7 +451,7 @@ fn sample_cell(atlas: &OwnedAlphaAtlas, mask: &[u8], x: u32, y: u32,
 }
 
 fn is_underline_row(y: u32, height: u32) -> bool {
-    y * microfont::FHEIGHT as u32 / height == microfont::FHEIGHT as u32 - 1
+    y * v::microfont::FHEIGHT as u32 / height == v::microfont::FHEIGHT as u32 - 1
 }
 
 fn sample_native(atlas: &OwnedAlphaAtlas, mask: &[u8],
@@ -478,46 +468,6 @@ fn tint(coverage: u8, foreground: [u8; 4], background: [u8; 4]) -> [u8; 4] {
     }
     pixel[3] = (a + (u32::from(background[3]) * (255 - a) + 127) / 255) as u8;
     pixel
-}
-
-// Gridpape scales the shared R8 tiles without producing additional alphabets.
-pub(crate) async fn grid_glyph(scale: u32, ch: char) -> Result<Vec<u8>, &'static str> {
-    if !(1..=8).contains(&scale) { return Err("grid-font-scale"); }
-    prepare().await?;
-    type GlyphReply = Signal<crate::wait::EmbassySpinRawMutex, Result<Vec<u8>, &'static str>>;
-    loop {
-        let reply = alloc::sync::Arc::new(GlyphReply::new());
-        let response = alloc::sync::Arc::clone(&reply);
-        let job = Box::new(move || response.signal(grid_glyph_blocking(scale, ch)));
-        if let Err(job) = crate::r::blocking::try_spawn_blocking_job_with_purpose(job, "grid-font") {
-            drop(job);
-            Timer::after(Duration::from_millis(20)).await;
-            continue;
-        }
-        match reply.wait().await {
-            Err("render-busy" | "in-flight" | "render-storage-busy" | "microfont-atlas-busy" | "virgl-offscreen-busy") =>
-                Timer::after(Duration::from_millis(20)).await,
-            result => return result,
-        }
-    }
-}
-
-fn grid_glyph_blocking(scale: u32, ch: char) -> Result<Vec<u8>, &'static str> {
-    let font = FONT.get().ok_or("shell3-font-not-ready")?;
-    let (width, height) = grid_cell_extent(scale).ok_or("grid-font-physical-size")?;
-    let mut result = Vec::with_capacity(8 + (width * height * 4) as usize);
-    result.extend_from_slice(&width.to_le_bytes());
-    result.extend_from_slice(&height.to_le_bytes());
-    let atlas = font.alpha;
-    let mask = atlas.glyph(ch).or_else(|| atlas.glyph('?')).ok_or("grid-font-glyph")?;
-    for y in 0..height {
-        for x in 0..width {
-            let alpha = sample_native(atlas, mask, x, y, width, height);
-            let value = 255 - alpha;
-            result.extend_from_slice(&[value, value, value, 255]);
-        }
-    }
-    Ok(result)
 }
 
 /// Publish text once the font atlas is ready.

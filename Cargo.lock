@@ -39,7 +39,6 @@ dependencies = [
  "memchr",
  "microemoji",
  "microflake",
- "microfont",
  "miniz_oxide",
  "mio",
  "o1ui5",
@@ -2238,6 +2237,8 @@ version = "0.1.0"
 dependencies = [
  "hashbrown",
  "infer",
+ "libm",
+ "microfont",
  "o1ui5",
  "serde",
  "serde_json",

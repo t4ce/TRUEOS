@@ -143,7 +143,7 @@ spin = "0.10.1"
 serde_json = "1.0.154"
 libm = "0.2.16"
 microflake = { path = ''' + json.dumps(str(ROOT / "crates/microflake")) + ''' }
-microfont = { path = ''' + json.dumps(str(ROOT / "vendor/microfont")) + ''', default-features = false, features = ["raster"] }
+microfont_real = { package = "microfont", path = ''' + json.dumps(str(ROOT.parent / "TRUEOS-V/vendor/microfont")) + ''', default-features = false, features = ["raster"] }
 ''')
         fixture_lock = FIXTURES / "Cargo.lock"
         if fixture_lock.is_file():

@@ -1,4 +1,0 @@
-[submodule "vendor/microfont"]
-	path = vendor/microfont
-	url = https://github.com/t4ce/MicroFont.git
-	branch = true

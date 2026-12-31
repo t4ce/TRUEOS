@@ -45,7 +45,7 @@ mod spin {
         }
     }
 }
-mod microfont {
+pub mod microfont {
     pub mod raster_line {
         pub const GLYPH_CHARACTERS: &[char] = &['A', '?', '§', '←'];
         pub fn glyph_strips(ch: char) -> Option<()> {
@@ -57,6 +57,7 @@ mod microfont {
         pub fn glyph_quads(_: char) -> Option<()> { None }
     }
 }
+extern crate self as v;
 static NATIVE_ATTEMPTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 #[derive(Clone, Copy, Default)] struct AtlasConfig { glyph_height_px: Option<u32>, line_width_px: f32 }

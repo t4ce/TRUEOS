@@ -108,10 +108,11 @@ mod virtio_gpu_logo {
  pub static AVAILABLE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
  pub fn output_dimensions()->Option<(u32,u32)> {AVAILABLE.load(crate::Ordering::Relaxed).then_some((1920,1080))}
 }
-mod microfont {pub const FWIDTH:usize=6;pub const FHEIGHT:usize=11;}
+pub mod microfont {pub const FWIDTH:usize=6;pub const FHEIGHT:usize=11;}
+extern crate self as v;
 '''
     source += "#[path=" + json.dumps(str(ROOT / "src/r/spawn_spec.rs")) + "] mod spawn_spec;\n"
-    source += "mod shell3_font_service {\nuse crate::{microfont,spin};\n"
+    source += "mod shell3_font_service {\nuse crate::spin;\n"
     source += "#[path=" + json.dumps(str(ROOT / "src/r/services/shell3_hex_font.rs")) + "] pub(crate) mod hex;\n"
     source += r'''
  use crate::{AtomicBool,AtomicUsize,AtomicU8,Ordering};

@@ -53,7 +53,6 @@ pub(crate) fn is_virtual_read(path: &str) -> bool {
     matches!(path, VMX_LAUNCH_SCRIPT_VFILE | STARTUP_MANIFEST_VFILE | TERMINAL_FRONTEND_VFILE | "vFile:appdb" | "vFile:appbundle.json")
         || path.starts_with(crate::r::services::hull_download_service::PREFIX)
         || path.starts_with("vFile:hull-navigation/")
-        || path.starts_with("vFile:microfont-grid/")
         || path.starts_with("vFile:microfont-mask/")
         || path.starts_with("vFile:hull-image/")
         || path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX)
@@ -1337,25 +1336,6 @@ async fn process(request: &Request) -> OperationState {
                 Ok(()) => OperationState::Unit, Err(code) => OperationState::Failed(code),
             };
         }
-    }
-
-    // Bounded native Microfont raster service, consumed before a UI4 write lease.
-    // Payload: little-endian width/height followed by opaque RGBA8 pixels.
-    if let RequestKind::Read { path } = &request.kind
-        && let Some(spec) = path.strip_prefix("vFile:microfont-grid/") {
-        let mut parts = spec.split('/');
-        let scale = parts.next().and_then(|v| v.parse::<u32>().ok());
-        let ch = parts.next().and_then(|v| u32::from_str_radix(v, 16).ok()).and_then(char::from_u32);
-        if let (Some(scale @ 1..=8), Some(ch), None) = (scale, ch, parts.next()) {
-            return match crate::r::services::shell3_font_service::grid_glyph(scale, ch).await {
-                Ok(bytes) => OperationState::Read(bytes),
-                Err(error) => {
-                    crate::log_error!(target: "microfont-mask"; "grid-font: {}\n", error);
-                    OperationState::Failed(FS_ERR_IO)
-                }
-            };
-        }
-        return OperationState::Failed(FS_ERR_IO);
     }
 
     if let RequestKind::Read { path } = &request.kind

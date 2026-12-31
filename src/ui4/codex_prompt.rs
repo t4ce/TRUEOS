@@ -958,14 +958,19 @@ async fn render_prompt(prompt: &mut ActivePrompt) -> Result<(), ()> {
     };
     let needed: BTreeSet<char> = cells.iter().map(|cell| cell.character).collect();
     // At most one visible sheet of cached glyphs, irrespective of edits or
-    // message length. Every glyph samples Shell3's boot-warmed R8 atlas.
+    // message length. Each glyph comes from V's shared Microfont rasterizer.
     prompt
         .glyphs
         .retain(|character, _| needed.contains(character));
     for character in needed {
         if !prompt.glyphs.contains_key(&character) {
-            let glyph = font::grid_glyph(GRID_SCALE, character)
-                .await
+            let (_, height) = crate::ui4::physical_extent_pixels(5 * GRID_SCALE, 5 * GRID_SCALE)
+                .ok_or(())?;
+            let glyph = v::vfont::grid_glyph(
+                character,
+                height,
+                crate::ui4::physical_extent_pixels(10, 10).map(|(_, height)| height),
+            )
                 .map_err(|_| ())?;
             prompt.glyphs.insert(character, glyph);
         }

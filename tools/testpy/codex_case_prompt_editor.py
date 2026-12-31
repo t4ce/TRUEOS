@@ -31,9 +31,10 @@ def menu_source():
         "DESKTOP_CONTEXT_MENU_ENTRY_COUNT", "DESKTOP_CONTEXT_MENU_ENTRIES",
         "DESKTOP_CONTEXT_MENU_VERTICAL_INSET_PX",
     )
-    result = "mod microfont {\n" + constant("vendor/microfont/src/lib.rs", "FHEIGHT") + "}\n"
+    result = "pub mod microfont {\n" + constant("../TRUEOS-V/vendor/microfont/src/lib.rs", "FHEIGHT") + "}\n"
+    result += "extern crate self as v;\n"
     result += "mod color_picker {\n" + constant("src/ui4/color_picker.rs", "PICKER_WIDTH") + "}\n"
-    result += "mod menu {\nuse crate::microfont;\n"
+    result += "mod menu {\n"
     result += "\n".join(constant(broker, name) for name in constants)
     result += "\n".join(item(broker, name) for name in (
         "DesktopContextMenuAction", "Ui4VisualRect", "context_menu_rect",

@@ -160,16 +160,22 @@ fn bootstrap(module: &blueprint::BlueprintModule<'_>, virtual_image_launch: bool
 mod trueos {
     pub mod async_fs {
         pub const ERR_NOT_FOUND: i32 = -2;
+        pub const ERR_IO: i32 = -5;
         pub fn block_on<T>(value: T) -> T { value }
         pub fn read_file(path: &[u8]) -> Result<Vec<u8>, i32> {
             crate::READS.with(|reads| reads.borrow_mut().push(path.to_vec()));
             if path == b"vFile:launch" {
                 return crate::SCRIPT.with(|script| script.borrow_mut().take()).ok_or(ERR_NOT_FOUND);
             }
-            if path.starts_with(b"vFile:microfont-grid/") { return Ok(Vec::new()); }
             panic!("unexpected Paper read: {:?}", path);
         }
     }
+    pub mod font {
+        pub fn grid_glyph(_: char, height: u32, _: Option<u32>) -> Result<Vec<u8>, &'static str> {
+            Ok(vec![height as u8])
+        }
+    }
+    pub mod ui4_scene { pub use crate::ui4_scene::*; }
     pub mod logl { pub mod level { pub const ERROR: u32 = 1; } pub fn log(_: u32, _: &str) {} }
 }
 mod ui4_scene {
@@ -236,7 +242,7 @@ fn real_guest_bootstrap_skips_disk_for_paper_but_preserves_ordinary_roots() {
 }
 
 #[test]
-fn paper_startup_is_font_free_and_keeps_demand_glyph_vfiles() {
+fn paper_startup_keeps_glyphs_in_process_without_vfiles() {
     SCRIPT.with(|script| *script.borrow_mut() = Some(
         b"mode gridpaper\nsize 190x90\nstep 2\nwrap on\n".to_vec()));
     assert_eq!(paper_startup(),Ok(()));
@@ -246,7 +252,9 @@ fn paper_startup_is_font_free_and_keeps_demand_glyph_vfiles() {
     assert!(SCRIPT.with(|script| script.borrow().is_none()));
     glyph_pixels(2,'A').unwrap();
     assert_eq!(READS.with(|reads| reads.borrow().clone()),
-               [b"vFile:launch".to_vec(),b"vFile:microfont-grid/2/41".to_vec()]);
+               [b"vFile:launch".to_vec()]);
+    assert_eq!(EXTENTS.with(|extents| extents.borrow().clone()),
+               [(190,90),(10,10),(10,10)]);
     READS.with(|reads| reads.borrow_mut().clear());
     EXTENTS.with(|extents| extents.borrow_mut().clear());
     assert_eq!(paper_startup(),Ok(()));
@@ -255,7 +263,9 @@ fn paper_startup_is_font_free_and_keeps_demand_glyph_vfiles() {
     assert_eq!(EXTENTS.with(|extents| extents.borrow().clone()),[(210,297)]);
     glyph_pixels(1,'§').unwrap();
     assert_eq!(READS.with(|reads| reads.borrow().clone()),
-               [b"vFile:launch".to_vec(),b"vFile:microfont-grid/1/a7".to_vec()]);
+               [b"vFile:launch".to_vec()]);
+    assert_eq!(EXTENTS.with(|extents| extents.borrow().clone()),
+               [(210,297),(5,5),(10,10)]);
 }
 '''.replace("@INDEPENDENT@", str(independent).lower()).replace(
         "@PAPER_SETTINGS@", settings

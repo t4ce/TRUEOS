@@ -42,7 +42,7 @@ const CONTEXT_MENU_BORDER_PX: u32 = 2;
 pub(super) const CONTEXT_MENU_OFFSET_PX: u32 = 14;
 pub(super) const CONTEXT_MENU_WIDTH_PX: u32 = super::color_picker::PICKER_WIDTH;
 pub(super) const CONTEXT_MENU_ROW_GAP_PX: u32 = 2;
-pub(super) const CONTEXT_MENU_ROW_HEIGHT_PX: u32 = (microfont::FHEIGHT as u32)
+pub(super) const CONTEXT_MENU_ROW_HEIGHT_PX: u32 = (v::microfont::FHEIGHT as u32)
     .saturating_mul(2)
     .saturating_add(CONTEXT_MENU_ROW_GAP_PX);
 pub(super) const DESKTOP_CONTEXT_MENU_ENTRY_COUNT: u32 = DESKTOP_CONTEXT_MENU_ENTRIES.len() as u32;

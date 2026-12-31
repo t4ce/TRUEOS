@@ -17,6 +17,7 @@ use alloc::{
 };
 use embassy_sync::signal::Signal;
 use trueos_time::{Duration, Timer};
+use v::vfont::{GlyphMask as Mask, supports};
 
 const MAX_EM_HEIGHT: u32 = 4096;
 const MAX_RUN_GLYPHS: usize = 65_536;
@@ -57,11 +58,6 @@ pub(crate) struct CacheStats {
 struct Key {
     height: u32,
     character: char,
-}
-struct Mask {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
 }
 struct Entry {
     mask: Arc<Mask>,
@@ -221,7 +217,7 @@ fn texture_mask_blocking(size_q8: u32, character: char) -> Result<Vec<u8>, &'sta
         return Err("hull-font-mask-size");
     }
     let height = snapped_height(size_q8 as f32 / 256.0);
-    let character = if supported(character) { character } else { '?' };
+    let character = if supports(character) { character } else { '?' };
     let mut request = RequestStats::default();
     let mask = cached_mask(Key { height, character }, &mut request)?;
     let mut tile = Vec::with_capacity(8 + mask.pixels.len());
@@ -348,7 +344,7 @@ pub(crate) fn prepare_blocking(
             if x >= frame_width as f32 || x + advance <= 0.0 || advance <= 0.0 {
                 continue;
             }
-            let present = supported(character);
+            let present = supports(character);
             let character = if present {
                 character
             } else {
@@ -451,7 +447,7 @@ fn warm_small_size(height: u32, request: &mut RequestStats) -> Result<(), &'stat
         if height > 32 && !character.is_ascii_alphanumeric() && character != '?' {
             continue;
         }
-        if supported(character) {
+        if supports(character) {
             if let Err(error) = cached_mask(Key { height, character }, request) {
                 CACHE.lock().warmed.remove(&height);
                 return Err(error);
@@ -586,120 +582,16 @@ fn blend(destination: &mut [u8], color: [u8; 4], coverage: u8) {
     destination[3] = (alpha + (u32::from(destination[3]) * (255 - alpha) + 127) / 255) as u8;
 }
 
-fn supported(character: char) -> bool {
-    character == ' '
-        || microfont::raster_line::glyph_strips(character).is_some()
-        || microfont::raster_quad::glyph_quads(character).is_some()
-}
-
 fn raster_glyph(character: char, height: u32) -> Result<Mask, &'static str> {
-    if height == 0 || height > MAX_EM_HEIGHT {
-        return Err("hull-font-glyph-size");
-    }
-    let width = (height * 6).div_ceil(11).max(1);
-    let mut mask = Mask {
-        width,
+    v::vfont::rasterize(
+        character,
         height,
-        pixels: alloc::vec![0; width as usize * height as usize],
-    };
-    if character == ' ' {
-        return Ok(mask);
-    }
-    let scale = height as f32 / 11.0;
-    if let Some(strips) = microfont::raster_line::glyph_strips(character) {
-        // Relative source-cell weight: native round-ended line geometry stays
-        // legible at small sizes without accumulating bitmap stair steps.
-        let radius = (scale * 0.40).max(0.375);
-        for strip in strips {
-            for segment in 0..strip.segments() {
-                let a = strip.point(segment).unwrap();
-                let b = strip.point(segment + 1).unwrap();
-                raster_segment(
-                    &mut mask,
-                    [(a.x() as f32 + 0.5) * scale, (a.y() as f32 + 0.5) * scale],
-                    [(b.x() as f32 + 0.5) * scale, (b.y() as f32 + 0.5) * scale],
-                    radius,
-                );
-            }
-        }
-        return Ok(mask);
-    }
-    if let Some(quads) = microfont::raster_quad::glyph_quads_at_size(character, height,
-        crate::ui4::physical_extent_pixels(10, 10).map(|(_, h)| h)) {
-        for quad in quads {
-            raster_quad(
-                &mut mask,
-                quad.vertices
-                    .map(|point| [point[0] * scale, point[1] * scale]),
-            );
-        }
-        return Ok(mask);
-    }
-    Err("hull-font-missing-glyph")
-}
-
-fn raster_segment(mask: &mut Mask, a: [f32; 2], b: [f32; 2], radius: f32) {
-    let left = libm::floorf(a[0].min(b[0]) - radius - 0.5).max(0.0) as u32;
-    let top = libm::floorf(a[1].min(b[1]) - radius - 0.5).max(0.0) as u32;
-    let right = libm::ceilf(a[0].max(b[0]) + radius + 0.5).min(mask.width as f32) as u32;
-    let bottom = libm::ceilf(a[1].max(b[1]) + radius + 0.5).min(mask.height as f32) as u32;
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let length_squared = dx * dx + dy * dy;
-    for y in top..bottom {
-        for x in left..right {
-            let px = x as f32 + 0.5 - a[0];
-            let py = y as f32 + 0.5 - a[1];
-            let t = if length_squared > 0.0 {
-                ((px * dx + py * dy) / length_squared).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let distance =
-                libm::sqrtf((px - t * dx) * (px - t * dx) + (py - t * dy) * (py - t * dy));
-            let coverage = ((radius + 0.5 - distance).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            let at = y as usize * mask.width as usize + x as usize;
-            mask.pixels[at] = mask.pixels[at].max(coverage);
-        }
-    }
-}
-
-fn raster_quad(mask: &mut Mask, quad: [[f32; 2]; 4]) {
-    let left =
-        libm::floorf(quad.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min)).max(0.0) as u32;
-    let top = libm::floorf(quad.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min)).max(0.0) as u32;
-    let right = libm::ceilf(quad.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max))
-        .min(mask.width as f32) as u32;
-    let bottom = libm::ceilf(quad.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max))
-        .min(mask.height as f32) as u32;
-    // Four-by-four area samples preserve continuous diagonal ribbons and
-    // fractional block edges without deriving any pixels from HEX masks.
-    for y in top..bottom {
-        for x in left..right {
-            let mut count = 0u32;
-            for sy in 0..4 {
-                for sx in 0..4 {
-                    let at = [
-                        x as f32 + (sx as f32 + 0.5) * 0.25,
-                        y as f32 + (sy as f32 + 0.5) * 0.25,
-                    ];
-                    let mut positive = false;
-                    let mut negative = false;
-                    for i in 0..4 {
-                        let a = quad[i];
-                        let b = quad[(i + 1) % 4];
-                        let cross = (b[0] - a[0]) * (at[1] - a[1]) - (b[1] - a[1]) * (at[0] - a[0]);
-                        positive |= cross > 0.0;
-                        negative |= cross < 0.0;
-                    }
-                    count += u32::from(!(positive && negative));
-                }
-            }
-            let coverage = ((count * 255 + 8) / 16) as u8;
-            let at = y as usize * mask.width as usize + x as usize;
-            mask.pixels[at] = mask.pixels[at].max(coverage);
-        }
-    }
+        crate::ui4::physical_extent_pixels(10, 10).map(|(_, h)| h),
+    )
+    .map_err(|error| match error {
+        "font-glyph-size" => "hull-font-glyph-size",
+        _ => "hull-font-missing-glyph",
+    })
 }
 
 #[cfg(test)]
@@ -717,19 +609,6 @@ mod tests {
         assert!(tile[8..].iter().any(|&coverage| coverage != 255));
     }
 
-    #[test]
-    fn rounded_box_corners_render_from_quads_at_small_and_large_sizes() {
-        for ch in ['╭','╮','╯','╰'] {
-            assert!(super::supported(ch));
-            for height in [19,38,152] {
-                let mask=super::raster_glyph(ch,height).unwrap();
-                assert_eq!(mask.width,(height*6).div_ceil(11));
-                assert_eq!(mask.height,height);
-                assert!(mask.pixels.iter().any(|&p|p!=0));
-                assert!(mask.pixels.iter().any(|&p|p==0));
-            }
-        }
-    }
     use super::*;
     #[test]
     fn physical_steps_round_only_the_final_extent_and_never_enlarge() {
@@ -740,44 +619,6 @@ mod tests {
         assert_eq!(lower_step_height(17.9, |_| None), 17);
         for size in 1..400 {
             assert!(lower_step_height(size as f32, resolve) <= size);
-        }
-    }
-    #[test]
-    fn geometry_masks_have_coverage_and_missing_characters_are_absent() {
-        let line = raster_glyph('A', 23).unwrap();
-        assert!(line.pixels.iter().any(|&value| value == 255));
-        assert!(line.pixels.iter().any(|&value| value > 0 && value < 255));
-        assert!(
-            raster_glyph(' ', 23)
-                .unwrap()
-                .pixels
-                .iter()
-                .all(|&value| value == 0)
-        );
-        assert!(raster_glyph('\u{10ffff}', 23).is_err());
-        assert!(!supported('\u{10ffff}'));
-        assert!(supported('é'));
-        assert!(supported('█'));
-        assert!(
-            raster_glyph('█', 22)
-                .unwrap()
-                .pixels
-                .iter()
-                .all(|&value| value == 255)
-        );
-    }
-    #[test]
-    fn standalone_quad_symbols_render_without_missing_glyph_fallback() {
-        for (character, top, bottom) in [('▬', 4, 7), ('■', 2, 7)] {
-            assert!(supported(character));
-            assert!(microfont::raster_line::glyph_strips(character).is_none());
-            assert_eq!(microfont::raster_quad::glyph_quads(character).unwrap().len(), 1);
-            let mask = raster_glyph(character, 11).unwrap();
-            assert_eq!((mask.width, mask.height), (6, 11));
-            for (y, row) in mask.pixels.chunks_exact(6).enumerate() {
-                let expected = if (top..bottom).contains(&y) { 255 } else { 0 };
-                assert!(row.iter().all(|&coverage| coverage == expected));
-            }
         }
     }
     #[test]

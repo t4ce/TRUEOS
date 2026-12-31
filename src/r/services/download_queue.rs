@@ -10,7 +10,7 @@ pub const MAX_RECEIVED_FRAME: usize = MAX_FRAME + 1 + MAX_RECEIVED_BODY;
 pub const MAX_FETCH_URL: usize = 4096;
 pub const MAX_FETCH_REFERRER: usize = 4096;
 pub const MAX_FETCH_REQUEST_BODY: usize = 1024 * 1024;
-pub const MAX_FETCH_REQUEST: usize = 17 + MAX_FETCH_URL + MAX_FETCH_REFERRER + MAX_FETCH_REQUEST_BODY;
+pub const MAX_FETCH_REQUEST: usize = 18 + MAX_FETCH_URL + MAX_FETCH_REFERRER + MAX_FETCH_REQUEST_BODY;
 pub const MAX_FETCH_RESPONSE_BODY: usize = 4 * 1024 * 1024;
 pub const MAX_REPLY_URL: usize = 65_535;
 pub const MAX_REPLY_METADATA: usize = 18 + MAX_REPLY_URL + 1024;
@@ -321,28 +321,34 @@ pub fn fetch_token(bytes: &[u8]) -> Option<u64> {
     valid_fetch(bytes).then(|| u64::from_le_bytes(bytes[..8].try_into().unwrap()))
 }
 pub fn valid_fetch(bytes: &[u8]) -> bool {
-    if bytes.len() < 17 || bytes.len() > MAX_FETCH_REQUEST {
+    if bytes.len() < 18 || bytes.len() > MAX_FETCH_REQUEST {
         return false;
     }
     let token = u64::from_le_bytes(bytes[..8].try_into().unwrap());
     let method = bytes[8];
-    let url_len = usize::from(u16::from_le_bytes(bytes[9..11].try_into().unwrap()));
-    let referrer_len = usize::from(u16::from_le_bytes(bytes[11..13].try_into().unwrap()));
-    let body_len = u32::from_le_bytes(bytes[13..17].try_into().unwrap()) as usize;
+    let document = match bytes[9] {
+        0 => false,
+        1 => true,
+        _ => return false,
+    };
+    let url_len = usize::from(u16::from_le_bytes(bytes[10..12].try_into().unwrap()));
+    let referrer_len = usize::from(u16::from_le_bytes(bytes[12..14].try_into().unwrap()));
+    let body_len = u32::from_le_bytes(bytes[14..18].try_into().unwrap()) as usize;
     if token == 0
         || !matches!(method, 1 | 2)
+        || (document && method != 1)
         || url_len == 0
         || url_len > MAX_FETCH_URL
         || referrer_len > MAX_FETCH_REFERRER
         || body_len > MAX_FETCH_REQUEST_BODY
         || (method == 1 && body_len != 0)
         || (method == 2 && body_len == 0)
-        || bytes.len() != 17 + url_len + referrer_len + body_len
+        || bytes.len() != 18 + url_len + referrer_len + body_len
     {
         return false;
     }
-    let url = &bytes[17..17 + url_len];
-    let referrer = &bytes[17 + url_len..17 + url_len + referrer_len];
+    let url = &bytes[18..18 + url_len];
+    let referrer = &bytes[18 + url_len..18 + url_len + referrer_len];
     valid_http_url(url)
         && (referrer.is_empty() || valid_http_url(referrer))
 }
@@ -452,6 +458,7 @@ mod tests {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&token.to_le_bytes());
         bytes.push(method);
+        bytes.push(0);
         bytes.extend_from_slice(&(url.len() as u16).to_le_bytes());
         bytes.extend_from_slice(&(referrer.len() as u16).to_le_bytes());
         bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());

@@ -1194,7 +1194,7 @@ fn push_requested_context_menu(
         } else {
             Rgba8::new(125, 132, 146, 210)
         };
-        let scaled_font_height = (microfont::FHEIGHT as u32).saturating_mul(2);
+        let scaled_font_height = (v::microfont::FHEIGHT as u32).saturating_mul(2);
         let row_text_y = row.height.saturating_sub(scaled_font_height) / 2;
         push_microfont_menu_text(
             rects,

@@ -124,7 +124,7 @@ pub(super) fn ensure_window_collapse(
     let letter = initial.encode_utf8(&mut encoded);
     let size = COLLAPSED_SIZE as usize;
     let glyph_height = size * 3 / 4;
-    let glyph_width = glyph_height * microfont::FWIDTH / microfont::FHEIGHT;
+    let glyph_width = glyph_height * v::microfont::FWIDTH / v::microfont::FHEIGHT;
     let mut mask = alloc::vec![0u8; size * size];
     crate::r::services::microfont_mask_service::copy_text_mask(
         &mut mask,

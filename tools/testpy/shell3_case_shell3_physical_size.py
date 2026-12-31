@@ -41,9 +41,9 @@ mod ui4 {
         Some((axis(pixels_x,width,mm_x)?,axis(pixels_y,height,mm_y)?))
     }
 }
-mod microfont { pub const FWIDTH:usize=6; pub const FHEIGHT:usize=11; }
+pub mod microfont { pub const FWIDTH:usize=6; pub const FHEIGHT:usize=11; }
+extern crate self as v;
 mod r { pub mod services { pub mod shell3_font_service {
-    use crate::microfont;
 '''
     for name in ("DEFAULT_UI4_FONT_SCALE", "ATLAS_EM_HALF_MM", "LAPTOP_SHELL_EM_HALF_MM"):
         source += constant(FONT, name) + "\n"

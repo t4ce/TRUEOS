@@ -31,10 +31,11 @@ static FONT_READY: Mutex<bool> = Mutex::new(true);
 static REGISTER_READY: Mutex<bool> = Mutex::new(true);
 static REGISTRATIONS: Mutex<usize> = Mutex::new(0);
 
-mod microfont {
+pub mod microfont {
     pub const FWIDTH: usize = 6;
     pub const FHEIGHT: usize = 11;
 }
+extern crate self as v;
 mod hv {
     pub fn app_vm_display_label(_: u8) -> Option<String> {
         super::LABEL.lock().unwrap().clone()

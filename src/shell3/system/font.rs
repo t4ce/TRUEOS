@@ -41,18 +41,18 @@ pub(super) fn start(frontend: Frontend) -> Result<(), String> {
 
 fn characters(index: usize) -> Result<Vec<char>, microemoji_mask_service::Error> {
     Ok(match index {
-        0 => microfont::CP850_CHARACTERS.to_vec(),
+        0 => v::microfont::CP850_CHARACTERS.to_vec(),
         1 => ('\u{2500}'..='\u{257f}').collect(),
         2 => ('\u{2580}'..='\u{259f}').collect(),
         3 => ('\u{2800}'..='\u{28ff}').collect(),
         EMOJI_PART => microemoji_mask_service::characters()?.collect(),
         _ => {
-            let mut extra: Vec<_> = microfont::raster_line::GLYPH_CHARACTERS
+            let mut extra: Vec<_> = v::microfont::raster_line::GLYPH_CHARACTERS
                 .iter()
-                .chain(microfont::raster_quad::GLYPH_CHARACTERS)
+                .chain(v::microfont::raster_quad::GLYPH_CHARACTERS)
                 .copied()
                 .filter(|ch| {
-                    !microfont::CP850_CHARACTERS.contains(ch)
+                    !v::microfont::CP850_CHARACTERS.contains(ch)
                         && !('\u{2500}'..='\u{259f}').contains(ch)
                         && !('\u{2800}'..='\u{28ff}').contains(ch)
                 })
@@ -162,12 +162,12 @@ mod tests {
         let extra = characters(4).unwrap();
         assert!(extra.windows(2).all(|pair| pair[0] < pair[1]));
         for ch in extra {
-            assert!(!microfont::CP850_CHARACTERS.contains(&ch));
+            assert!(!v::microfont::CP850_CHARACTERS.contains(&ch));
             assert!(!('\u{2500}'..='\u{259f}').contains(&ch));
             assert!(!('\u{2800}'..='\u{28ff}').contains(&ch));
             assert!(
-                microfont::raster_line::GLYPH_CHARACTERS.contains(&ch)
-                    || microfont::raster_quad::GLYPH_CHARACTERS.contains(&ch)
+                v::microfont::raster_line::GLYPH_CHARACTERS.contains(&ch)
+                    || v::microfont::raster_quad::GLYPH_CHARACTERS.contains(&ch)
             );
         }
     }

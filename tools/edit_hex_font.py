@@ -16,7 +16,7 @@ import struct
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "vendor/microfont/data/line-v1"
+SOURCE = ROOT.parent / "TRUEOS-V/vendor/microfont/data/line-v1"
 RUST = ROOT / "src/r/services/shell3_hex_font.generated.rs"
 OPENCL = ROOT / "crates/trueos-shader/gpgpu/kernels/edit_life_hex_font.generated.h"
 BODY_BITS = 6 * 7

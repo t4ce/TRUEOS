@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 extern crate alloc;
+extern crate self as v;
+pub mod microfont { pub use microfont_real::*; }
 
 use core::sync::atomic::{AtomicUsize, Ordering};
 static VISUAL_WAKES: AtomicUsize = AtomicUsize::new(0);
@@ -21,8 +23,8 @@ pub mod graphics { pub mod primitives {
 pub mod ui4 {
     use crate::*;
     use graphics::primitives::Rgba8;
-    pub const CONTEXT_MENU_FONT_WIDTH: usize = microfont::FWIDTH * 2;
-    pub const CONTEXT_MENU_FONT_HEIGHT: usize = microfont::FHEIGHT * 2;
+    pub const CONTEXT_MENU_FONT_WIDTH: usize = v::microfont::FWIDTH * 2;
+    pub const CONTEXT_MENU_FONT_HEIGHT: usize = v::microfont::FHEIGHT * 2;
     pub fn output_dimensions()->Option<(u32,u32)> { Some((320,200)) }
     pub fn physical_extent_pixels(_:u32,_:u32)->Option<(u32,u32)> { Some((64,64)) }
     pub fn notify_cursor_visual_change() { VISUAL_WAKES.fetch_add(1, Ordering::Relaxed); }

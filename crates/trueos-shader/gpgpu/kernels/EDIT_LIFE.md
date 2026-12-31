@@ -44,7 +44,7 @@ Pointer and file-drop coordinates follow the size successfully presented to
 that window, including while a newer requested size is pending.
 
 `tools/edit_hex_font.py` generates the 724 shared full 66-bit masks from
-`vendor/microfont/data/line-v1`, including ten lowercase compositions assembled
+`../TRUEOS-V/vendor/microfont/data/line-v1`, including ten lowercase compositions assembled
 from validated canonical bitmap fragments. The Rust table and OpenCL sampler
 share glyph IDs and nearest-neighbour mapping of each 6x11 mask to the physical
 cell. Unknown glyphs use the same red question-mark replacement in both paths.
