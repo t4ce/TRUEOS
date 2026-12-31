@@ -54,6 +54,22 @@ pub async fn html_browser_tree_async(
     .await
 }
 
+/// Emit a compact JSON array of directory/file entries for the virtualized
+/// HTTP filesystem browser.
+pub async fn json_browser_tree_async(
+    disk: block::DeviceHandle,
+    max_entries: usize,
+    _root_id: u32,
+) -> Result<Option<String>, block::Error> {
+    html_tree_impl(
+        super::trueosfs::authorized::Actor::Public,
+        disk,
+        max_entries,
+        Some(u32::MAX),
+    )
+    .await
+}
+
 pub(crate) async fn html_tree_for_actor_async(
     actor: super::trueosfs::authorized::Actor,
     disk: block::DeviceHandle,
@@ -194,6 +210,9 @@ async fn html_tree_impl(
     }
 
     if let Some(root_id) = browser_root {
+        if root_id == u32::MAX {
+            return Ok(Some(json_browser_tree(&tree, root)));
+        }
         return Ok(Some(browser_tree(&tree, root, root_id)));
     }
     Ok(Some(tree.html_tree_string(
@@ -291,6 +310,82 @@ fn browser_tree<const N: usize>(
     out
 }
 
+fn json_escaped(out: &mut String, text: &str) {
+    use core::fmt::Write;
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            _ => out.push(c),
+        }
+    }
+}
+
+fn json_browser_tree<const N: usize>(
+    tree: &trueos_math::Tree<FsEntry, N>,
+    root: trueos_math::NodeId,
+) -> String {
+    let mut out = String::from("[");
+    // Explicit traversal stack keeps deep filesystem paths off the kernel stack.
+    enum Frame {
+        Node(trueos_math::NodeId, String, bool),
+        CloseDir,
+    }
+    let mut stack = Vec::new();
+    let children: Vec<_> = tree.children(root).collect();
+    for (idx, id) in children.into_iter().enumerate().rev() {
+        stack.push(Frame::Node(id, String::new(), idx > 0));
+    }
+    while let Some(frame) = stack.pop() {
+        match frame {
+            Frame::CloseDir => out.push_str("]}"),
+            Frame::Node(id, parent_path, needs_comma) => {
+                let Some(entry) = tree.get(id) else {
+                    continue;
+                };
+                if needs_comma {
+                    out.push(',');
+                }
+                if entry.name == "..." {
+                    out.push_str("{\"n\":\"...\",\"p\":\"\",\"d\":0,\"t\":1}");
+                    continue;
+                }
+                let directory = entry.kind == FsKind::Dir;
+                let path = if parent_path.is_empty() {
+                    entry.name.clone()
+                } else {
+                    alloc::format!("{}/{}", parent_path, entry.name)
+                };
+                out.push_str("{\"n\":\"");
+                json_escaped(&mut out, &entry.name);
+                out.push_str("\",\"p\":\"");
+                json_escaped(&mut out, &path);
+                if directory {
+                    out.push_str("\",\"d\":1,\"c\":[");
+                    stack.push(Frame::CloseDir);
+                    let kids: Vec<_> = tree.children(id).collect();
+                    for (idx, child) in kids.into_iter().enumerate().rev() {
+                        stack.push(Frame::Node(child, path.clone(), idx > 0));
+                    }
+                } else {
+                    out.push_str("\",\"d\":0}");
+                }
+            }
+        }
+    }
+    out.push(']');
+    out
+}
+
 #[cfg(test)]
 mod browser_tree_tests {
     use super::*;
@@ -341,5 +436,46 @@ mod browser_tree_tests {
         assert_eq!(html.matches("data-action=\"delete\"").count(), 3);
         assert_eq!(html.matches("data-action=\"upload\"").count(), 2);
         assert_eq!(html.matches("data-action=\"mkdir\"").count(), 2);
+    }
+
+    #[test]
+    fn json_browser_tree_emits_compact_escaped_nodes() {
+        let mut tree = trueos_math::Tree::<FsEntry, 16>::new();
+        let root = tree
+            .add_root(FsEntry {
+                kind: FsKind::Root,
+                name: "/".into(),
+            })
+            .unwrap();
+        let dir = tree
+            .add_child(
+                root,
+                FsEntry {
+                    kind: FsKind::Dir,
+                    name: "a</script>".into(),
+                },
+            )
+            .unwrap();
+        tree.add_child(
+            dir,
+            FsEntry {
+                kind: FsKind::File,
+                name: "f\"1.txt".into(),
+            },
+        )
+        .unwrap();
+        tree.add_child(
+            root,
+            FsEntry {
+                kind: FsKind::Dir,
+                name: "empty".into(),
+            },
+        )
+        .unwrap();
+        let json = json_browser_tree(&tree, root);
+        assert!(!json.contains("</script>"));
+        assert!(json.contains("\\u003c/script\\u003e"));
+        assert!(json.contains("{\"n\":\"empty\",\"p\":\"empty\",\"d\":1,\"c\":[]}"));
+        assert!(json.contains("f\\\"1.txt"));
     }
 }

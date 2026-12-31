@@ -52,7 +52,7 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
             (
                 200,
                 format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"{version}","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}},"instructions":"list_apps is preloaded from the kernel build with the Buildins seed and optional Blueprints apps.json seed. Call it before requesting an online refresh; installed and online fields report current AppDB and App Store evidence."}}}}}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"{version}","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}},"instructions":"list_apps is preloaded from the kernel build with the Buildins seed and optional Blueprints apps.json seed. Call it before requesting an online refresh; installed and online fields report current AppDB and App Store evidence."}}}}"#
                 ),
             )
         }
