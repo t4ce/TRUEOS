@@ -153,7 +153,7 @@ The GPU driver is the largest directory under `src/`: about 100,000 lines of Rus
 - **Mainstream targets:** Alder Lake-S and Raptor Lake-S are mainstream Intel desktop graphics, and public native stacks for them are rare.
 - **Rare by the numbers:** outside Linux and Intel's own drivers, the only native Xe-LP effort our search found is [Redox OS](https://www.phoronix.com/news/Redox-OS-Own-Intel-GPU-Driver): display-only mode-setting for Kaby Lake and Tiger Lake, reported in January 2026, with no acceleration.
 
-**What is Intel's, and what is ours.** The driver is in-tree Rust. The GPU kernels are baked offline with Intel's compiler (OCLOC or IGC) from [trueos-shader](crates/trueos-shader/) and compiled into the kernel. The GuC firmware is Intel's unmodified blob from linux-firmware, shipped in the archive ([firmware/i915](firmware/i915/)).
+**What is Intel's, and what is ours.** The driver is in-tree Rust. The GPU kernels are baked offline with Intel's compiler (OCLOC or IGC) from [trueos-shader](crates/trueos-shader/) and compiled into the kernel. The GuC firmware is Intel's unmodified blob from linux-firmware, shipped in the archive ([tools/firmware/i915](tools/firmware/i915/)).
 
 ## A PLATFORM FOR NODES ACROSS THE WORLD
 

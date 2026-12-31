@@ -209,7 +209,7 @@ printf '%s\\0' "$CARGO_BUILD_JOBS" "$RAYON_NUM_THREADS" "$TRUEOS_BUILD_SCOPE" "$
         self.env['TRUEOS_BUILDINS_SOURCE'] = str(buildins)
         self.env['TEST_KERNEL_PROFILE'] = profile
         self.env['TEST_APP_PROFILE'] = 'dev' if profile == 'debug' else 'release'
-        firmware = self.root / 'firmware/i915/tgl_guc_70.bin'
+        firmware = self.root / 'tools/firmware/i915/tgl_guc_70.bin'
         firmware.parent.mkdir(parents=True)
         firmware.write_bytes(b'firmware')
         self.script(self.bin / 'python3', '''

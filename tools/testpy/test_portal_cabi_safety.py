@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 ABI = ROOT.parent / "TRUEOS-V/src/bp_abi.rs"
 BUILD_RS = ROOT / "build.rs"
-LOCK = ROOT / "abi/portal-cabi-v2.sha256"
+LOCK = ROOT / "tools/abi/portal-cabi-v2.sha256"
 
 
 def extract_function(source: str, name: str, next_name: str) -> str:

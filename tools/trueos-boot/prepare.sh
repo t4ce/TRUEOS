@@ -135,7 +135,7 @@ sysroot=$(rustc --print sysroot)
 LD_LIBRARY_PATH="$sysroot/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-objcopy" \
     --strip-all "$kernel_target/x86_64-unknown-trueos/$profile/TRUEOS" "$destination/TRUEOS.elf"
-cp firmware/i915/tgl_guc_70.bin "$destination/EFI/BOOT/tgl_guc_70.bin"
+cp tools/firmware/i915/tgl_guc_70.bin "$destination/EFI/BOOT/tgl_guc_70.bin"
 # Complete the single update archive before publishing any part of this generation.
 python3 "$root/tools/trueos-boot/bundle.py" "$destination"
 if [ "$TRUEOS_BUILDINS_NATIVE_ONLY" = 1 ]; then

@@ -8,7 +8,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const PORTAL_CABI_LOCK_PATH: &str = "abi/portal-cabi-v2.sha256";
+const PORTAL_CABI_LOCK_PATH: &str = "tools/abi/portal-cabi-v2.sha256";
 
 #[path = "tools/build/wifi_credentials.rs"]
 mod wifi_credentials;

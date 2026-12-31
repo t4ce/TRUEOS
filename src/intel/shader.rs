@@ -166,9 +166,9 @@ pub(crate) const SAMPLED_TEXTURE_PS_SIMD16_CODE: &[u32] =
 mod generated_triangle;
 #[path = "../../crates/trueos-shader/generated_o1ui5_shingle_v2.rs"]
 mod generated_o1ui5_shingle_v2;
-#[path = "../../picasso/picasso-retained-pbr-forward/pipeline.rs"]
+#[path = "picasso/picasso-retained-pbr-forward/pipeline.rs"]
 pub(crate) mod picasso_retained_pbr;
-#[path = "../../picasso/maxpix-tornado/pipeline.rs"]
+#[path = "picasso/maxpix-tornado/pipeline.rs"]
 pub(crate) mod maxpix_tornado;
 #[cfg(test)]
 #[path = "maxpix_tests.rs"]

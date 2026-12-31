@@ -7,7 +7,7 @@
 use alloc::vec::Vec;
 
 pub(crate) const EMBEDDED: &[u8] =
-    include_bytes!("../../firmware/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode");
+    include_bytes!("../../tools/firmware/iwlwifi/iwlwifi-QuZ-a0-hr-b0-77.ucode");
 const HEADER_BYTES: usize = 88;
 const MAGIC: u32 = 0x0a4c_5749;
 const CPU_SEPARATOR: u32 = 0xffff_cccc;
