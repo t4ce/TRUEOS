@@ -34,10 +34,10 @@ TOPICS: dict[str, dict[str, Any]] = {
                'status': 'retired',
                'replacement': 'shell3'},
     "headjack": {
-        "summary": 'The § operator launches online apps or selects and drops Matrix slots; submit it with Enter while Shell3 owns input.',
+        "summary": 'The § operator selects an existing Matrix slot or launches an online app; submit it with Enter while Shell3 owns input.',
         "operators": [
             {"input": "§", "effect": "Select the default Matrix slot."},
-            {"input": "§<selector>", "effect": 'Fetch and launch one online app; selector has 1 to 16 characters without whitespace or §.'},
+            {"input": "§<selector>", "effect": 'Select an existing Matrix slot with that name; otherwise fetch and launch one online app. A launch selector has 1 to 16 characters without whitespace or §.'},
             {"input": "§<slot>§", "effect": 'Drop the named Matrix slot and its retained attachment.'},
             {"input": "§§", "effect": 'Drop the default Matrix slot.'},
         ],

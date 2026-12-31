@@ -2294,8 +2294,20 @@ impl Shell3 {
         };
         match operator {
             names::Operator::OnlineLaunch(name) => {
+                // Keep a named Matrix slot reachable by its established
+                // operator. Only an otherwise absent name launches an app.
+                if self.select_matrix_slot_name(name) {
+                    return true;
+                }
                 match service::launch_appstore(name, self.tui_frontend()) {
-                    Ok(app) => self.select_queued_app(app),
+                    Ok(app) => {
+                        MatrixSlots::echo(
+                            Some(&app.slot),
+                            Some(app.lifetime),
+                            "App run submitted".into(),
+                        );
+                        self.select_queued_app(app);
+                    }
                     Err(error) => MatrixSlots::echo(
                         self.active_matrix_slot.as_deref(),
                         self.active_matrix_lifetime,

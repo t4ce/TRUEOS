@@ -95,7 +95,8 @@ const HV_GROUP_1: [NameEntry; 1] = [
 
     def test_headjack_documents_the_current_operator_grammar(self) -> None:
         operators = {entry['input']: entry['effect'] for entry in run('topic', '§')['operators']}
-        self.assertIn('Fetch and launch one online app', operators['§<selector>'])
+        self.assertIn('Select an existing Matrix slot with that name', operators['§<selector>'])
+        self.assertIn('otherwise fetch and launch one online app', operators['§<selector>'])
         self.assertIn('Drop the named Matrix slot', operators['§<slot>§'])
         self.assertIn('Drop the default Matrix slot', operators['§§'])
         self.assertNotIn('§§<selector>', operators)
