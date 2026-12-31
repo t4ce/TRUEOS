@@ -31,7 +31,7 @@ pub mod vmcall {
     pub const OP_BP_HTTP_REQUEST_HEAD_V1:u32=0x251;
     pub const OP_BP_HTTP_REQUEST_READ_V1:u32=0x252;
     pub const OP_BP_HTTP_REQUEST_DISCARD_V1:u32=0x253;
-    pub const OP_BP_HTTP_REQUEST_BODY_V1:u32=0x254;
+    pub const OP_BP_HTTP_REQUEST_BODY_V1:u32=0x26e;
     pub const STATUS_OK:u32=0;
     pub static RESULT:crate::Mutex<(u32,u64,usize)>=crate::Mutex::new((1,0,0));
     pub fn call_with_payload_reported_len(_:u32,_:u64,_:u64,_:&[u8],_:&mut[u8])->(u32,u64,usize) {*RESULT.lock()}

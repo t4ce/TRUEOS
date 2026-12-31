@@ -361,6 +361,9 @@ pub const OP_BP_HTTP_REQUEST_START_V1: u32 = 0x250;
 pub const OP_BP_HTTP_REQUEST_HEAD_V1: u32 = 0x251;
 pub const OP_BP_HTTP_REQUEST_READ_V1: u32 = 0x252;
 pub const OP_BP_HTTP_REQUEST_DISCARD_V1: u32 = 0x253;
+/// Upload one bounded request-body chunk; arg0=request id, arg1=chunk length,
+/// payload=chunk bytes.
+pub const OP_BP_HTTP_REQUEST_BODY_V1: u32 = 0x26e;
 /// Read-only standard-stream terminal classification; arg0 is 0, 1, or 2.
 pub const OP_BP_STDIO_IS_TERMINAL_V1: u32 = 0x254;
 pub const OP_BP_ASYNC_FS_OBJECT_START_V1: u32 = 0x255;
