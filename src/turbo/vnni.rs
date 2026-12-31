@@ -1,8 +1,8 @@
 //! Shared raw AVX-VNNI operations: four instruction families at 128/256 bits.
 //!
-//! Reconstructed from the eight entry points documented by
-//! `trueos-lumen-cpu-vnni/reference/vnni_factorio_demo.html`; the original
-//! `vnni.rs` was not recovered from Git history. This file uses only `core`
+//! Reconstructed from the eight entry points in the retired Lumen CPU VNNI
+//! reference bundle; the original `vnni.rs` was not recovered from Git history.
+//! This file uses only `core`
 //! and can also be included by host experiments without linking the kernel.
 //!
 //! These wrappers do not detect CPU support or enable register state. Callers

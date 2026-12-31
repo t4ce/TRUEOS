@@ -23,8 +23,6 @@ members = [
     "crates/trueos-io",
     "crates/trueos-path",
     "crates/trueos-runtime",
-    "crates/trueos-lfm25-cpu",
-    "crates/trueos-lfm25-model",
     "crates/trueos-locale",
     "crates/trueos-lily-pack",
     "crates/trueos-math",

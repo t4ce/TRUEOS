@@ -2085,20 +2085,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "trueos-lfm25-cpu"
-version = "0.1.0"
-dependencies = [
- "half",
- "libm",
- "sha2",
- "trueos-lfm25-model",
-]
-
-[[package]]
-name = "trueos-lfm25-model"
-version = "0.1.0"
-
-[[package]]
 name = "trueos-lily-pack"
 version = "0.1.0"
 dependencies = [
