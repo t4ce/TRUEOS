@@ -83,6 +83,7 @@ MODULES = (
     "src/ui4/codex_prompt_editor.rs",
     "src/ui4/collapse_animation/raster.rs",
     "src/ui4/damage.rs",
+    "src/ui4/desktop_gesture.rs",
     "src/ui4/display_fade_curve.rs",
     "src/ui4/h264_capture_session.rs",
     "src/ui4/h264_capture_timing.rs",

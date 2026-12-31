@@ -6,6 +6,10 @@ pub(crate) enum Startup {
     GuestShell {
         access_account: Option<trueos_crypto::AccountId>,
     },
+    DesktopShell {
+        source: crate::ui4::Ui4CursorSource,
+        anchor: (u32, u32),
+    },
     Link {
         source: crate::ui4::Ui4CursorSource,
         anchor: (u32, u32),
@@ -38,6 +42,7 @@ impl Startup {
             Self::Link { .. }
             | Self::AudioLink { .. }
             | Self::AppDb { .. }
+            | Self::DesktopShell { .. }
             | Self::QueuedBlueprint { .. } => None,
         }
     }
@@ -47,7 +52,8 @@ impl Startup {
         let anchor = match self {
             Self::Link { anchor, .. }
             | Self::AudioLink { anchor, .. }
-            | Self::AppDb { anchor, .. } => anchor,
+            | Self::AppDb { anchor, .. }
+            | Self::DesktopShell { anchor, .. } => anchor,
             _ => return,
         };
         let Some((cell_width, cell_height)) =
@@ -76,11 +82,12 @@ impl Startup {
         let desktop = match &self {
             Self::Link { source, anchor }
             | Self::AudioLink { source, anchor }
-            | Self::AppDb { source, anchor } => Some((*source, *anchor)),
+            | Self::AppDb { source, anchor }
+            | Self::DesktopShell { source, anchor } => Some((*source, *anchor)),
             _ => None,
         };
         match self {
-            Self::GuestShell { .. } => {}
+            Self::GuestShell { .. } | Self::DesktopShell { .. } => {}
             Self::AppDb { .. } => shell.launch_named_app("AppDB", false),
             Self::Link { .. } | Self::AudioLink { .. } => {
                 let frontend = shell.tui_frontend();

@@ -16,8 +16,10 @@ use spin::Mutex;
 use trueos_crypto::{RiskLevel, VmxPermission};
 use trueos_time::{Duration, with_timeout};
 
+use super::desktop_gesture::DesktopPointerGesture;
 use super::{
-    CursorFrameKey, OutputId, Ui4CursorSource, WindowId, WindowOwner, WindowPlacement, WindowSnapshot, WindowState,
+    CursorFrameKey, OutputId, Ui4CursorSource, WindowId, WindowOwner, WindowPlacement,
+    WindowSnapshot, WindowState,
 };
 
 // Keep the existing input allowance alongside the trusted 32-marker budget.
@@ -399,6 +401,7 @@ struct CursorRoute {
     absorb_select: bool,
     resize_latch: Option<(WindowTarget, u64)>,
     screenshot_latch: bool,
+    desktop_gesture: DesktopPointerGesture,
 }
 
 impl CursorRoute {
@@ -443,6 +446,10 @@ impl CursorRoute {
             absorb_select: false,
             resize_latch: None,
             screenshot_latch: false,
+            desktop_gesture: DesktopPointerGesture::new(
+                crate::allcaps::ui4::DESKTOP_DOUBLE_CLICK_INTERVAL_SOFTCAP_MS,
+                crate::allcaps::ui4::DESKTOP_SHELL_LAUNCH_MIN_INTERVAL_MS,
+            ),
         }
     }
 
@@ -842,6 +849,9 @@ impl InputBroker {
         let previous_routed_buttons = previous_buttons & routed_button_mask;
         let pressed = buttons_down & !previous_routed_buttons;
         let released = previous_routed_buttons & !buttons_down;
+        if previous_routed_buttons == 0 && pressed == PRIMARY_BUTTON_MASK {
+            self.cursors[index].desktop_gesture.begin_primary_press();
+        }
         let (dx, dy) = pointer_motion_delta(
             snapped_window.is_some(),
             event.reserved0 & 1 != 0,
@@ -945,6 +955,7 @@ impl InputBroker {
         }
         let hit = snapped_window.or_else(|| topmost_window_at(x, y))
             .filter(|window| allowed(WindowTarget::from(*window)));
+        let fresh_primary_press = previous_routed_buttons == 0 && pressed == PRIMARY_BUTTON_MASK;
         if let Some(target) = self.cursors[index].collapse_drag {
             let following = super::window_broker::follow_collapsed_cursor(
                 target.owner, target.window, x, y,
@@ -1124,7 +1135,22 @@ impl InputBroker {
                             super::chromaservice::request_open(source, anchor);
                         }
                         DesktopContextMenuAction::Shell => {
-                            request_desktop_shell_launch(source, x, y, false)
+                            let now_ms = trueos_time::Instant::now().as_millis();
+                            if self.cursors[index]
+                                .desktop_gesture
+                                .reserve_shell_launch(now_ms)
+                            {
+                                request_desktop_shell_launch(source, x, y, false)
+                            } else {
+                                crate::log_info!(target: "ui4";
+                                    "ui4/input: desktop shell launch rate-limited cursor={}:{}:{} position={},{}\n",
+                                    source.controller_id,
+                                    source.slot_id,
+                                    source.ep_target,
+                                    x,
+                                    y,
+                                );
+                            }
                         }
                         DesktopContextMenuAction::HidLink => {
                             super::link_service::request_open(source, anchor);
@@ -1173,6 +1199,15 @@ impl InputBroker {
                 }
             }
             return;
+        }
+
+        if fresh_primary_press
+            && hit.is_none()
+            && self.cursors[index]
+                .desktop_gesture
+                .observe_background_primary_press(trueos_time::Instant::now().as_millis())
+        {
+            request_desktop_shell_launch(source, x, y, false);
         }
 
         if previous_routed_buttons == 0 && pressed != 0 {
@@ -2792,9 +2827,16 @@ async fn ui4_desktop_shell_launcher_task() {
             (!requests.is_empty()).then(|| requests.remove(0))
         };
         if let Some(request) = request {
-            let startup = request.appdb.then_some(crate::shell3::startup::Startup::AppDb {
-                source: request.source,
-                anchor: (request.x, request.y),
+            let startup = Some(if request.appdb {
+                crate::shell3::startup::Startup::AppDb {
+                    source: request.source,
+                    anchor: (request.x, request.y),
+                }
+            } else {
+                crate::shell3::startup::Startup::DesktopShell {
+                    source: request.source,
+                    anchor: (request.x, request.y),
+                }
             });
             if let Err(error) = crate::shell3::service::request_shell3_with_startup(startup) {
                 crate::log_warn!(target: "ui4";
