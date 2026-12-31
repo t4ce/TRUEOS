@@ -35,6 +35,7 @@ def main():
     launches = "\n".join(item(service, signature) for signature in [
         "pub(crate) fn launch_bytes_with_script(",
         "pub(crate) fn launch_bytes_with_script_for_account(",
+        "fn launch_bytes_with_script_observed(",
         "fn launch_bytes_with_args(",
     ])
     harness = r'''
@@ -71,6 +72,11 @@ mod hv {
         pub fn enqueue(request:LaunchRequest,_:Option<Box<dyn LaunchObserver>>)->Result<(),String> {
             crate::REQUESTS.lock().push(request);Ok(())
         }
+        pub fn enqueue_with_observer(
+            request:LaunchRequest,_:Option<Box<dyn LaunchObserver>>,_:Option<Box<dyn LaunchObserver>>,
+        )->Result<(),String> {
+            crate::REQUESTS.lock().push(request);Ok(())
+        }
     }
     pub struct State {pub running:bool,pub stop_requested:bool}
     pub fn vm_run_generation(vm:u8)->Option<u64> {(vm==1).then(||crate::WORLD.lock().run)}
@@ -96,6 +102,8 @@ mod shell3 {
         type QueuedBlueprint=();
         struct ShellLaunch;
         impl crate::hv::launcher::LaunchObserver for ShellLaunch {}
+        struct AppsLaunch;
+        impl crate::hv::launcher::LaunchObserver for AppsLaunch {}
         @LAUNCHES@
     }
     pub mod tui {

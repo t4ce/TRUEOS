@@ -15,9 +15,10 @@ import shutil
 import subprocess
 import tempfile
 import tomllib
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLCHAIN = tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())['toolchain']['channel']
+TOOLCHAIN = toolchain()
 HARNESS = r'''
 #![allow(dead_code)]
 extern crate alloc;
@@ -270,13 +271,21 @@ REMOTE_HARNESS = r"""
 // The protected-VM classifier is the only policy service needed by the
 // production frontend binding function. VM 7 represents a protected app.
 mod access_key_db { pub fn is_protected_vm(vm:u8)->bool { vm==7 } }
+mod power {
+    pub mod hwp_policy { #[derive(Clone,Copy,PartialEq,Eq)] pub enum Profile { Performance, Balanced } }
+    pub mod hwp { pub fn profile()->Option<crate::power::hwp_policy::Profile>{None} }
+}
+mod intel {
+    pub struct Marker { pub active: bool }
+    pub fn global_gt_power_mode_marker()->Marker { Marker { active:false } }
+}
 mod net {pub mod adapter {use alloc::{boxed::Box,collections::VecDeque,vec::Vec};use core::sync::atomic::{AtomicU32,Ordering};
 @NET_QUEUE@
 @NET_QUEUE_IMPL@
 }}
 mod shell3 {
  pub use system::cry;
- #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum RgbaColor { Cyan }
+ #[derive(Clone,Copy,Debug,PartialEq,Eq)] pub enum RgbaColor { Cyan, Pink }
  pub const OPERATOR:char='§';
  #[path="__METAFMTSTR__"] mod metafmtstr;
  pub use metafmtstr::MetaFmtStr;
@@ -443,7 +452,7 @@ def production_remote_harness():
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--output',type=Path,default=ROOT/'tgt/testpy-case-receipts/cry-frontend-identity')
     args=parser.parse_args(); output=args.output.resolve(); output.mkdir(parents=True,exist_ok=True)
     env=dict(os.environ)
     for key in list(env):

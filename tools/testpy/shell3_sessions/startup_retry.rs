@@ -107,6 +107,17 @@ mod shell3 {
     #[path = "@TRUEOS_ROOT@/src/shell3/presentation_probe.rs"]
     pub(crate) mod presentation_probe;
 
+    #[derive(Clone)]
+    pub(crate) struct MatrixSlotLease { pub(crate) id: String, pub(crate) lifetime: u64 }
+    impl MatrixSlotLease {
+        pub(crate) fn from_identity(id: String, lifetime: u64) -> Self { Self { id, lifetime } }
+    }
+    #[derive(Clone)]
+    pub(crate) struct MatrixTarget { pub(crate) lease: MatrixSlotLease }
+    impl MatrixTarget {
+        pub(crate) fn from_lease(lease: MatrixSlotLease) -> Self { Self { lease } }
+    }
+
     const DEFAULT_COLUMNS: usize = @DEFAULT_COLUMNS@;
     const DEFAULT_ROWS: usize = @DEFAULT_ROWS@;
 
@@ -140,6 +151,10 @@ mod shell3 {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub(crate) struct WindowGeometry { pub x: i32, pub y: i32, pub width: u32, pub height: u32 }
         pub fn microfont_scale() -> u32 { 1 }
+        pub(crate) type QueuedBlueprint = super::QueuedApp;
+        pub(crate) fn launch_app(name: &str, frontend: u64) -> Result<QueuedBlueprint, String> {
+            launch_appdb(name, frontend).map_err(String::from)
+        }
         pub(super) fn launch_appdb(name: &str, frontend: u64) -> Result<super::QueuedApp, &'static str> {
             super::WORLD.with_borrow_mut(|world| {
                 assert!(world.bound, "AppDB must follow frontend/window binding");
@@ -147,10 +162,10 @@ mod shell3 {
                 world.boundary_events.push("blueprint");
                 world.named_launches.push((name.into(), frontend));
                 if world.launch_error { return Err("vm-admission-failed"); }
-                Ok(super::QueuedApp { slot: "apps".into() })
+                Ok(super::QueuedApp { slot: "apps".into(), lifetime: 1 })
             })
         }
-        pub(super) fn launch_alias(_: &str, _: u64) -> Result<super::QueuedApp, &'static str> {
+        pub(super) fn launch_alias(_: &str, _: u64) -> Result<super::QueuedApp, String> {
             panic!("desktop AppDB must launch the built-in directly");
         }
         pub(crate) fn request_shell3_with_startup(startup: Option<super::startup::Startup>) -> Result<u32, &'static str> {
@@ -174,7 +189,7 @@ mod shell3 {
                 world.launches.push((archive, bytes, frontend, script));
                 world.launch_accounts.push(access_account);
                 if world.launch_error { return Err("vm-admission-failed"); }
-                Ok(super::QueuedApp { slot: "runtime-test".into() })
+                Ok(super::QueuedApp { slot: "runtime-test".into(), lifetime: 1 })
             })
         }
     }
@@ -203,6 +218,7 @@ mod shell3 {
         }
     }
     mod tui {
+        pub fn attach(_: u64, _: &super::MatrixTarget) -> Result<(), &'static str> { Ok(()) }
         pub fn bind_guest_frontend_account(_: u64, account: Option<crate::AccountId>) {
             super::WORLD.with_borrow_mut(|world| {
                 world.guest_bindings.push(account);
@@ -223,7 +239,7 @@ mod shell3 {
             WORLD.with_borrow_mut(|world| world.errors.push(error));
         }
     }
-    struct QueuedApp { slot: String }
+    pub(crate) struct QueuedApp { slot: String, lifetime: u64 }
 
     #[derive(Clone, Default, PartialEq)]
     struct Snapshot;

@@ -49,11 +49,17 @@ mod tui {
 }
 mod matrix_target {pub const TRANSPORT_LOCAL_SCOPE:u8=0;}
 mod capture {pub fn error_result(message:&str)->String {format!("ERROR: {message}")}}
+mod tpm_service {
+    pub fn status() -> String { "ready".into() }
+    pub fn storage_test_status() -> String { "ready".into() }
+    pub fn request_probe() {}
+    pub fn request_storage_test() {}
+}
 mod crypt {
     use super::*;
     #[derive(PartialEq)] pub enum CryTwoFactorState {Active}
-    pub struct Status {pub two_factor:CryTwoFactorState}
-    pub fn status()->Status {Status{two_factor:CryTwoFactorState::Active}}
+    pub struct Status {pub username:Option<String>,pub two_factor:CryTwoFactorState}
+    pub fn status()->Status {Status{username:Some("alice".into()),two_factor:CryTwoFactorState::Active}}
     pub fn ssh_authorized_keys()->Vec<[u8;32]>{Vec::new()}
     pub fn ssh_key_fingerprint(_: &[u8;32])->String {"fixture-key".into()}
     pub fn authenticated_recovery_key(_:u8)->Option<Zeroizing<[u8;32]>>{None}
@@ -162,7 +168,10 @@ fn no_authentication_or_jobs(){assert_eq!(AUTH_CALLS.load(Ordering::SeqCst),0);a
     for draft in [false,true] {
         let mut view=view(draft);let labels=view.labels();
         assert_eq!(labels[7],"Sign out");assert_eq!(labels[8],"Finger");assert_eq!(labels.last().unwrap(),"Return");
-        if draft {assert_eq!(labels[9],"Close unfinished enrollment");}
+        if draft {
+            assert_eq!(labels[9],"TPM");
+            assert_eq!(labels[10],"Close unfinished enrollment");
+        }
         open(&mut view);no_authentication_or_jobs();
     }
     let disc=View::new(Kind::Disc);assert!(!disc.labels().iter().any(|label|label=="Finger"));
@@ -203,11 +212,11 @@ fn no_authentication_or_jobs(){assert_eq!(AUTH_CALLS.load(Ordering::SeqCst),0);a
     }
 }
 
-#[test] fn finger_round_trip_preserves_draft_and_its_close_action_remains_at_nine(){
+#[test] fn finger_round_trip_preserves_draft_and_its_close_action_remains_at_ten(){
     let mut view=view(true);let draft=view.draft.clone().unwrap();open(&mut view);
     select(&mut view,cry::finger::SCENARIOS[0].label());select(&mut view,"Back");select(&mut view,"Back");
-    assert!(Arc::ptr_eq(view.draft.as_ref().unwrap(),&draft));assert_eq!(view.labels()[9],"Close unfinished enrollment");
-    view.selected=9;view.choose(&MatrixTarget);assert!(view.draft.is_none());assert_eq!(view.result,"Enrollment closed.");
+    assert!(Arc::ptr_eq(view.draft.as_ref().unwrap(),&draft));assert_eq!(view.labels()[10],"Close unfinished enrollment");
+    view.selected=10;view.choose(&MatrixTarget);assert!(view.draft.is_none());assert_eq!(view.result,"Enrollment closed.");
     assert_eq!(view.selected,0);no_authentication_or_jobs();
 }
 

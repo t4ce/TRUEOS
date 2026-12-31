@@ -133,7 +133,7 @@ impl HttpsJsonClient{
 impl NetProfile{fn resolve_device_index(&self)->Option<usize>{Some(0)}}
 async fn fence_https_owner(cmds:&'static Queue<TlsCommand>)->bool{cmds.push(TlsCommand::CancelOwner{completion:Arc::new(TlsCancelCompletion::new())}).unwrap();true}
 fn authorize_destination(_:Caller,_:&str,_:u16)->Result<(),String>{Ok(())}
-fn authorize_peer(_:Caller,_:core::net::IpAddr,_:u16)->Result<(),String>{Ok(())}
+fn authorize_peer(_:Caller,_:impl Into<std::net::IpAddr>,_:u16)->Result<(),String>{Ok(())}
 fn log_download_response(_: &FetchTarget,_:[u8;4],_:&HttpsRequest<'_>,_:&[u8],_:&HttpsJsonResponse,_:Instant,_:Option<u64>,_:Option<u64>){}
 fn decode_response_content(response:HttpsJsonResponse,_:usize)->Result<HttpsJsonResponse,String>{Ok(response)}
 async fn request_https_response_once_cancellable(_: &FetchTarget,_:&HttpsRequest<'_>,_:u32,_:usize,_:Option<&JsonPostCancellation>,_:Caller)->Result<HttpsJsonResponse,String>{panic!("media client fell back to one-shot transport")}

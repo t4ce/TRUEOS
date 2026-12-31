@@ -64,6 +64,7 @@ fn dispatch_start(vm_id:u8,arg0:u64,req_len:u32)->DispatchOutcome {
 STUBS = r'''
 #![allow(dead_code)]
 extern crate alloc;
+use alloc::sync::Arc;
 use core::future::Future;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};

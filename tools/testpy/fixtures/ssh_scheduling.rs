@@ -385,18 +385,18 @@ mod shell3 {
                 let mut connection = established(43, b"");
                 connection.ssh.as_mut().unwrap().finished = true;
                 commands.push(NetCommand::Close { handle: NetHandle(99) }).unwrap();
-                assert!(connection.flush(commands, Instant(0)));
+                assert!(connection.flush(commands, Instant(0), 0));
                 assert!(!connection.finishing); assert!(connection.command_blocked);
                 assert_eq!(connection.next_deadline(), None);
-                commands.pop(); assert!(connection.flush(commands, Instant(0)));
+                commands.pop(); assert!(connection.flush(commands, Instant(0), 0));
                 assert!(matches!(commands.pop(), Some(NetCommand::FinishTcp { handle: NetHandle(43) })));
                 assert!(connection.finishing); assert_eq!(connection.next_deadline(), Some(Instant(5_000)));
                 commands.push(NetCommand::Close { handle: NetHandle(99) }).unwrap();
-                assert!(connection.flush(commands, Instant(5_000)));
+                assert!(connection.flush(commands, Instant(5_000), 0));
                 assert!(connection.rejected); assert!(connection.command_blocked);
                 assert_eq!(connection.next_deadline(), None);
                 assert!(!connection.needs_progress());
-                commands.pop(); assert!(!connection.flush(commands, Instant(5_001)));
+                commands.pop(); assert!(!connection.flush(commands, Instant(5_001), 0));
                 assert!(matches!(commands.pop(), Some(NetCommand::Close { handle: NetHandle(43) })));
             }
 
@@ -405,14 +405,14 @@ mod shell3 {
                 let commands = reset();
                 let mut connection = Connection::new(NetHandle(44), 2, None, Instant(0));
                 assert_eq!(connection.next_deadline(), Some(Instant(1_000)));
-                assert!(connection.flush(commands, Instant(999))); assert!(commands.is_empty());
-                assert!(connection.flush(commands, Instant(1_000))); sent(commands, 44, GREETING);
+                assert!(connection.flush(commands, Instant(999), 0)); assert!(commands.is_empty());
+                assert!(connection.flush(commands, Instant(1_000), 0)); sent(commands, 44, GREETING);
                 assert_eq!(connection.next_deadline(), Some(Instant(31_000)));
                 let mut authenticating = established(45, b"");
                 authenticating.ssh = Some(super::super::ssh::Session::new().unwrap());
                 assert_eq!(authenticating.next_deadline(), Some(Instant(60_000)));
                 authenticating.ssh.as_mut().unwrap().closed = true;
-                assert!(!authenticating.flush(commands, Instant(60_000)));
+                assert!(!authenticating.flush(commands, Instant(60_000), 0));
                 assert!(authenticating.rejected); assert_eq!(authenticating.next_deadline(), None);
             }
 

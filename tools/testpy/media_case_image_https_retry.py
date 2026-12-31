@@ -32,6 +32,7 @@ PRODUCTION = "\n".join([
 ])
 CANONICAL_URL = between(ADMISSION, "pub(crate) fn canonical_url(", "pub(super) fn valid_page_host(")
 PUBLIC_URL = between(DIAGNOSTICS, "fn clipped(", "fn header_value")
+PRIVATE_HOST = between(ADMISSION, "fn private_or_loopback_host(", "/// Fragmentless")
 
 STUBS = r'''
 #![allow(dead_code)]
@@ -41,6 +42,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use crate::r::net::wall::Caller;
 const HTTPS_REQUEST_CANCELLED:&str="cancelled";
 const DEFAULT_USER_AGENT:&str="TRUEOS net-fetch";
 const HTTPS_PROBE_HEADER_MAX:usize=32768;
@@ -120,7 +122,7 @@ impl Drop for FenceGuard {
 }
 async fn request_https_response_once_cancellable(
     target:&FetchTarget,request:&HttpsRequest<'_>,timeout:u32,max_bytes:usize,
-    cancellation:Option<&JsonPostCancellation>,
+    cancellation:Option<&JsonPostCancellation>,_:Caller,
 )->Result<HttpsJsonResponse,String> {
     let wire=String::from_utf8(build_http_request(target,request)?).unwrap();
     let step=TRANSPORT.with(|t| {
@@ -160,9 +162,17 @@ async fn request_https_response_once_cancellable(
         }
     }
 }
+async fn request_https_happy_eyeballs(
+    target:&FetchTarget,request:&HttpsRequest<'_>,timeout:u32,max_bytes:usize,
+    cancellation:Option<&JsonPostCancellation>,caller:Caller,
+)->Result<HttpsJsonResponse,String> {
+    request_https_response_once_cancellable(
+        target,request,timeout,max_bytes,cancellation,caller,
+    ).await
+}
 mod surfer {pub mod html_shack {
     pub struct Response {pub bytes:Vec<u8>}
-    pub async fn fetch_bytes_via_pool(url:String,timeout:u64,max_bytes:usize)->Result<Response,String> {
+    pub async fn fetch_bytes_via_pool_for_caller(url:String,timeout:u64,max_bytes:usize,_:crate::r::net::wall::Caller)->Result<Response,String> {
         let step=crate::TRANSPORT.with(|t| {
             let mut t=t.borrow_mut();
             t.requests.push(crate::RequestRecord{url,wire:String::new(),timeout,max_bytes,started:crate::monotonic_ms()});
@@ -176,6 +186,9 @@ mod surfer {pub mod html_shack {
             crate::Step::Error(error)=>Err(error.into()),
             _=>panic!("unsupported preview transport step"),
         }
+    }
+    pub async fn fetch_bytes_via_pool(url:String,timeout:u64,max_bytes:usize)->Result<Response,String> {
+        fetch_bytes_via_pool_for_caller(url,timeout,max_bytes,crate::r::net::wall::Caller::Kernel).await
     }
 }}
 '''
@@ -571,8 +584,11 @@ TESTS = r'''
 
 
 if __name__ == "__main__":
-    admission = "mod r {pub mod services {pub mod hull_image_policy {\n" + "\n".join([
+    admission = "mod r {pub mod net { pub mod wall {\n"
+    admission += "#[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum Caller { Kernel, Blueprint(u8) }\n"
+    admission += "} } pub mod services {pub mod hull_image_policy {\n" + "\n".join([
         "const MAX_URL_BYTES:usize=4096; const ERR_INVALID:i32=-1; const ERR_UNSUPPORTED:i32=-8;",
+        PRIVATE_HOST,
         CANONICAL_URL,
         "}}}",
     ])
@@ -580,7 +596,21 @@ if __name__ == "__main__":
         path = Path(directory)
         policy = f'#[path = "{IMAGE_POLICY}"] mod image_retry;\n'
         diagnostics = "mod download_diagnostics {\n" + PUBLIC_URL + "}\n"
-        (path / "test.rs").write_text(STUBS + policy + admission + diagnostics + PRODUCTION + TESTS)
+        production = PRODUCTION.replace(
+            "pub(crate) async fn get_image_bytes_shared(",
+            "async fn get_image_bytes_shared_with_caller(",
+            1,
+        )
+        wrapper = r'''
+async fn get_image_bytes_shared(
+    url: &str, timeout_ms: u32, max_bytes: usize, cancellation: &MediaFetchCancellation,
+) -> Result<Vec<u8>, String> {
+    get_image_bytes_shared_with_caller(
+        url, timeout_ms, max_bytes, cancellation, Caller::Kernel,
+    ).await
+}
+'''
+        (path / "test.rs").write_text(STUBS + policy + admission + diagnostics + production + wrapper + TESTS)
         subprocess.run([
             "rustc", "--edition=2024", "--crate-type=rlib", "--crate-name=httpdate",
             str(ROOT / "vendor/httpdate-1.0.3/src/lib.rs"), "-o", str(path / "libhttpdate.rlib"),

@@ -22,6 +22,9 @@ impl<T> Mutex<T> {
     pub const fn new(value: T) -> Self { Self(StdMutex::new(value)) }
     pub fn lock(&self) -> MutexGuard<'_, T> { self.0.lock().unwrap() }
 }
+pub mod emoji_cell {
+    pub fn plain_character(ch: char) -> char { ch }
+}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub enum MouseTracking { #[default] Off, Buttons, Drag, Any }
@@ -63,10 +66,11 @@ mod shell3 {
         fn background(self) -> Option<[u8; 4]> { None }
         fn underline(self) -> bool { false }
         fn blink(self) -> bool { false }
+        fn bold(self) -> bool { false }
     }
-    struct MetaFmtStr { text: String, color: Option<RgbaColor>, underline: bool, blink: bool }
+    struct MetaFmtStr { text: String, color: Option<RgbaColor>, bold: bool, underline: bool, blink: bool }
     impl MetaFmtStr {
-        fn new(text: impl Into<String>) -> Self { Self { text: text.into(), color: None, underline: false, blink: false } }
+        fn new(text: impl Into<String>) -> Self { Self { text: text.into(), color: None, bold: false, underline: false, blink: false } }
         fn color(mut self, color: RgbaColor) -> Self { self.color = Some(color); self }
     }
     enum SpecialRows { TitleRow, StatusRow, PromtRow, MatrixRow(usize) }
