@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 
 
@@ -19,6 +20,12 @@ def toolchain() -> str:
     if not match:
         raise RuntimeError("repository Rust toolchain channel missing")
     return match.group(1)
+
+
+def sibling(name: str, env_var: str | None = None) -> Path:
+    """Resolve an optional sibling checkout without baking in its location."""
+    configured = os.environ.get(env_var) if env_var else None
+    return Path(configured).expanduser() if configured else ROOT.parent / name
 
 
 def _mask(source: str) -> str:

@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -412,7 +413,7 @@ fn speech_handles_expanded_text_and_advances_on_the_headless_clock() {
         harness=harness.replace(str(ROOT / 'src/r/services/audio_http/handoff.rs'),str(fixture))
         source=directory/'tests.rs'; source.write_text(harness)
         binary=directory/'tests'
-        subprocess.run(['rustup','run','nightly-2026-07-10','rustc','--edition=2024','--test',str(source),
+        subprocess.run(['rustup','run',toolchain(),'rustc','--edition=2024','--test',str(source),
                         '--cfg','target_os="trueos"','-Aexplicit_builtin_cfgs_in_flags','-o',str(binary)],check=True)
         subprocess.run([str(binary),'--test-threads=1'],check=True)
 

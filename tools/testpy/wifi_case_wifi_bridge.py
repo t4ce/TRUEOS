@@ -8,6 +8,11 @@ ROOT = Path(__file__).resolve().parents[2]
 source = r'''
 extern crate alloc;
 extern crate self as spin;
+extern crate self as smoltcp;
+pub mod phy {
+    #[derive(Default)]
+    pub struct ChecksumCapabilities;
+}
 use std::sync::MutexGuard;
 pub struct Mutex<T>(std::sync::Mutex<T>);
 impl<T> Mutex<T> {

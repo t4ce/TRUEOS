@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import zlib
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -207,7 +208,7 @@ sha2 = {{ version = "=0.10.9", default-features = false }}
 ''')
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/hull-svg-cache-host-tests")
-        environment["RUSTUP_TOOLCHAIN"] = "nightly-2026-07-10"
+        environment["RUSTUP_TOOLCHAIN"] = toolchain()
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", str(project / "Cargo.toml"),
                         "--", "--test-threads=1"], cwd=project, env=environment, check=True)
 

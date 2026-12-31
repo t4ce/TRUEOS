@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -58,7 +59,7 @@ fn sparse_area_ids_keep_defaults_edits_and_profiles_independent() {
         source = Path(work) / 'test.rs'
         binary = Path(work) / 'test'
         source.write_text(harness)
-        subprocess.run(['rustup', 'run', 'nightly-2026-07-10', 'rustc',
+        subprocess.run(['rustup', 'run', toolchain(), 'rustc',
                         '--edition=2024', '--test', str(source), '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 

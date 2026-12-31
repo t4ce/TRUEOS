@@ -61,7 +61,7 @@ def production():
 
 
 def stubs():
-    source = media.STUBS.replace("extern crate alloc;", "extern crate alloc;\nuse alloc::sync::Arc;")
+    source = media.STUBS
     source = re.sub(r"(?m)^const HTTPS_RESPONSE_OVERHEAD_MAX:.*;\n", "", source)
     source = source.replace(
         "mod hv {pub fn current_hull_guest_context_vm_id()",

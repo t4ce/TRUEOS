@@ -11,7 +11,7 @@ import os
 import subprocess
 import tempfile
 
-from source_contract import item
+from source_contract import item, toolchain
 from test_mouse_visual_cursors import block
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -386,7 +386,7 @@ spin="=0.10.1"
 ''')
         subprocess.run(["cargo", "test", "--offline", "--target", "x86_64-unknown-linux-gnu",
                     "--quiet", "--", "--test-threads=1"], cwd=work,
-                   env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"}, check=True)
+                   env={**os.environ, "RUSTUP_TOOLCHAIN": toolchain()}, check=True)
 
 
 if __name__ == "__main__":

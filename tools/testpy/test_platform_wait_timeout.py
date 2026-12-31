@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -53,7 +54,7 @@ class PlatformWaitTimeout(unittest.TestCase):
         if not shutil.which("rustup"):
             self.skipTest("pinned rustc is needed")
         installed = Path(subprocess.check_output(
-            ["rustup", "run", "nightly-2026-07-10", "rustc", "--print", "sysroot"], text=True).strip())
+            ["rustup", "run", toolchain(), "rustc", "--print", "sysroot"], text=True).strip())
         source = (ROOT / "src/hv/vmcall.rs").read_text()
         function = "pub fn guest_platform_wait_after(" + source.split(
             "pub fn guest_platform_wait_after(", 1)[1].split("\npub fn guest_cpu_count", 1)[0]

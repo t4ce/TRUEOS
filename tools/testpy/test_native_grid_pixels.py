@@ -1,15 +1,20 @@
 """Exercise POC-to-pixel admission and the emitted grid-stride envelope."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from test_blueprint_archive_scope import function
+from source_contract import sibling
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT.parent / 'odin-son/trueos/gpu-demo/assets'
+ASSETS = sibling('odin-son', 'ODIN_SON_ROOT') / 'trueos/gpu-demo/assets'
 
 
 def main():
+    if not ASSETS.is_dir():
+        print(f"skip native grid pixels: missing {ASSETS}", file=sys.stderr)
+        return
     driver = (ROOT / 'src/intel/gpgpu/operations/generated_pixel.rs').read_text()
     source = f'pub mod gpu {{ #[path="{ROOT}/src/gpu/native_xelp.rs"] pub mod native_xelp; }}\n'
     for name in ('generated_grid_pixel_envelope', 'generated_pixel_binary', 'generated_pixel_broadcast'):

@@ -5,6 +5,7 @@ import re
 import subprocess
 import tempfile
 from test_blueprint_memory_profile import item
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -385,7 +386,7 @@ pub(super) fn submit_test_clip(owner: ProducerOwner, pcm: &[u8]) -> Result<(), i
 ''')
         source_path=Path(work)/'test.rs'; binary=Path(work)/'test'
         source_path.write_text(harness)
-        subprocess.run(['rustup','run','nightly-2026-07-10','rustc','--edition=2024','--test',str(source_path),'-o',str(binary)],check=True)
+        subprocess.run(['rustup','run',toolchain(),'rustc','--edition=2024','--test',str(source_path),'-o',str(binary)],check=True)
         subprocess.run([str(binary),'--test-threads=1'],check=True)
 
 

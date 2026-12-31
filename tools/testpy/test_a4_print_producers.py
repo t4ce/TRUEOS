@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import runpy
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK = ROOT.parent / "TRUEOS-V/src/vprint2d.rs"
@@ -80,7 +81,7 @@ def main():
         source.write_text(harness)
         for profile, optimization in [("debug", "0"), ("optimized", "3")]:
             binary = folder / profile
-            subprocess.run(["rustc", "+nightly-2026-07-10", "--edition=2024", "--test",
+            subprocess.run(["rustc", "+" + toolchain(), "--edition=2024", "--test",
                             "-C", "opt-level="+optimization, str(source), "-o", str(binary)],
                            check=True, cwd="/var/tmp")
             print("a4-producers profile="+profile, flush=True)

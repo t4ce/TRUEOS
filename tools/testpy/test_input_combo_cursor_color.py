@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from source_contract import item
+from source_contract import item, toolchain
 from test_mouse_visual_cursors import block
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,7 +72,7 @@ fn explicit_virtual_visual_overrides_remain_independent_of_physical_palette() {
         work = Path(directory)
         path = work / "test.rs"
         path.write_text(source)
-        subprocess.run(["rustc", "+nightly-2026-07-10", "--edition=2024", "--test", str(path), "-o", str(work / "tests")], check=True, cwd=work)
+        subprocess.run(["rustc", "+" + toolchain(), "--edition=2024", "--test", str(path), "-o", str(work / "tests")], check=True, cwd=work)
         subprocess.run([str(work / "tests"), "--test-threads=1"], check=True)
 
 

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 EDIT = ROOT.parent / 'TRUEOS-Buildins/edit/crates/edit/src/bin/edit/ide.rs'
@@ -265,7 +266,7 @@ def main():
         (t / 'Cargo.toml').write_text('[package]\nname="edit-codex-launch-tests"\nversion="0.0.0"\nedition="2024"\n[workspace]\n[dependencies]\ntrueos-ide={path=' + json.dumps(str(ROOT.parent / 'TRUEOS-Blueprints/crates/trueos-ide')) + ',default-features=false}\n')
         env = dict(os.environ)
         env.setdefault('CARGO_TARGET_DIR', '/tmp/trueos-edit-codex-launch-target')
-        subprocess.run(['cargo', '+nightly-2026-07-10', 'test', '--offline'], cwd=t, env=env, check=True)
+        subprocess.run(['cargo', '+' + toolchain(), 'test', '--offline'], cwd=t, env=env, check=True)
 
 
 if __name__ == '__main__':

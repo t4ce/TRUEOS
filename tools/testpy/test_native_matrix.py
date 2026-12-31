@@ -12,9 +12,10 @@ import tempfile
 import unittest
 
 from test_blueprint_archive_scope import function
+from source_contract import sibling
 
 ROOT = Path(__file__).resolve().parents[2]
-KERNEL = ROOT.parent / 'odin-son/trueos/build/matrix-demo/mac.bin'
+KERNEL = sibling('odin-son', 'ODIN_SON_ROOT') / 'trueos/build/matrix-demo/mac.bin'
 MASK = 0xffffffff
 
 

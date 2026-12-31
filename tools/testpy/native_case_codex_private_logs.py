@@ -4,6 +4,7 @@
 Production functions are extracted unchanged. Only the provider/private-policy
 boundary is an explicit fixture; kernel enforcement has separate engine proofs.
 """
+from source_contract import toolchain
 
 
 def main():
@@ -40,7 +41,7 @@ def main():
     logs=[]
     for profile,opt in [('debug','0'),('release','3')]:
         exe=out/profile
-        subprocess.run(['rustc','+nightly-2026-07-10','--edition=2024','--test','-C','opt-level='+opt,str(out/'actual.rs'),'-o',str(exe)],check=True,cwd='/var/tmp')
+        subprocess.run(['rustc','+' + toolchain(),'--edition=2024','--test','-C','opt-level='+opt,str(out/'actual.rs'),'-o',str(exe)],check=True,cwd='/var/tmp')
         p=subprocess.run([str(exe)],capture_output=True,text=True)
         (out/(profile+'.log')).write_text(p.stdout+p.stderr)
         print(profile,p.returncode)

@@ -5,6 +5,7 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -24,7 +25,7 @@ spin = "0.10.0"
         template = (ROOT / "tools/testpy/ui4_collapse_animation/harness.rs").read_text()
         (work / "src/lib.rs").write_text(template.replace("@TRUEOS_ROOT@", json.dumps(str(ROOT))[1:-1]))
         subprocess.run(["cargo", "test", "--offline", "--target", "x86_64-unknown-linux-gnu", "--", "--test-threads=1"],
-                       cwd=work, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+                       cwd=work, env={**os.environ, "RUSTUP_TOOLCHAIN": toolchain()},
                        check=True, timeout=120)
 
 

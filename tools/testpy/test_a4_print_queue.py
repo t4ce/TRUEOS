@@ -9,6 +9,7 @@ No live network connection or physical printing is performed.
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -173,7 +174,7 @@ def main():
         for profile, optimization in [("debug", "0"), ("optimized", "3")]:
             binary = directory / profile
             subprocess.run([
-                "rustc", "+nightly-2026-07-10", "--edition=2024", "--test",
+                "rustc", "+" + toolchain(), "--edition=2024", "--test",
                 "-C", f"opt-level={optimization}", str(source), "-o", str(binary),
             ], cwd="/var/tmp", check=True)
             print(f"a4-print-queue profile={profile}", flush=True)

@@ -16,6 +16,7 @@ import tempfile
 import zlib
 
 from image_hull_policy_cases import DECODERS, ROOT, chunk, production_item
+from source_contract import toolchain
 
 
 PASSES = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8),
@@ -216,7 +217,7 @@ crc32fast = {{ path = {json.dumps(str(ROOT / "vendor/crc32fast-1.5.0"))} }}
 ''')
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/png-decoder-host-tests")
-        environment["RUSTUP_TOOLCHAIN"] = "nightly-2026-07-10"
+        environment["RUSTUP_TOOLCHAIN"] = toolchain()
         print(f"Checking {len(cases)} exact-pixel PNG cases", flush=True)
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", str(project / "Cargo.toml"),
                         "--", "--nocapture"], cwd=project, env=environment, check=True)

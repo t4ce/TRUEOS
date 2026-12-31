@@ -1,10 +1,10 @@
 *** You are running in headless mode.
-Gtk-Message: 03:34:32.294: Not loading module "atk-bridge": The functionality is provided by GTK natively. Please try to not load it.
-WebDriver BiDi listening on ws://127.0.0.1:59223
+Gtk-Message: 04:03:47.847: Not loading module "atk-bridge": The functionality is provided by GTK natively. Please try to not load it.
+WebDriver BiDi listening on ws://127.0.0.1:35641
 [WARN  rkv::backend::impl_safe::environment] `load_ratio()` is irrelevant for this storage backend.
+1798686228550	RemoteAgent	INFO	Perform WebSocket upgrade for incoming connection from 127.0.0.1:37690
+1798686228809	RemoteAgent	WARN	TLS certificate errors will be ignored for this session
 [GFX1-]: RenderCompositorSWGL failed mapping default framebuffer, no dt
-1798684473272	RemoteAgent	INFO	Perform WebSocket upgrade for incoming connection from 127.0.0.1:60336
-1798684473295	RemoteAgent	WARN	TLS certificate errors will be ignored for this session
 console.error: RSLoader: 
   Failed to retrieve recipes from Remote Settings
   Message: Error: Could not sync nimbus-desktop-experiments: get-exception
@@ -19,8 +19,8 @@ console.error: RSLoader:
     RemoteSettingsSyncError@resource://nimbus/lib/RemoteSettingsExperimentLoader.sys.mjs:1559:5
 getRecipesFromCollection@resource://nimbus/lib/RemoteSettingsExperimentLoader.sys.mjs:813:13
 
-JavaScript warning: http://127.0.0.1:40831/, line 240: Script terminated by timeout at:
-@http://127.0.0.1:40831/:240:72
+JavaScript warning: http://127.0.0.1:35395/, line 240: Script terminated by timeout at:
+@http://127.0.0.1:35395/:240:72
 
 Exiting due to channel error.
 Exiting due to channel error.

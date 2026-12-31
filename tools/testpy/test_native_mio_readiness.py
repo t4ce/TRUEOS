@@ -17,9 +17,10 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLCHAIN = "nightly-2026-07-10"
+TOOLCHAIN = toolchain()
 
 
 def item(source: str, declaration: str) -> str:

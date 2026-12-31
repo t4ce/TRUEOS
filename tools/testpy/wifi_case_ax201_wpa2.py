@@ -7,6 +7,7 @@ Only cached RustCrypto dependencies are used; no firmware or hardware runs.
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory(prefix='trueos-ax201-wpa2-') as temporary:
@@ -27,5 +28,5 @@ extern crate alloc;
 #[path = "''' + str(ROOT / 'src/net/iwl_ax201_wpa2.rs') + '''"]
 mod wpa2;
 ''')
-    subprocess.run(['cargo', 'test', '--target', 'x86_64-unknown-linux-gnu', '--offline'],
+    subprocess.run(['cargo', '+' + toolchain(), 'test', '--target', 'x86_64-unknown-linux-gnu', '--offline'],
                    cwd=directory, check=True)

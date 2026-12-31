@@ -6,6 +6,7 @@ addresses and unrelated unknown-import fallback are instrumented fixtures.
 The actual packer parser also checks real strong/weak ELF imports against the
 selected kernel classifier. No package or kernel artifact is published.
 """
+from source_contract import toolchain
 
 
 def main():
@@ -116,7 +117,7 @@ def main():
     ''')
     logs=[]
     for profile in ['debug','release']:
-        cmd=['cargo','+nightly-2026-07-10','test','--offline','--manifest-path',str(out/'Cargo.toml'),'--target','x86_64-unknown-linux-gnu','--target-dir',str(out/'target')]
+        cmd=['cargo','+' + toolchain(),'test','--offline','--manifest-path',str(out/'Cargo.toml'),'--target','x86_64-unknown-linux-gnu','--target-dir',str(out/'target')]
         if profile=='release':cmd+=['--release']
         p=subprocess.run(cmd,cwd='/var/tmp',stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
         (out/(profile+'.log')).write_text(p.stdout)

@@ -12,7 +12,7 @@ import os
 import subprocess
 import tempfile
 
-from source_contract import item
+from source_contract import item, toolchain
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -351,7 +351,7 @@ def main() -> None:
         source.write_text(harness_source())
         subprocess.run(
             ["rustc", "--edition=2024", "--test", "-O", str(source), "-o", str(binary)],
-            cwd=directory, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+            cwd=directory, env={**os.environ, "RUSTUP_TOOLCHAIN": toolchain()},
             check=True,
         )
         subprocess.run([str(binary)], cwd=directory, check=True)

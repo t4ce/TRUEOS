@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 
 from source_slice import item
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT.parent / "TRUEOS-Blueprints/crates/trueos-appbundle"
@@ -102,7 +103,7 @@ const FS_ERR_BAD_PATH:i32=-1; const FS_ERR_BAD_PARAM:i32=-2; const FS_ERR_IO:i32
             '[package]\nname="apps-no-fs-policy-tests"\nversion="0.0.0"\nedition="2024"\n'
             '[workspace]\n[dependencies]\ntrueos-appbundle={path=' + json.dumps(str(BUNDLE)) + '}\n')
         env = dict(os.environ, CARGO_TARGET_DIR=str(ROOT / "tgt/apps-boundary-tests-host"))
-        subprocess.run(["cargo", "+nightly-2026-07-10", "test", "--offline", "--target", "x86_64-unknown-linux-gnu"],
+        subprocess.run(["cargo", "+" + toolchain(), "test", "--offline", "--target", "x86_64-unknown-linux-gnu"],
                        cwd=project, env=env, check=True)
 
 

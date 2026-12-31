@@ -3,6 +3,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -165,7 +166,7 @@ fn universe_ram_profile_sets_explicit_20gib_softcap() {
         fixture = root / "profile.rs"
         fixture.write_text(harness)
         binary = root / "profile-tests"
-        subprocess.run(["rustup", "run", "nightly-2026-07-10", "rustc", "--edition=2024", "--test", str(fixture), "-o", str(binary)], check=True)
+        subprocess.run(["rustup", "run", toolchain(), "rustc", "--edition=2024", "--test", str(fixture), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
 
 

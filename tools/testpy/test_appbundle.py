@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 BP = ROOT.parent / 'TRUEOS-Blueprints'
@@ -325,7 +326,7 @@ def main():
         manifest = path / 'buildins.json'
         manifest.write_text('{"buildins":["apps"]}')
         seed = path / 'seed.db'
-        subprocess.run(['cargo', '+nightly-2026-07-10', 'run', '--offline', '--quiet', '--manifest-path',
+        subprocess.run(['cargo', '+' + toolchain(), 'run', '--offline', '--quiet', '--manifest-path',
                         str(ROOT / 'tools/appdb-seed/Cargo.toml'), '--', str(manifest), str(packages),
                         str(seed), '2026-11-08 00:00Z', str(BP / 'appbundle.json')], cwd=path, env=env, check=True)
         # A malformed or partial seed must not replace the last complete image.
@@ -372,8 +373,8 @@ sha2={version="=0.10.9",default-features=false}
 serde_json={version="1.0",default-features=false,features=["alloc"]}
 spin="0.10"
 trueos-appbundle={path=''' + json.dumps(str(BP / 'crates/trueos-appbundle')) + '}\n')
-        subprocess.run(['cargo', '+nightly-2026-07-10', 'test', '--offline', '--', '--test-threads=1'], cwd=path, env=env, check=True)
-        subprocess.run(['cargo', '+nightly-2026-07-10', 'test', '--offline', '--no-default-features',
+        subprocess.run(['cargo', '+' + toolchain(), 'test', '--offline', '--', '--test-threads=1'], cwd=path, env=env, check=True)
+        subprocess.run(['cargo', '+' + toolchain(), 'test', '--offline', '--no-default-features',
                         'kernel_only_keeps_metadata', '--', '--test-threads=1'], cwd=path, env=env, check=True)
 
 

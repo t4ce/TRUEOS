@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 from test_ide_workspace_transport import HARNESS, ROOT
+from source_contract import toolchain
 
 EXTRA = r'''
 mod wait {
@@ -155,6 +156,6 @@ serde={version="1.0",features=["derive"]}
 serde_json="1.0"
 embassy-sync="0.8.0"
 trueos-ide={path='''+json.dumps(str(ROOT.parent/'TRUEOS-Blueprints/crates/trueos-ide'))+'}\n')
-        subprocess.run(['cargo','+nightly-2026-07-10','test','--offline','--target','x86_64-unknown-linux-gnu','--','--test-threads=1'],cwd=temp,check=True)
+        subprocess.run(['cargo','+' + toolchain(),'test','--offline','--target','x86_64-unknown-linux-gnu','--','--test-threads=1'],cwd=temp,check=True)
 
 if __name__=='__main__': main()

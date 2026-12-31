@@ -8,9 +8,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
-TOOLCHAIN = "nightly-2026-07-10"
+TOOLCHAIN = toolchain()
 
 
 class NativeStdSync(unittest.TestCase):

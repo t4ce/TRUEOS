@@ -17,6 +17,7 @@ import struct
 import subprocess
 import tempfile
 import zlib
+from source_contract import toolchain
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -986,7 +987,7 @@ crc32fast = {{ path = {json.dumps(str(ROOT / 'vendor/crc32fast-1.5.0'))} }}
 ''')
         environment = dict(os.environ)
         environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/hull-image-host-tests")
-        environment["RUSTUP_TOOLCHAIN"] = "nightly-2026-07-10"
+        environment["RUSTUP_TOOLCHAIN"] = toolchain()
         subprocess.run(["cargo", "test", "--manifest-path", str(project / "Cargo.toml")],
                        cwd=project, env=environment, check=True)
 

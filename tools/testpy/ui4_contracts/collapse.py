@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from source_contract import between, function
+from source_contract import between, function, toolchain
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -28,7 +28,7 @@ spin = "0.10.0"
             "bind_ui4_window", "has_local_lease", "window_for_vm", "vm_for_window", "vm_run_for_window",
         ))
         (work / "src/shell_binding.rs").write_text(binding)
-        subprocess.run(["cargo", "+nightly-2026-07-10", "test", "--offline", "--target", "x86_64-unknown-linux-gnu"],
+        subprocess.run(["cargo", "+" + toolchain(), "test", "--offline", "--target", "x86_64-unknown-linux-gnu"],
                        cwd=work, check=True)
 
 

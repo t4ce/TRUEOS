@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parents[2]
 TESTPY = ROOT / "tools/testpy"
 
 
-def run_suite(cases: dict[str, str], description: str) -> int:
+def run_suite(
+    cases: dict[str, str], description: str, retired: dict[str, str] | None = None,
+) -> int:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--case", action="append", choices=cases)
     parser.add_argument("--jobs", type=int, default=4)
@@ -27,6 +29,8 @@ def run_suite(cases: dict[str, str], description: str) -> int:
     if args.list:
         for name, module in selected.items():
             print(f"{name:28} {module}.py")
+        for name, reason in (retired or {}).items():
+            print(f"retired {name}: {reason}")
         return 0
 
     output = args.output.resolve()

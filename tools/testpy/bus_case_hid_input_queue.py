@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,7 +42,7 @@ fn shared_mouse_poll_and_hot_unplug_keep_their_queue_semantics() {
 }
 '''
         )
-        subprocess.run(["cargo", "test", "--offline", "--quiet"], cwd=work, check=True)
+        subprocess.run(["cargo", "+" + toolchain(), "test", "--offline", "--quiet"], cwd=work, check=True)
 
 
 if __name__ == "__main__":

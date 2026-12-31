@@ -9,6 +9,7 @@ contract and Arc lifetime instead of duplicating its state machine.
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -163,7 +164,7 @@ def main():
         binary = work / "tests"
         source.write_text(HARNESS.replace("@SINK@", str(ROOT / "src/r/services/audio_playback/sink.rs")))
         subprocess.run([
-            "rustup", "run", "nightly-2026-07-10", "rustc", "--edition=2024", "--test",
+            "rustup", "run", toolchain(), "rustc", "--edition=2024", "--test",
             str(source), "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary), "--test-threads=1"], check=True)

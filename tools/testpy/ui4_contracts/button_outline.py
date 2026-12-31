@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -20,7 +21,7 @@ def main():
         (directory / 'src/lib.rs').write_text(harness)
         env = os.environ.copy()
         env['CARGO_TARGET_DIR'] = str(ROOT / 'tgt/ui4-button-outline-tests')
-        env["RUSTUP_TOOLCHAIN"] = "nightly-2026-07-10"
+        env["RUSTUP_TOOLCHAIN"] = toolchain()
         subprocess.run(['cargo', 'test', '--quiet', '--manifest-path', str(directory / 'Cargo.toml')], cwd='/tmp', env=env, check=True)
 
 if __name__ == '__main__':

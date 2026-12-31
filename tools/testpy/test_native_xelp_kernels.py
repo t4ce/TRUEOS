@@ -5,8 +5,10 @@ import subprocess
 import tempfile
 import unittest
 
+from source_contract import sibling
+
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT.parent / 'odin-son/trueos/gpu-demo/assets'
+ASSETS = sibling('odin-son', 'ODIN_SON_ROOT') / 'trueos/gpu-demo/assets'
 
 
 class NativeKernelAdmission(unittest.TestCase):

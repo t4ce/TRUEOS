@@ -9,6 +9,7 @@ RustCrypto dependencies are cached/offline in a temporary host Cargo crate.
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 source = r'''
@@ -884,4 +885,4 @@ aes = { version = "0.8.4", default-features = false }
 cipher = { version = "0.4.4", default-features = false }
 ''')
     (directory / 'src/lib.rs').write_text(source)
-    subprocess.run(['cargo', 'test', '--target', 'x86_64-unknown-linux-gnu', '--offline'], cwd=directory, check=True)
+    subprocess.run(['cargo', '+' + toolchain(), 'test', '--target', 'x86_64-unknown-linux-gnu', '--offline'], cwd=directory, check=True)
