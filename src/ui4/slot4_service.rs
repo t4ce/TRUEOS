@@ -581,22 +581,43 @@ fn software_cursor_scene() -> Slot4Scene {
         }
     }
 
-    // This badge belongs to the brokered frame, not to app pixels or an app-wide
-    // permission. It disappears as soon as that exact grant is revoked/retired.
+    // Frame badges belong to the brokered frame on slot 4, never to app pixels
+    // or an app-wide permission. Each disappears as soon as its state clears.
     for window in super::OutputId::from_slot(0)
         .map(super::visible_windows_for_output).unwrap_or_default() {
         let frame = super::CursorFrameKey::new(window.owner, window.id);
-        if !super::spirit_access::is_granted(frame) {
+        let ai_shared = super::spirit_access::is_granted(frame);
+        let vm_paused = matches!(
+            window.owner,
+            super::WindowOwner::Vm(vm_id) if crate::hv::vm_is_paused(vm_id)
+        );
+        if !ai_shared && !vm_paused {
             continue;
         }
         let placement = window.presentation_placement;
-        let width = placement.width.min(34);
         let height = placement.height.min((super::CONTEXT_MENU_FONT_HEIGHT + 4) as u32);
         let x = placement.x.max(0) as u32;
         let y = placement.y.max(0) as u32;
-        push_overlay_rect(&mut rects, x, y, width, height, Rgba8::new(30, 115, 85, 235));
-        push_microfont_menu_text(&mut rects, x.saturating_add(4), y.saturating_add(2),
-            width.saturating_sub(8), "AI", Rgba8::new(255, 255, 255, 255));
+        let right_edge = (i64::from(placement.x) + i64::from(placement.width)).max(0) as u32;
+        let mut cursor_x = x;
+        if ai_shared {
+            let width = right_edge.saturating_sub(cursor_x).min(34);
+            if width > 8 {
+                push_overlay_rect(&mut rects, cursor_x, y, width, height, Rgba8::new(30, 115, 85, 235));
+                push_microfont_menu_text(&mut rects, cursor_x.saturating_add(4), y.saturating_add(2),
+                    width.saturating_sub(8), "AI", Rgba8::new(255, 255, 255, 255));
+                cursor_x = cursor_x.saturating_add(width).saturating_add(2);
+            }
+        }
+        if vm_paused {
+            let want = (6 * super::CONTEXT_MENU_FONT_WIDTH + 8) as u32;
+            let width = right_edge.saturating_sub(cursor_x).min(want);
+            if width > 8 {
+                push_overlay_rect(&mut rects, cursor_x, y, width, height, Rgba8::new(175, 110, 20, 235));
+                push_microfont_menu_text(&mut rects, cursor_x.saturating_add(4), y.saturating_add(2),
+                    width.saturating_sub(8), "PAUSED", Rgba8::new(255, 255, 255, 255));
+            }
+        }
     }
 
     for (preview, x, y) in super::codex_prompt::attachment_visuals() {

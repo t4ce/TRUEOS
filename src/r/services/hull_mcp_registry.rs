@@ -22,6 +22,7 @@ struct RegisteredEndpoint {
     run: u64,
     slot: String,
     lifetime: u64,
+    has_receipt: bool,
     port: u16,
     account: Option<AccountId>,
     name: String,
@@ -45,6 +46,7 @@ fn build_endpoint(
     run: u64,
     slot: String,
     lifetime: u64,
+    has_receipt: bool,
     port: u16,
     account: Option<AccountId>,
 ) -> RegisteredEndpoint {
@@ -55,6 +57,7 @@ fn build_endpoint(
         run,
         slot,
         lifetime,
+        has_receipt,
         port,
         account,
         name,
@@ -62,10 +65,28 @@ fn build_endpoint(
     }
 }
 
-fn is_endpoint_live(entry: &RegisteredEndpoint) -> bool {
-    crate::hv::vm_run_generation(entry.vm) == Some(entry.run)
-        && crate::hv::matrix::running_app(&entry.slot, entry.lifetime).is_some()
-        && crate::access_key_db::hull_mcp_instance_account(entry.vm) == Some(entry.account)
+fn refresh_and_check_live(entry: &mut RegisteredEndpoint) -> bool {
+    if crate::hv::vm_run_generation(entry.vm) != Some(entry.run) {
+        return false;
+    }
+    if crate::access_key_db::hull_mcp_instance_account(entry.vm) != Some(entry.account) {
+        return false;
+    }
+    if !entry.has_receipt {
+        if let Some(receipt) = crate::hv::matrix::receipt_for_vm(entry.vm) {
+            entry.slot = receipt.slot;
+            entry.lifetime = receipt.lifetime;
+            entry.name = format!(
+                "hull_instance_{}_{}",
+                sanitize_slot_name(&entry.slot),
+                entry.lifetime
+            );
+            entry.has_receipt = true;
+        } else {
+            return true;
+        }
+    }
+    crate::hv::matrix::running_app(&entry.slot, entry.lifetime).is_some()
 }
 
 /// Record that a Hull instance's MCP listener has bound its assigned port.
@@ -73,11 +94,11 @@ pub(crate) fn register_listener(vm: u8, port: u16, account: Option<AccountId>) {
     let Some(run) = crate::hv::vm_run_generation(vm) else {
         return;
     };
-    let (slot, lifetime) = match crate::hv::matrix::receipt_for_vm(vm) {
-        Some(receipt) => (receipt.slot, receipt.lifetime),
-        None => (format!("hull{vm}"), run),
+    let (slot, lifetime, has_receipt) = match crate::hv::matrix::receipt_for_vm(vm) {
+        Some(receipt) => (receipt.slot, receipt.lifetime, true),
+        None => (format!("hull{vm}"), run, false),
     };
-    let entry = build_endpoint(vm, run, slot, lifetime, port, account);
+    let entry = build_endpoint(vm, run, slot, lifetime, has_receipt, port, account);
     let mut endpoints = LIVE_ENDPOINTS.lock();
     endpoints.retain(|existing| existing.vm != vm && existing.port != port);
     endpoints.push(entry);
@@ -91,7 +112,7 @@ pub(crate) fn unregister_vm(vm: u8) {
 
 fn live_endpoints_for_account(caller_account: Option<AccountId>) -> Vec<RegisteredEndpoint> {
     let mut endpoints = LIVE_ENDPOINTS.lock();
-    endpoints.retain(is_endpoint_live);
+    endpoints.retain_mut(refresh_and_check_live);
     endpoints
         .iter()
         .filter(|entry| entry.account == caller_account)
@@ -122,7 +143,7 @@ pub(crate) fn list_for_actor(
 /// Human-readable snapshot of currently registered Hull MCP listeners.
 pub(crate) fn summary_lines() -> Vec<String> {
     let mut endpoints = LIVE_ENDPOINTS.lock();
-    endpoints.retain(is_endpoint_live);
+    endpoints.retain_mut(refresh_and_check_live);
     if endpoints.is_empty() {
         return alloc::vec![String::from("hull-mcp: no live endpoints registered")];
     }

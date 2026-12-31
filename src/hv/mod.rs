@@ -2626,11 +2626,19 @@ fn resume_matching_owner(
         vm_id,
         vm.run_generation.load(Ordering::Acquire)
     ));
+    let was_paused = vm.execution_pause.paused();
     vm.execution_pause.resume();
+    if was_paused {
+        crate::ui4::notify_cursor_visual_change();
+    }
     crate::r::threads::wake_guest_control(vm_id);
     VM_CONTROL_WAITS[vm_id as usize].notify_all();
     hvlogf(format_args!("hv: vm{} lifecycle: resume requested same-vmcs=1 same-slot=1", vm_id));
     Ok(true)
+}
+
+pub(crate) fn vm_is_paused(vm_id: u8) -> bool {
+    vm_slot(vm_id).is_some_and(|vm| vm.execution_pause.paused())
 }
 
 pub(crate) fn guest_pause_requested(vm_id: u8) -> bool {
@@ -2706,6 +2714,7 @@ async fn park_vm_execution(vm_id: u8) -> bool {
             }
             if crate::r::blocking::guest_jobs_quiescent(vm_id) {
                 if vm.execution_pause.acknowledge() {
+                    crate::ui4::notify_cursor_visual_change();
                     if vm.execution_pause_io_wait_logged.load(Ordering::Acquire) {
                         hvimportantf(format_args!(
                             "hv: vm{} lifecycle: pause filesystem checkpoint cleared fs_pending=0 fs_streams=0 async_fs_pending=0",
@@ -2850,7 +2859,11 @@ fn stop_matching_control(
                 vm_id,
                 vm.run_generation.load(Ordering::Acquire)
             ));
+            let was_paused = vm.execution_pause.paused();
             vm.execution_pause.resume();
+            if was_paused {
+                crate::ui4::notify_cursor_visual_change();
+            }
             crate::r::threads::wake_guest_control(vm_id);
         }
         if cooperative && first {
@@ -4981,7 +4994,11 @@ fn publish_vm_offline(vm_id: u8, vm: &TrueosVmId) {
     // Serialize destruction with a new claim, including failed preparation.
     let _control = vm.lifecycle_control.lock();
     vm.running.store(false, Ordering::Release);
+    let was_paused = vm.execution_pause.paused();
     vm.execution_pause.resume();
+    if was_paused {
+        crate::ui4::notify_cursor_visual_change();
+    }
     teardown_diagnostics::set(vm_id, TeardownStage::Offline);
     if vm.cooperative_stop.forced() || !vm.pause_latched.load(Ordering::Acquire) {
         if let Err(error) = eject_offline_vm(vm_id, false) {
