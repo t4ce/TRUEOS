@@ -170,7 +170,7 @@ fn no_authentication_or_jobs(){assert_eq!(AUTH_CALLS.load(Ordering::SeqCst),0);a
         assert_eq!(labels[7],"Sign out");assert_eq!(labels[8],"Finger");assert_eq!(labels.last().unwrap(),"Return");
         if draft {
             assert_eq!(labels[9],"TPM");
-            assert_eq!(labels[10],"Close unfinished enrollment");
+            assert_eq!(labels[11],"Close unfinished enrollment");
         }
         open(&mut view);no_authentication_or_jobs();
     }
@@ -215,8 +215,8 @@ fn no_authentication_or_jobs(){assert_eq!(AUTH_CALLS.load(Ordering::SeqCst),0);a
 #[test] fn finger_round_trip_preserves_draft_and_its_close_action_remains_at_ten(){
     let mut view=view(true);let draft=view.draft.clone().unwrap();open(&mut view);
     select(&mut view,cry::finger::SCENARIOS[0].label());select(&mut view,"Back");select(&mut view,"Back");
-    assert!(Arc::ptr_eq(view.draft.as_ref().unwrap(),&draft));assert_eq!(view.labels()[10],"Close unfinished enrollment");
-    view.selected=10;view.choose(&MatrixTarget);assert!(view.draft.is_none());assert_eq!(view.result,"Enrollment closed.");
+    assert!(Arc::ptr_eq(view.draft.as_ref().unwrap(),&draft));assert_eq!(view.labels()[11],"Close unfinished enrollment");
+    view.selected=11;view.choose(&MatrixTarget);assert!(view.draft.is_none());assert_eq!(view.result,"Enrollment closed.");
     assert_eq!(view.selected,0);no_authentication_or_jobs();
 }
 

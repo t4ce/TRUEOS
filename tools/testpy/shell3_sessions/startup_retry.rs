@@ -135,7 +135,7 @@ mod shell3 {
         launch_accounts: Vec<Option<crate::AccountId>>,
         named_launches: Vec<(String, u64)>,
         launch_error: bool,
-        errors: Vec<&'static str>,
+        errors: Vec<String>,
         terminal_selected: bool,
         link_launches: Vec<u64>,
         audio_link_launches: Vec<u64>,
@@ -235,7 +235,7 @@ mod shell3 {
     }
     struct MatrixSlots;
     impl MatrixSlots {
-        fn echo(_: Option<&str>, _: Option<u64>, error: &'static str) {
+        fn echo(_: Option<&str>, _: Option<u64>, error: String) {
             WORLD.with_borrow_mut(|world| world.errors.push(error));
         }
     }
@@ -619,7 +619,7 @@ mod shell3 {
         run(shell.present()).unwrap();
         assert!(!shell.presentation_pending());
         assert_eq!(launch_count(), 1);
-        WORLD.with_borrow(|world| assert_eq!(world.errors, vec!["vm-admission-failed"]));
+        WORLD.with_borrow(|world| assert_eq!(world.errors, vec![String::from("vm-admission-failed")]));
     }
 
     fn link_startup() -> startup::Startup {
@@ -780,7 +780,7 @@ mod shell3 {
         WORLD.with_borrow(|world| {
             assert_eq!(world.link_launches, vec![33]);
             assert!(world.link_enters.is_empty());
-            assert_eq!(world.errors, vec!["link-admission-failed"]);
+            assert_eq!(world.errors, vec![String::from("link-admission-failed")]);
         });
         crate::ui4::WORLD.with_borrow(|world| assert_eq!(world.selections.len(), 1));
     }
