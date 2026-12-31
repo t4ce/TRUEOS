@@ -67,6 +67,7 @@ jobs:
           repository: t4ce/TRUEOS-V
           ref: true
           path: TRUEOS-V
+          submodules: recursive
 
       - name: Install build dependencies
         run: |
