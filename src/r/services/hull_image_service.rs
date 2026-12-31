@@ -703,10 +703,10 @@ async fn encoded_source(job: &Job) -> Result<(Vec<u8>, Option<String>), i32> {
     if super::hull_svg_policy::svg_url(&job.url) {
         return converted_svg(job).await;
     }
-    let cached = job
-        .cache
-        .as_ref()
-        .and_then(|cache| read_cache(cache, &job.url));
+    let cached = match job.cache.as_ref() {
+        Some(cache) => read_cache(cache, &job.url).await,
+        None => None,
+    };
     let encoded = match cached {
         Some(bytes) => bytes,
         None => fetch_encoded(job, &job.url, "fetch").await?,
@@ -770,24 +770,25 @@ fn resize(source: &[u8], sw: u32, sh: u32, width: u32, height: u32) -> Result<Ve
     Ok(pixels)
 }
 
-fn read_bounded(cache: &Cache, name: &str, limit: usize) -> Option<Vec<u8>> {
+async fn read_bounded(cache: &Cache, name: &str, limit: usize) -> Option<Vec<u8>> {
     let path = alloc::format!("{}/{name}", cache.directory);
-    let len = fs::read_file_len(cache.disk, path.clone()).ok()?.ok()?;
+    let len = fs::read_file_len_async(cache.disk, path.clone()).await.ok()?.ok()?;
     if len == 0 || len > limit {
         return None;
     }
-    let bytes = fs::read_file_range(cache.disk, path, 0, len).ok()?.ok()?;
+    let bytes = fs::read_file_range_async(cache.disk, path, 0, len).await.ok()?.ok()?;
     (bytes.len() == len).then_some(bytes)
 }
 
-fn read_cache(cache: &Cache, url: &str) -> Option<Vec<u8>> {
-    let meta = read_bounded(cache, "metadata", policy::MAX_URL_BYTES + 128)?;
+async fn read_cache(cache: &Cache, url: &str) -> Option<Vec<u8>> {
+    let meta = read_bounded(cache, "metadata", policy::MAX_URL_BYTES + 128).await?;
     let (format, len, hash) = policy::cache_descriptor(&meta, url)?;
     let bytes = read_bounded(
         cache,
         &alloc::format!("source.{}", policy::extension(format)?),
         len,
-    )?;
+    )
+    .await?;
     if bytes.len() != len
         || policy::digest(&bytes) != hash
         || policy::preflight(&bytes).ok()?.format != format

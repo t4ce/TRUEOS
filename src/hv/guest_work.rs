@@ -152,6 +152,18 @@ pub fn select_vm_lane_target_with_preference(
     })
 }
 
+pub fn select_quarantined_last_ap_vm_lane_target() -> Result<VmLaneTarget, VmLanePickError> {
+    let target = crate::hv::lane::pick_quarantined_last_ap_hull_lane()
+        .map_err(map_lane_pick_error)?;
+
+    Ok(VmLaneTarget {
+        slot: target.slot,
+        core_kind: target.core_kind,
+        spawner: target.spawner,
+        lease: target.lease,
+    })
+}
+
 pub fn pick_vm_lane_target(profile: VmLaneProfile) -> Option<VmLaneTarget> {
     select_vm_lane_target(profile).ok()
 }

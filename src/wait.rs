@@ -408,7 +408,6 @@ impl<T> CompletionCell<T> {
 
 
 
-    #[cfg(feature = "legacy_vm_checkpoint")]
     pub async fn join(&self) -> T {
         loop {
             let observed = self.wait.observe();

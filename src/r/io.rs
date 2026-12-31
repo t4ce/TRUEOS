@@ -115,6 +115,18 @@ pub mod kfs {
     }
 
     #[inline]
+    pub(crate) async fn read_file_async(path: &str) -> Result<Vec<u8>> {
+        let (disk, name) = path_disk(path, false)?;
+        wait_for_filesystem(crate::r::fs::request_broker::read_file_async(disk, name).await)
+    }
+
+    #[inline]
+    pub(crate) async fn read_file_len_async(path: &str) -> Result<usize> {
+        let (disk, name) = path_disk(path, false)?;
+        wait_for_filesystem(crate::r::fs::request_broker::read_file_len_async(disk, name).await)
+    }
+
+    #[inline]
     pub fn write_file_begin(path: &str, total_len: u64) -> Result<u32> {
         let (disk, name) = path_disk(path, false)?;
         wait_for_filesystem(crate::r::fs::request_broker::write_file_begin(disk, name, total_len))

@@ -62,7 +62,9 @@ use x86_64::registers::segmentation::{CS, DS, ES, FS, GS, SS, Segment};
 
 use crate::shell3::MatrixTarget;
 
-use guest_work::{VmLaneProfile, select_vm_lane_target_with_preference};
+use guest_work::{
+    VmLaneProfile, select_quarantined_last_ap_vm_lane_target, select_vm_lane_target_with_preference,
+};
 use lane::CorePreference;
 use memory::*;
 const MAIN_LOOP_MARKER: &[u8] = b"main: entering executor loop";
@@ -2392,6 +2394,14 @@ fn start_with_mode(
     } else {
         CorePreference::Any
     };
+    let quarantined_last_ap = if let Some(pending) = pending_blueprint.as_ref() {
+        crate::workers::application_policy::is_codex_archive(pending.archive.as_str())
+            || blueprint::requests_quarantined_last_ap_bytes(&pending.module_bytes)
+    } else if vm.pause_latched.load(Ordering::Acquire) {
+        vm.quarantined_last_ap.load(Ordering::Acquire)
+    } else {
+        false
+    };
     *VM_CORE_PREFERENCES[vm_id as usize].lock() = core_preference;
     if let Some(pending) = pending_blueprint {
         if let Some(slot) = BLUEPRINT_PENDING_LAUNCH_STATES.get(vm_id as usize) {
@@ -2403,7 +2413,12 @@ fn start_with_mode(
     }
 
     let profile = VmLaneProfile::vm_default();
-    let mut target = match select_vm_lane_target_with_preference(profile, core_preference) {
+    let lane_result = if quarantined_last_ap && crate::workers::codex_application_slot().is_some() {
+        select_quarantined_last_ap_vm_lane_target()
+    } else {
+        select_vm_lane_target_with_preference(profile, core_preference)
+    };
+    let mut target = match lane_result {
         Ok(target) => target,
         Err(error) => {
             clear_blueprint_pending_launch(vm_id);

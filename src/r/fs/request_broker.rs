@@ -352,16 +352,32 @@ fn validate_caller() -> core::result::Result<(), BlockingRequestError> {
 
 /// Submit owned filesystem request data to the BSP and park the dedicated AP
 /// service lane until the BSP completes it. No executor is polled recursively.
-fn submit<T>(
+enum EnqueueOutcome<T> {
+    Queued(Completion<T>),
+    Immediate(FsResult<T>),
+}
+
+fn enqueue<T>(
+    require_background_slot: bool,
     build: impl FnOnce(u64, Completion<T>) -> Request,
-) -> core::result::Result<FsResult<T>, BlockingRequestError> {
-    validate_caller()?;
+) -> core::result::Result<EnqueueOutcome<T>, BlockingRequestError> {
+    if require_background_slot {
+        validate_caller()?;
+    } else if !BROKER_ONLINE.load(Ordering::Acquire) {
+        return Err(BlockingRequestError::BrokerOffline);
+    }
 
     let id = BROKER_REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
     let completion = Arc::new(CompletionCell::new());
     let request = build(id, completion.clone());
     let owner = crate::hv::current_guest_execution_context_vm_id();
-    let actor = match owner { Some(vm) => match super::trueosfs::authorized::actor_for_vm(vm) { Ok(actor) => actor, Err(_) => return Ok(Err(FsError::PermissionDenied)) }, None => super::trueosfs::authorized::Actor::Host };
+    let actor = match owner {
+        Some(vm) => match super::trueosfs::authorized::actor_for_vm(vm) {
+            Ok(actor) => actor,
+            Err(_) => return Ok(EnqueueOutcome::Immediate(Err(FsError::PermissionDenied))),
+        },
+        None => super::trueosfs::authorized::Actor::Host,
+    };
     let (id, operation) = request.metadata();
     let queue_depth = {
         let mut requests = BROKER_REQUESTS.lock();
@@ -386,7 +402,68 @@ fn submit<T>(
 
     BROKER_WAIT.notify_one();
     crate::remote_work_wake::wake_cpu_for_remote_work(0);
-    Ok(completion.join_blocking_parked())
+    Ok(EnqueueOutcome::Queued(completion))
+}
+
+fn submit<T>(
+    build: impl FnOnce(u64, Completion<T>) -> Request,
+) -> core::result::Result<FsResult<T>, BlockingRequestError> {
+    match enqueue(true, build)? {
+        EnqueueOutcome::Immediate(result) => Ok(result),
+        EnqueueOutcome::Queued(completion) => Ok(completion.join_blocking_parked()),
+    }
+}
+
+async fn submit_async<T>(
+    build: impl FnOnce(u64, Completion<T>) -> Request,
+) -> core::result::Result<FsResult<T>, BlockingRequestError> {
+    match enqueue(false, build)? {
+        EnqueueOutcome::Immediate(result) => Ok(result),
+        EnqueueOutcome::Queued(completion) => Ok(completion.join().await),
+    }
+}
+
+pub(crate) async fn read_file_async(
+    disk: block::DeviceHandle,
+    path: String,
+) -> core::result::Result<FsResult<Vec<u8>>, BlockingRequestError> {
+    submit_async(|id, completion| Request::ReadFile {
+        id,
+        disk,
+        path,
+        completion,
+    })
+    .await
+}
+
+pub(crate) async fn read_file_len_async(
+    disk: block::DeviceHandle,
+    path: String,
+) -> core::result::Result<FsResult<usize>, BlockingRequestError> {
+    submit_async(|id, completion| Request::ReadFileLen {
+        id,
+        disk,
+        path,
+        completion,
+    })
+    .await
+}
+
+pub(crate) async fn read_file_range_async(
+    disk: block::DeviceHandle,
+    path: String,
+    offset: u64,
+    cap: usize,
+) -> core::result::Result<FsResult<Vec<u8>>, BlockingRequestError> {
+    submit_async(|id, completion| Request::ReadFileRange {
+        id,
+        disk,
+        path,
+        offset,
+        cap,
+        completion,
+    })
+    .await
 }
 
 pub fn read_file(
@@ -437,22 +514,6 @@ pub fn read_file_len(
         id,
         disk,
         path,
-        completion,
-    })
-}
-
-pub fn read_file_range(
-    disk: block::DeviceHandle,
-    path: String,
-    offset: u64,
-    cap: usize,
-) -> core::result::Result<FsResult<Vec<u8>>, BlockingRequestError> {
-    submit(|id, completion| Request::ReadFileRange {
-        id,
-        disk,
-        path,
-        offset,
-        cap,
         completion,
     })
 }

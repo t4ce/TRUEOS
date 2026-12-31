@@ -209,6 +209,23 @@ pub fn pick_carrier_lane_with_preference(
     target.ok_or(LanePickError::Busy)
 }
 
+/// Reserve the dedicated LastAP carrier for a quarantined Blueprint's Hull
+/// VMX task so both its Hull and its native/Tokio continuations share LastAP
+/// without occupying a general AP2+ P-core.
+pub fn pick_quarantined_last_ap_hull_lane() -> Result<LaneTarget, LanePickError> {
+    let slot = crate::workers::codex_application_slot()
+        .ok_or(LanePickError::MissingReservedVmLane)?;
+    let spawner = crate::workers::spawner_for_slot(slot)
+        .ok_or(LanePickError::MissingReservedVmLane)?;
+    let lease = try_lease(slot, LaneRole::VmHull).ok_or(LanePickError::Busy)?;
+    Ok(LaneTarget {
+        slot,
+        core_kind: crate::workers::core_kind_for_slot(slot),
+        spawner,
+        lease,
+    })
+}
+
 fn try_pick_from_tier(
     pool: &[LaneCandidate],
     role: LaneRole,

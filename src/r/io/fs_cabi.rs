@@ -1483,13 +1483,12 @@ fn launch_script_request(vm_id: u8, payload: &[u8]) -> i32 {
 }
 #[trueos_executor::task(pool_size = 4)]
 async fn launch_archive_task(frontend: Option<crate::shell3::tui::Frontend>, archive: String, path: Option<String>, script: Option<String>, destination: launch_request::Destination, access_account: Option<trueos_crypto::AccountId>) {
-    let result = (|| {
+    let result = async {
         let bytes = match path {
             Some(path) => {
-                let len = super::kfs::read_file_len(&path).map_err(|error| alloc::format!("apps: {error:?}"))?;
+                let len = super::kfs::read_file_len_async(&path).await.map_err(|error| alloc::format!("apps: {error:?}"))?;
                 if len > 512 * 1024 * 1024 { return Err("apps: archive too large".into()); }
-                let bytes = super::kfs::read_file(&path).map_err(|error| alloc::format!("apps: {error:?}"))?;
-                bytes
+                super::kfs::read_file_async(&path).await.map_err(|error| alloc::format!("apps: {error:?}"))?
             }
             None => crate::app_db::get(&archive)?.ok_or_else(|| alloc::format!("apps: missing {archive}"))?,
         };
@@ -1511,7 +1510,7 @@ async fn launch_archive_task(frontend: Option<crate::shell3::tui::Frontend>, arc
                 crate::hv::launcher::enqueue(request, None).map(|_| ())
             }
         }
-    })();
+    }.await;
     match result {
         Ok(()) => {},
         Err(error) => {
