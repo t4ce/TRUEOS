@@ -113,6 +113,8 @@ MODULES = (
     "src/r/fs/content_type_boundary.rs",
     "src/r/net/image_retry.rs",
     "src/r/net/download_diagnostics.rs",
+    "src/intel/gna/keyword_affine.rs",
+    "src/r/io/calculator_cabi.rs",
 )
 
 COMMON_PRELUDE = r'''
@@ -241,6 +243,14 @@ mod pci { pub mod mmio {
     pub fn map_mmio_region_exact(_: u64, _: usize) -> Result<std::ptr::NonNull<u8>, ()> { Err(()) }
 } }
 ''',
+    "src/intel/gna/keyword_affine.rs": r'''
+#[derive(Clone, Copy)]
+struct Device;
+impl Device {
+    pub async fn score(&mut self, _: &mut [u8], _: u32, _: u32, _: core::ops::Range<usize>)
+        -> Result<(), &'static str> { Ok(()) }
+}
+''',
 }
 
 CARGO_DEPENDENCIES = {
@@ -260,12 +270,24 @@ CARGO_DEPENDENCIES = {
     ),
     "src/r/net/image_retry.rs": 'httpdate="1.0.3"\n',
     "src/r/net/download_diagnostics.rs": 'serde_json="1.0"\nsha2="=0.10.9"\n',
+    "src/r/io/calculator_cabi.rs": (
+        'trueos-math={path=' + json.dumps(str(ROOT / "crates/trueos-math")) + ',features=["alloc"]}\n'
+    ),
 }
 
-OPTIONAL_MODULES = {
+DEFERRED_MODULES = {
     "src/intel/patch_cube_tests.rs": (
         "depends on runtime-registered cube-patch/maxpix app shader packages; "
         "this is package integration coverage rather than a pure source unit"
+    ),
+    "src/intel/maxpix_tests.rs": (
+        "part of the shader module's runtime app-package pipeline tests"
+    ),
+    "src/intel/gpgpu/operations/helio_retained_transform.rs": (
+        "include! fragment in the gpgpu namespace; package integration rather than a standalone pure module"
+    ),
+    "src/intel/gpgpu/rcs/helio_retained_transform.rs": (
+        "include! fragment in the gpgpu namespace; package integration rather than a standalone pure module"
     ),
     "src/intel/voxy_headless_tests.rs": (
         "requires the optional ../veloren-voxygen capture checkout; enabled "
@@ -684,7 +706,7 @@ def main() -> int:
     selected = tuple(args.module) if args.module else MODULES
     if args.list:
         print("\n".join(selected))
-        for module, reason in OPTIONAL_MODULES.items():
+        for module, reason in DEFERRED_MODULES.items():
             print(f"skip {module}: {reason}")
         return 0
     if len(set(MODULES)) != len(MODULES):
@@ -718,7 +740,7 @@ def main() -> int:
         return 1
     print(
         f"\n{completed} modules, {passed} source unit tests passed; "
-        f"{len(OPTIONAL_MODULES)} optional sibling module(s) skipped"
+        f"{len(DEFERRED_MODULES)} non-pure/optional module(s) deferred"
     )
     return 0
 
