@@ -1363,10 +1363,28 @@ impl Shell3 {
         true
     }
 
-    /// Outside VMX, Enter is reserved for operator submission.
+    /// Outside VMX, Enter submits operators and `man <command>` lookups.
     fn submit_operator_prompt(&mut self) -> bool {
         let mut input = self.prompt.text.clone();
-        if !self.parse_operator(&input) {
+        let handled = if input == "man" || input.starts_with("man ") {
+            let target = input.strip_prefix("man").unwrap_or("").trim();
+            let lines = if target.is_empty() {
+                names::man_lines("man")
+            } else {
+                names::man_lines(target)
+            };
+            for line in lines {
+                MatrixSlots::echo(
+                    self.active_matrix_slot.as_deref(),
+                    self.active_matrix_lifetime,
+                    line,
+                );
+            }
+            true
+        } else {
+            self.parse_operator(&input)
+        };
+        if !handled {
             input.zeroize();
             return false;
         }
@@ -1411,6 +1429,7 @@ impl Shell3 {
                 return;
             }
             if !self.prompt.text.starts_with(OPERATOR)
+                && !self.prompt.text.starts_with("man ")
                 && !self.any_name_matching(|name| name.starts_with(&self.prompt.text))
             {
                 return;
@@ -1701,11 +1720,20 @@ impl Shell3 {
         self.latched_navigation = None;
         tui::hold_navigation(self.tui_frontend, true);
         service::notify_work();
-        let can_launch = self.mode == Mode::CMD && self.active_vmx_app().is_none();
+        let in_vmx = self.active_vmx_app().is_some();
+        let can_launch = !in_vmx;
         let is_app = can_launch
             && (text == "AppDB" || self.appdb_names.iter().any(|name| name == &text));
         let is_alias = self.aka_names.iter().any(|name| name == &text);
-        if self.mode == Mode::ADM && text == "log" {
+        if text == "help" {
+            for line in names::help_lines(false) {
+                MatrixSlots::echo(
+                    self.active_matrix_slot.as_deref(),
+                    self.active_matrix_lifetime,
+                    line,
+                );
+            }
+        } else if !in_vmx && text == "log" {
             match system_log::start(self.tui_frontend()) {
                 Ok(()) => {
                     self.enter_native_terminal(&text);
@@ -1716,7 +1744,7 @@ impl Shell3 {
                     error,
                 ),
             }
-        } else if text == "env" && (self.mode == Mode::ADM || self.active_vmx_app().is_some()) {
+        } else if text == "env" {
             for line in service::environment_lines(
                 self.active_matrix_slot.as_deref(),
                 self.active_matrix_lifetime,
@@ -1727,7 +1755,7 @@ impl Shell3 {
                     line,
                 );
             }
-        } else if self.mode == Mode::ADM
+        } else if !in_vmx
             && matches!(
                 text.as_str(),
                 "cry" | "disc" | "ram" | "smp" | "net" | "gpu" | "vcpy" | "tlb" | "cpu" | "font" | "link" | "keys"
@@ -1769,7 +1797,7 @@ impl Shell3 {
                     error,
                 ),
             }
-        } else if self.mode == Mode::ADM && text == "sh3" {
+        } else if !in_vmx && text == "sh3" {
             let request = match tui::guest_frontend_account(self.tui_frontend()) {
                 Some(access_account) => service::request_shell3_with_startup(Some(
                     startup::Startup::GuestShell { access_account },
@@ -1788,7 +1816,7 @@ impl Shell3 {
                     message,
                 );
             }
-        } else if self.mode == Mode::HV && text == "status" {
+        } else if !in_vmx && text == "status" {
             for line in service::hv_status_lines() {
                 MatrixSlots::echo(
                     self.active_matrix_slot.as_deref(),
@@ -1796,7 +1824,7 @@ impl Shell3 {
                     line,
                 );
             }
-        } else if self.mode == Mode::HV && matches!(text.as_str(), "peer" | "probe") {
+        } else if !in_vmx && matches!(text.as_str(), "peer" | "probe") {
             let lines = if text == "peer" {
                 service::peer_lines()
             } else {
@@ -1809,10 +1837,7 @@ impl Shell3 {
                     line,
                 );
             }
-        } else if self.mode == Mode::HV
-            && self.active_vmx_app().is_none()
-            && lifecycle::recognizes(&text)
-        {
+        } else if !in_vmx && lifecycle::recognizes(&text) {
             match lifecycle::start(&text, self.tui_frontend()) {
                 Ok(()) => {
                     self.enter_native_terminal(&text);
@@ -1831,7 +1856,7 @@ impl Shell3 {
                     error,
                 );
             }
-        } else if self.mode == Mode::ADM && text == "cam" {
+        } else if !in_vmx && text == "cam" {
             if let Err(error) = self.open_camera_preview(origin) {
                 MatrixSlots::echo(
                     self.active_matrix_slot.as_deref(),
@@ -1839,11 +1864,11 @@ impl Shell3 {
                     error.into(),
                 );
             }
-        } else if self.mode == Mode::ADM && text == "ui5" {
+        } else if !in_vmx && text == "ui5" {
             // O1UI5 belongs to a Blueprint realm. Shell3 performs only the
             // normal owner-scoped AppDB launch and never paints its UI.
             self.launch_named_app("o1ui5-demo", false);
-        } else if self.mode == Mode::ADM && text == wake::SLOT {
+        } else if !in_vmx && text == wake::SLOT {
             match wake::start(self.tui_frontend()) {
                 Ok(()) => self.enter_native_terminal(&text),
                 Err(error) => MatrixSlots::echo(
@@ -1852,7 +1877,7 @@ impl Shell3 {
                     error,
                 ),
             }
-        } else if self.mode == Mode::ADM && capture::recognizes(&text) {
+        } else if !in_vmx && capture::recognizes(&text) {
             match capture::start(&text, self.tui_frontend()) {
                 Ok(()) => {
                     self.enter_native_terminal(&text);
@@ -2350,7 +2375,8 @@ impl Shell3 {
         self.any_name_matching(|candidate| candidate == name)
     }
 
-    /// Exact recognition and prefix viability consult the same live registry.
+    /// Exact recognition and prefix viability consult the canonical registry.
+    /// Tabs are presentation groups only; outside VMX all global commands match.
     fn any_name_matching(&self, matches: impl Fn(&str) -> bool) -> bool {
         // Aka remains visible and available independently of Tab/VM context.
         if matches("Aka") || self.aka_names.iter().any(|alias| matches(alias)) {
@@ -2369,30 +2395,19 @@ impl Shell3 {
                 .iter()
                 .any(|entry| matches(entry.name));
         }
-        match self.mode {
-            Mode::HV => HV_GROUPS
-                .iter()
-                .any(|group| group.names.iter().any(|entry| matches(entry.name))),
-            Mode::CMD => {
-                CMD_GROUPS
-                    .iter()
-                    .any(|group| {
-                        matches(group.name)
-                            || group.names.iter().any(|entry| matches(entry.name))
-                    })
-                    || self.appdb_names.iter().any(|entry| matches(entry))
-            }
-            Mode::ADM => ADM_GROUPS
-                .iter()
-                .any(|group| group.names.iter().any(|entry| matches(entry.name))),
-        }
+        // `man` takes an argument on Enter, so do not auto-latch it mid-typing.
+        names::global_entries()
+            .filter(|entry| entry.name != "man")
+            .any(|entry| matches(entry.name))
+            || CMD_GROUPS.iter().any(|group| matches(group.name))
+            || self.appdb_names.iter().any(|entry| matches(entry))
     }
 }
 
 /// The mode legend and exact-name recognizer use the same three registries.
 fn mode_title_meta(mode: Mode, _aka_names: &[String], appdb_names: &[String]) -> Vec<MetaFmtStr> {
     let mut runs = Vec::new();
-    let mut append_group = |group: &names::NameGroup, dynamic: Option<&[String]>| {
+    let mut append_group = |group: &names::CommandGroup, dynamic: Option<&[String]>| {
         if !runs.is_empty() {
             runs.push(MetaFmtStr::new(" "));
         }

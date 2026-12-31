@@ -73,8 +73,17 @@ class TrueosDocTests(unittest.TestCase):
             source = repo / 'src/shell3/names.rs'
             source.parent.mkdir()
             source.write_text('''
-const HV_GROUP_1: [NameEntry; 1] = [
-    NameEntry { name: "fixtureprobe", color: RgbaColor::White },
+const HV_GROUP_1: [CommandEntry; 1] = [
+    CommandEntry {
+        name: "fixtureprobe",
+        color: RgbaColor::White,
+        group: "HV",
+        summary: "Fixture probe command.",
+        keywords: "fixture probe",
+        usage: "fixtureprobe",
+        interactive: false,
+        agent_safe: true,
+    },
 ];
 ''')
             data = run('command', 'fixtureprobe', repo=repo)

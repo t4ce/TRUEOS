@@ -252,6 +252,15 @@ mod shell3 {
             }
         }
     }
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum RgbaColor {
+        White,
+        Pink,
+        Green,
+    }
+    pub(crate) const OPERATOR: char = '§';
+    #[path = "@TRUEOS_ROOT@/src/shell3/names.rs"]
+    pub(crate) mod names;
     #[path = "@TRUEOS_ROOT@/src/shell3/captured.rs"]
     pub(crate) mod captured;
     #[path = "@TRUEOS_ROOT@/src/shell3/sessions.rs"]

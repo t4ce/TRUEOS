@@ -539,17 +539,33 @@ def command_registry(root: Path) -> list[dict[str, Any]]:
     source = (root / "src/shell3/names.rs").read_text(encoding="utf-8")
     entries: list[dict[str, Any]] = []
     groups = re.findall(
-        r"\bconst\s+(HV_GROUP_\d+|ADM_NAMES|CAPTURE_NAMES|VME_GROUP)\b[^=]*=\s*(.*?);",
+        r"\bconst\s+(DOC_NAMES|HV_GROUP_\d+|ADM_NAMES|CAPTURE_NAMES|VME_GROUP|AGENT_EXTRA_NAMES)\b[^=]*=\s*(.*?);",
         source, re.S,
     )
     for group, body in groups:
-        mode = "hv" if group.startswith("HV_") else "vme" if group == "VME_GROUP" else "adm"
-        for name in re.findall(r'NameEntry\s*\{\s*name:\s*"([^"]+)"', body):
+        mode = (
+            "help" if group == "DOC_NAMES"
+            else "hv" if group.startswith("HV_")
+            else "vme" if group == "VME_GROUP"
+            else "adm"
+        )
+        for match in re.finditer(r'CommandEntry\s*\{(.*?)\}', body, re.S):
+            fields = match.group(1)
+            name_m = re.search(r'name:\s*"([^"]+)"', fields)
+            if not name_m:
+                continue
+            name = name_m.group(1)
+            summary_m = re.search(r'summary:\s*"([^"]+)"', fields)
+            keywords_m = re.search(r'keywords:\s*"([^"]+)"', fields)
             entry: dict[str, Any] = {
                 "name": name, "mode": mode, "invocation": name,
                 "input": "Exact-name recognition; no appended arguments. VME controls apply to the selected slot.",
                 "source": f"src/shell3/names.rs::{group}",
             }
+            if summary_m:
+                entry["summary"] = summary_m.group(1)
+            if keywords_m:
+                entry["keywords"] = keywords_m.group(1)
             entry.update(COMMAND_DETAILS.get(name, {}))
             entries.append(entry)
     if not entries:

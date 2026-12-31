@@ -208,12 +208,10 @@ impl Captured {
         self.write_line(
             "TRUEOS native captured commands (UTF-8 lines; no terminal or Unix shell syntax)",
         );
-        self.write_line("help | env | status | ram | smp | net | gpu | services | exit");
-        self.write_line("Explicit namespaces: adm help/env/ram/smp/net/gpu/services; hv help/status/peer/probe; cmd help");
-        self.write_line(
-            "Commands finish after their output is collected. stdin EOF finishes the session.",
-        );
-        self.write_line("Interactive helpers and cmd <app> require an explicit terminal session.");
+        self.write_lines(super::names::help_lines(true));
+        self.write_line("Session control: exit");
+        self.write_line("Use `man <command>` for usage and mode details.");
+        self.write_line("Commands tagged `agent` run directly here; `tui` commands require a terminal session or Hypervisor MCP.");
         self.write_line("AppDB (installed; discovery only):");
         for name in super::service::read_appdb_names() {
             self.write_line(&format!("  {name}"));
@@ -222,6 +220,10 @@ impl Captured {
         for name in crate::r::restart::startup_alias_names() {
             self.write_line(&format!("  {name}"));
         }
+    }
+
+    fn man(&mut self, name: &str) {
+        self.write_lines(super::names::man_lines(name));
     }
 
     fn terminal_required(&mut self, name: &str) -> i32 {
@@ -233,6 +235,8 @@ impl Captured {
         let words: Vec<_> = line.split_whitespace().collect();
         match words.as_slice() {
             ["help"] | ["adm", "help"] | ["hv", "help"] | ["cmd"] | ["cmd", "help"] => self.help(),
+            ["man"] => self.man("man"),
+            ["man", name] => self.man(name),
             ["env"] | ["adm", "env"] => {
                 let Some(text) = crate::hv::blueprint_process_env_text(self.vm) else {
                     self.write_line("error: caller VM environment is unavailable");
@@ -243,8 +247,8 @@ impl Captured {
                 }
             }
             ["status"] | ["hv", "status"] => self.write_lines(super::service::hv_status_lines()),
-            ["hv", "peer"] => self.write_lines(super::service::peer_lines()),
-            ["hv", "probe"] => self.write_lines(super::service::probe_lines()),
+            ["peer"] | ["hv", "peer"] => self.write_lines(super::service::peer_lines()),
+            ["probe"] | ["hv", "probe"] => self.write_lines(super::service::probe_lines()),
             ["ram"] | ["adm", "ram"] => {
                 self.write_lines(super::ram::memory_modules_snapshot(SNAPSHOT_WIDTH));
                 self.write_lines(super::ram::usage_snapshot(SNAPSHOT_WIDTH));
@@ -269,28 +273,8 @@ impl Captured {
                 self.exit = Some(self.result);
             }
             ["cmd", name] => return self.terminal_required(name),
-            ["link"] => return self.terminal_required("link"),
-            ["keys"] => return self.terminal_required("keys"),
-            ["adm", name]
-                if matches!(
-                    *name,
-                    "cry"
-                        | "disc"
-                        | "tlb"
-                        | "cpu"
-                        | "vcpy"
-                        | "font"
-                        | "keys"
-                        | "link"
-                        | "log"
-                        | "sh3"
-                        | "pic"
-                        | "vid"
-                        | "aud"
-                        | "vaud"
-                        | "mic"
-                        | "wake"
-                ) =>
+            [name] | ["adm", name] | ["hv", name]
+                if super::names::find_global(name).is_some_and(|entry| !entry.agent_safe) =>
             {
                 return self.terminal_required(name);
             }
