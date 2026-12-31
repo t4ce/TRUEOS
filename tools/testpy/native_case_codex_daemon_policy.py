@@ -8,7 +8,7 @@ anything. The target-selection body preserves explicit WebSocket endpoints.
 from pathlib import Path
 import argparse,json,re,subprocess,tempfile
 from test_native_mio import ROOT,TOOLCHAIN,environment,info,manifest
-from test_sdk_metadata_v2 import item
+from source_slice import item
 CODEX=ROOT.parent/'codex/codex-rs'
 HARNESS=r'''
 #![allow(dead_code,unused_imports)]

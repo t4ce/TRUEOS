@@ -101,6 +101,18 @@ MODULES = (
     "src/net/iwl_ax201_scan.rs",
     "src/r/services/hull_font_service.rs",
     "src/spirit/gpu_logger.rs",
+    # Composite entries include their sibling #[path] fixtures in the same
+    # compile: print2d also runs pwg_raster, and patch_cube also runs maxpix.
+    "src/r/print2d_tests.rs",
+    "src/power/hfi.rs",
+    "src/intel/opencl/value.rs",
+    "src/r/services/mcp_http.rs",
+    "src/r/services/hyperv_mcp_http.rs",
+    "src/ui4/chroma_animation.rs",
+    "src/shell3/system/link_model.rs",
+    "src/r/fs/content_type_boundary.rs",
+    "src/r/net/image_retry.rs",
+    "src/r/net/download_diagnostics.rs",
 )
 
 COMMON_PRELUDE = r'''
@@ -231,7 +243,306 @@ mod pci { pub mod mmio {
 ''',
 }
 
-CARGO_MODULES = {"src/r/services/hull_font_service.rs"}
+CARGO_DEPENDENCIES = {
+    "src/r/services/hull_font_service.rs": (
+        'microfont={path=' + json.dumps(str(ROOT / "vendor/microfont"))
+        + ',default-features=false,features=["raster"]}\nlibm="0.2"\n'
+    ),
+    "src/r/services/mcp_http.rs": 'serde_json="1.0"\n',
+    "src/r/services/hyperv_mcp_http.rs": 'serde_json="1.0"\n',
+    "src/ui4/chroma_animation.rs": 'libm="0.2"\n',
+    "src/shell3/system/link_model.rs": (
+        'heapless="0.9.3"\nspin="0.10"\n'
+        + 'trueos-terminal={path=' + json.dumps(str(ROOT / "crates/trueos-terminal")) + '}\n'
+    ),
+    "src/r/fs/content_type_boundary.rs": (
+        'infer={path=' + json.dumps(str(ROOT.parent / "TRUEOS-V/vendor/infer")) + '}\n'
+    ),
+    "src/r/net/image_retry.rs": 'httpdate="1.0.3"\n',
+    "src/r/net/download_diagnostics.rs": 'serde_json="1.0"\nsha2="=0.10.9"\n',
+}
+
+OPTIONAL_MODULES = {
+    "src/intel/patch_cube_tests.rs": (
+        "depends on runtime-registered cube-patch/maxpix app shader packages; "
+        "this is package integration coverage rather than a pure source unit"
+    ),
+    "src/intel/voxy_headless_tests.rs": (
+        "requires the optional ../veloren-voxygen capture checkout; enabled "
+        "with the optional-sibling-shader-tests Cargo feature"
+    ),
+}
+
+
+def composite_harness(relative: str) -> str | None:
+    """Build the few harnesses whose tests live in a sibling module tree."""
+    if relative == "src/r/print2d_tests.rs":
+        pwg = json.dumps(str((ROOT / "src/r/net/pwg_raster.rs").resolve()))
+        print2d = json.dumps(str((ROOT / "src/r/print2d.rs").resolve()))
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+extern crate self as spin;
+extern crate self as trueos_time;
+__COMMON__
+pub struct Mutex<T>(std::sync::Mutex<T>);
+impl<T> Mutex<T> {
+    pub const fn new(value: T) -> Self { Self(std::sync::Mutex::new(value)) }
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, T> { self.0.lock().unwrap() }
+}
+pub struct Instant(std::time::Instant);
+impl Instant {
+    pub fn now() -> Self { Self(std::time::Instant::now()) }
+    pub fn as_millis(&self) -> u64 { self.0.elapsed().as_millis() as u64 }
+}
+mod log_os { pub fn print2d_job_state(_: u32, _: &'static str, _: &'static str) {} }
+mod r {
+    pub mod net {
+        #[path=@PWG@]
+        pub mod pwg_raster;
+    }
+    #[path=@PRINT@]
+    pub mod print2d;
+}
+''').replace("__COMMON__", COMMON_PRELUDE).replace("@PWG@", pwg).replace("@PRINT@", print2d)
+
+    if relative == "src/intel/opencl/value.rs":
+        artifact = json.dumps(str((ROOT / "src/intel/opencl/artifact.rs").resolve()))
+        value = json.dumps(str((ROOT / "src/intel/opencl/value.rs").resolve()))
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+mod intel {
+    pub mod gpgpu {
+        #[derive(Copy, Clone, Debug)]
+        pub(crate) struct GpgpuKernelArtifact {
+            pub(crate) name: &'static str,
+            pub(crate) target: &'static str,
+            pub(crate) bin: &'static [u8],
+            pub(crate) spv: &'static [u8],
+            pub(crate) bin_sha256: [u8; 32],
+        }
+    }
+    pub mod opencl { pub(crate) use crate::artifact; }
+}
+#[path=@ARTIFACT@]
+pub(crate) mod artifact;
+#[path=@VALUE@]
+mod subject;
+''').replace("@ARTIFACT@", artifact).replace("@VALUE@", value)
+    if relative == "src/r/services/mcp_http.rs":
+        protocol = json.dumps(str((ROOT / "src/r/services/mcp_http.rs").resolve()))
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+extern crate self as trueos_time;
+extern crate self as v;
+__COMMON__
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Duration(u64);
+impl Duration { pub const fn from_millis(ms: u64) -> Self { Self(ms) } }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Instant(u64);
+impl Instant {
+    pub fn now() -> Self { Self(std::time::Instant::now().elapsed().as_millis() as u64) }
+}
+impl core::ops::Add<Duration> for Instant {
+    type Output = Self;
+    fn add(self, duration: Duration) -> Self { Self(self.0.saturating_add(duration.0)) }
+}
+pub struct Timer;
+impl Timer { pub async fn after(_: Duration) {} }
+pub mod vnet {
+    #[derive(Clone, Copy, PartialEq, Eq)] pub struct NetHandle(pub u32);
+    #[derive(Clone, Copy, PartialEq, Eq)] pub enum SocketKind { Tcp }
+    pub enum Command { OpenTcpListen { port: u16 }, Close { handle: NetHandle } }
+    pub enum Event {
+        Opened { handle: NetHandle, kind: SocketKind },
+        TcpEstablished { handle: NetHandle },
+        TcpData { handle: NetHandle, data: Vec<u8> },
+        Closed { handle: NetHandle },
+        Error { msg: &'static str },
+    }
+}
+mod r { pub mod net {
+    pub struct VNet;
+    impl VNet {
+        pub fn open_polled_usable() -> Option<Self> { None }
+        pub fn submit(&self, _: crate::vnet::Command) -> Result<(), ()> { Ok(()) }
+        pub fn pop_event(&self) -> Option<crate::vnet::Event> { None }
+        pub fn send_tcp_all(&self, _: crate::vnet::NetHandle, _: &[u8]) -> Result<(), ()> { Ok(()) }
+    }
+} }
+#[path=@PROTOCOL@]
+mod subject;
+''').replace("__COMMON__", COMMON_PRELUDE).replace("@PROTOCOL@", protocol)
+    if relative == "src/r/services/hyperv_mcp_http.rs":
+        protocol = json.dumps(str((ROOT / "src/r/services/hyperv_mcp_http.rs").resolve()))
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+extern crate self as trueos_time;
+extern crate self as v;
+__COMMON__
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Duration(u64);
+impl Duration { pub const fn from_millis(ms: u64) -> Self { Self(ms) } }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Instant(u64);
+impl Instant {
+    pub fn now() -> Self { Self(std::time::Instant::now().elapsed().as_millis() as u64) }
+}
+impl core::ops::Add<Duration> for Instant {
+    type Output = Self;
+    fn add(self, duration: Duration) -> Self { Self(self.0.saturating_add(duration.0)) }
+}
+pub struct Timer;
+impl Timer { pub async fn after(_: Duration) {} }
+pub mod vnet {
+    #[derive(Clone, Copy, PartialEq, Eq)] pub struct NetHandle(pub u32);
+    #[derive(Clone, Copy, PartialEq, Eq)] pub enum SocketKind { Tcp }
+    pub enum Command { OpenTcpListen { port: u16 }, Close { handle: NetHandle } }
+    pub enum Event {
+        Opened { handle: NetHandle, kind: SocketKind },
+        TcpEstablished { handle: NetHandle },
+        TcpData { handle: NetHandle, data: Vec<u8> },
+        Closed { handle: NetHandle },
+        Error { msg: &'static str },
+    }
+}
+mod allports { pub mod services { pub const HYPERV_MCP_TCP_PORT: u16 = 42_129; } }
+mod shell3 { pub mod service {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum AppLaunchSource { AppDb, AppStoreRequested, AppStoreDownloaded }
+} }
+mod r {
+    pub mod net {
+        pub struct VNet;
+        impl VNet {
+            pub fn open_polled_usable() -> Option<Self> { None }
+            pub fn submit(&self, _: crate::vnet::Command) -> Result<(), ()> { Ok(()) }
+            pub fn pop_event(&self) -> Option<crate::vnet::Event> { None }
+            pub fn send_tcp_all(&self, _: crate::vnet::NetHandle, _: &[u8]) -> Result<(), ()> { Ok(()) }
+        }
+    }
+    pub mod services { pub mod hyperv_mcp_service {
+        use alloc::string::String;
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct AppHandle(pub u64);
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum DockCorner {
+            TopLeft, TopRight, BottomLeft, BottomRight,
+        }
+        pub struct StartAppRequest {
+            pub app_id: String,
+            pub dock_corner: Option<DockCorner>,
+            pub target_window: Option<u32>,
+        }
+        pub enum HyperVMcpError { NotFound, NotWired, InvalidHandle, Busy }
+        #[derive(Clone, Copy, PartialEq, Eq)] pub enum AppKind { Buildin, Blueprint }
+        pub struct AppEntry {
+            pub id: String,
+            pub kind: AppKind,
+            pub installed: bool,
+            pub online: bool,
+        }
+        pub struct ProbeStatus {
+            pub healthy: bool,
+            pub running_apps: usize,
+            pub refresh_seq: u64,
+            pub online_catalog_apps: usize,
+            pub online_catalog_revision: u64,
+        }
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum StartAppPhase { Queued, Started, Exited, Failed }
+        pub struct StartAppStatus {
+            pub handle: AppHandle,
+            pub app_id: String,
+            pub phase: StartAppPhase,
+            pub source: Option<crate::shell3::service::AppLaunchSource>,
+            pub slot: String,
+            pub vm: Option<u8>,
+            pub error: Option<String>,
+            pub exit_reason: Option<String>,
+        }
+        pub fn start_app_detailed(_: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
+            Ok(AppHandle(1))
+        }
+        pub async fn wait_for_start_app(handle: AppHandle) -> Option<StartAppStatus> {
+            Some(StartAppStatus {
+                handle, app_id: String::new(), phase: StartAppPhase::Started,
+                source: None, slot: String::new(), vm: None, error: None, exit_reason: None,
+            })
+        }
+        pub fn probe() -> ProbeStatus {
+            ProbeStatus { healthy: true, running_apps: 0, refresh_seq: 0,
+                online_catalog_apps: 0, online_catalog_revision: 0 }
+        }
+        pub fn refresh_apps() -> u64 { 1 }
+        pub fn list_apps() -> alloc::vec::Vec<AppEntry> { alloc::vec::Vec::new() }
+        pub fn status() -> alloc::vec::Vec<StartAppStatus> { alloc::vec::Vec::new() }
+        pub fn start_app(_: StartAppRequest) -> Result<AppHandle, HyperVMcpError> { Ok(AppHandle(1)) }
+        pub fn stop_app(_: AppHandle) -> Result<(), HyperVMcpError> { Ok(()) }
+        pub fn pause_app(_: AppHandle) -> Result<(), HyperVMcpError> { Ok(()) }
+        pub fn resume_app(_: AppHandle) -> Result<(), HyperVMcpError> { Ok(()) }
+        pub fn kill_app(_: AppHandle) -> Result<(), HyperVMcpError> { Ok(()) }
+    } }
+}
+#[path=@PROTOCOL@]
+mod subject;
+''').replace("__COMMON__", COMMON_PRELUDE).replace("@PROTOCOL@", protocol)
+    if relative == "src/ui4/chroma_animation.rs":
+        base = ROOT / "src/ui4"
+        paths = {
+            name: json.dumps(str((base / name).resolve()))
+            for name in (
+                "chroma_grade.rs",
+                "chroma_motion.rs",
+                "chroma_pipes.rs",
+                "chroma_animation.rs",
+            )
+        }
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+mod ui4 {
+    pub mod chroma_color {
+        #[path=@GRADE@]
+        mod grade;
+        pub(crate) use grade::{LUT_EDGE, LUT_ENTRIES, Settings, identity_code, node_index};
+    }
+    #[path=@MOTION@]
+    pub mod chroma_motion;
+    #[path=@PIPES@]
+    pub mod chroma_pipes;
+    #[path=@ANIMATION@]
+    pub mod chroma_animation;
+}
+''').replace("@GRADE@", paths["chroma_grade.rs"]).replace("@MOTION@", paths["chroma_motion.rs"]).replace("@PIPES@", paths["chroma_pipes.rs"]).replace("@ANIMATION@", paths["chroma_animation.rs"])
+    if relative == "src/shell3/system/link_model.rs":
+        hut = json.dumps(str((ROOT / "src/usb3/hid/hut.rs").resolve()))
+        link = json.dumps(str((ROOT / "src/shell3/system/link_model.rs").resolve()))
+        return (r'''#![allow(dead_code, unused_imports, unfulfilled_lint_expectations)]
+extern crate alloc;
+extern crate self as v;
+pub mod vinput {
+pub const INPUT_COMBO_FLAG_AUTO_ASSIGNED: u8 = 1 << 0;
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub enum InputComboSourceKind {
+    #[default] Unknown = 0, Human = 1, Ai = 2, Remote = 3,
+}
+impl InputComboSourceKind {
+    pub const fn from_code(value: u8) -> Self {
+        match value { 1 => Self::Human, 2 => Self::Ai, 3 => Self::Remote, _ => Self::Unknown }
+    }
+}
+pub enum InputComboColor {}
+impl InputComboColor { pub const COUNT: u8 = 16; }
+}
+mod usb3 { pub mod hid {
+    #[path=@HUT@]
+    pub mod hut;
+} }
+mod shell3 { pub mod system {
+    #[path=@LINK@]
+    pub mod link_model;
+} }
+''').replace("@HUT@", hut).replace("@LINK@", link)
+    return None
 
 
 def toolchain() -> str:
@@ -246,6 +557,9 @@ def toolchain() -> str:
 
 
 def harness(relative: str, source: Path) -> str:
+    composite = composite_harness(relative)
+    if composite is not None:
+        return composite
     shim = SHIMS.get(relative, "").replace("@ROOT@", ROOT.as_posix())
     if relative == "src/intel/render/picasso_vue_compare.rs":
         pipeline = "src/intel/render/pipeline.rs"
@@ -277,9 +591,6 @@ def run_module(relative: str, work_root: Path, channel: str) -> tuple[str, int, 
     source = (ROOT / relative).resolve()
     if not source.is_file():
         return relative, 0, "source file is missing"
-    if "#[test]" not in source.read_text():
-        return relative, 0, "no #[test] functions remain in the source"
-
     module_dir = work_root / relative.replace("/", "_")
     module_dir.mkdir()
     harness_path = module_dir / "harness.rs"
@@ -292,19 +603,22 @@ def run_module(relative: str, work_root: Path, channel: str) -> tuple[str, int, 
         included_source = module_dir / "source.rs"
         included_source.write_text(re.sub(r"(?m)^//!", "//", source.read_text()))
     harness_path.write_text(harness(relative, included_source))
-    if relative in CARGO_MODULES:
+    if relative in CARGO_DEPENDENCIES:
         (module_dir / "Cargo.toml").write_text(
             '[package]\nname="trueos-source-unit"\nversion="0.0.0"\nedition="2024"\n'
             '[workspace]\n[lib]\npath="harness.rs"\n[dependencies]\n'
-            f'microfont={{path={json.dumps(str(ROOT / "vendor/microfont"))},default-features=false,features=["raster"]}}\n'
-            'libm="0.2"\n'
+            + CARGO_DEPENDENCIES[relative]
         )
         executed = subprocess.run(
             ["cargo", "+" + channel, "test", "--offline", "--quiet",
              "--manifest-path", str(module_dir / "Cargo.toml"),
-             "--target", "x86_64-unknown-linux-gnu", "--", "--test-threads=1"],
+             "--lib", "--target", "x86_64-unknown-linux-gnu", "--", "--test-threads=1"],
             cwd=module_dir, capture_output=True, text=True,
-            env={**os.environ, "CARGO_TARGET_DIR": str(ROOT / "tgt/host-src-unit-tests")},
+            env={
+                **os.environ,
+                "CARGO_TARGET_DIR": str(ROOT / "tgt/host-src-unit-tests"),
+                "RUSTFLAGS": "--cfg trueos_host_source_tests",
+            },
         )
         if executed.returncode:
             return relative, 0, (executed.stdout + executed.stderr).strip()
@@ -336,6 +650,8 @@ def run_module(relative: str, work_root: Path, channel: str) -> tuple[str, int, 
     if listing.returncode:
         return relative, 0, listing.stderr.strip()
     discovered = sum(line.endswith(": test") for line in listing.stdout.splitlines())
+    if discovered == 0:
+        return relative, 0, "no #[test] functions were discovered"
     executed = subprocess.run(
         [str(binary)],
         cwd=ROOT,
@@ -368,6 +684,8 @@ def main() -> int:
     selected = tuple(args.module) if args.module else MODULES
     if args.list:
         print("\n".join(selected))
+        for module, reason in OPTIONAL_MODULES.items():
+            print(f"skip {module}: {reason}")
         return 0
     if len(set(MODULES)) != len(MODULES):
         raise RuntimeError("duplicate module in MODULES")
@@ -398,7 +716,10 @@ def main() -> int:
         for module, error in sorted(failures):
             print(f"\n--- {module} ---\n{error}")
         return 1
-    print(f"\n{completed} modules, {passed} source unit tests passed")
+    print(
+        f"\n{completed} modules, {passed} source unit tests passed; "
+        f"{len(OPTIONAL_MODULES)} optional sibling module(s) skipped"
+    )
     return 0
 
 

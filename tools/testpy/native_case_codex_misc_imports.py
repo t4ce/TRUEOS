@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 from test_native_mio import ROOT, TOOLCHAIN, environment, info
 from native_case_rama_tcp import STAGE_DRIVER
-from test_sdk_metadata_v2 import item
+from source_slice import item
 
 CODEX = ROOT.parent / 'codex/codex-rs'
 SDK = ROOT.parent / 'TRUEOS-Blueprints'

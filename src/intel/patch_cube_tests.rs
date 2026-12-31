@@ -10,7 +10,7 @@ fn upload_reserves_descriptor_page_after_native_code() {
     assert!(super::patch_cube_upload_layout(after, 32 * 1024).is_err());
     // Contract 11 exactly fills the current eleven-page resident state slot.
     let ([hs, ds], end) = super::patch_cube_upload_layout(after, 44 * 1024).unwrap();
-    assert!(hs >= after && ds >= hs + TESS_CONTROL.len() * 4);
+    assert!(hs >= after && ds >= hs + tess_control().len() * 4);
     assert_eq!((hs | ds) & 63, 0);
     let required = ((end + 4095) & !4095) + 4096;
     assert!(required <= 44 * 1024);
@@ -69,13 +69,14 @@ fn urb_entries_do_not_overlap() {
 
 #[test]
 fn pipeline_owns_matching_code_and_metadata() {
-    assert!(matches(&PIPELINE));
+    let pipeline = pipeline();
+    assert!(matches(pipeline));
     assert!(!matches(super::triangle_pipeline()));
-    assert_eq!(PIPELINE.vs.meta.kernel.code_size_bytes as usize, VERTEX.len() * 4);
-    assert_eq!(PIPELINE.ps.meta.kernel.code_size_bytes as usize, FRAGMENT.len() * 4);
-    assert_eq!(PIPELINE.vs.meta.kernel.binding_table_entry_count, 4);
-    assert_eq!(PIPELINE.vs.meta.urb_entry_output_length, 1); // three VS VUE slots fit 64 bytes
+    assert_eq!(pipeline.vs.meta.kernel.code_size_bytes as usize, vertex().len() * 4);
+    assert_eq!(pipeline.ps.meta.kernel.code_size_bytes as usize, fragment().len() * 4);
+    assert_eq!(pipeline.vs.meta.kernel.binding_table_entry_count, 4);
+    assert_eq!(pipeline.vs.meta.urb_entry_output_length, 1); // three VS VUE slots fit 64 bytes
     assert_eq!(CONTRACT_VERSION, 11);
-    assert_eq!(PIPELINE.ps.meta.num_varying_inputs, 4);
-    assert!(TESS_CONTROL.len() > 0 && TESS_EVAL.len() > 0);
+    assert_eq!(pipeline.ps.meta.num_varying_inputs, 4);
+    assert!(tess_control().len() > 0 && tess_eval().len() > 0);
 }

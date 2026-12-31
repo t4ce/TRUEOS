@@ -146,26 +146,29 @@ mod tests {
 
     #[test]
     fn catalog_membership_does_not_grant_a_socket() {
-        assert!(BLUEPRINTS.contains(&"hello_world"));
-        assert!(!permits_socket(Principal::Blueprint("hello_world"), Tcp));
+        let calculator = Principal::Blueprint("calculator");
+        assert!(BLUEPRINTS.contains(&"calculator"));
+        assert!(!permits_socket(calculator, Tcp));
+        assert!(!permits_socket(calculator, Udp));
         assert!(!permits_socket(Principal::Blueprint("unlisted"), Udp));
-        assert!(!permits_dns(Principal::Blueprint("hello_world")));
-        assert!(permits_dns(Principal::Blueprint("ipp-printer")));
+        assert!(!permits_dns(calculator));
+        assert!(BLUEPRINTS.contains(&"hello_world"));
+        assert!(permits_socket(Principal::Blueprint("hello_world"), Tcp));
         assert!(!allows_outbound(Udp, Network, 53));
     }
 
     #[test]
     fn separate_direction_transport_and_app_name() {
-        let printer = Principal::Blueprint("ipp-printer");
-        assert!(permits_outbound(printer, Tcp, Network, 631));
-        assert!(!permits_outbound(printer, Tcp, Network, 632));
-        assert!(!permits_outbound(printer, Udp, Network, 631));
-        assert!(!permits_inbound(printer, Tcp, Network, 631));
+        let hello = Principal::Blueprint("hello_world");
+        assert!(permits_outbound(hello, Tcp, Local, 42_127));
+        assert!(!permits_outbound(hello, Tcp, Local, 42_128));
+        assert!(!permits_outbound(hello, Udp, Local, 42_127));
+        assert!(!permits_inbound(hello, Tcp, Local, 42_127));
         assert!(!permits_outbound(
             Principal::Blueprint("cubesrv"),
             Tcp,
-            Network,
-            631
+            Local,
+            42_127
         ));
     }
 
@@ -183,10 +186,10 @@ mod tests {
             Local,
             42116
         ));
-        assert!(allows_inbound(Udp, Local, 32345));
+        assert!(allows_inbound(Tcp, Local, 9774));
         assert!(!allows_inbound(Tcp, Network, 42116));
         assert!(!allows_outbound(Tcp, Network, 42116));
-        assert!(!allows_inbound(Udp, Network, 32345));
+        assert!(!allows_inbound(Tcp, Network, 9774));
     }
 
     #[test]
@@ -322,12 +325,16 @@ mod tests {
 
     #[test]
     fn esp32_microphone_and_stt_can_receive_rtp() {
-        for principal in [Principal::Kernel, Principal::Blueprint("esp32_stt")] {
-            assert!(permits_inbound(principal, Udp, Network, 5004));
-            assert!(!permits_outbound(principal, Udp, Network, 5004));
-            assert!(!permits_inbound(principal, Tcp, Network, 5004));
-            assert!(!permits_inbound(principal, Udp, Network, 5005));
-        }
+        assert!(permits_inbound(Principal::Kernel, Udp, Network, 5004));
+        assert!(!permits_outbound(Principal::Kernel, Udp, Network, 5004));
+        assert!(!permits_inbound(Principal::Kernel, Tcp, Network, 5004));
+        assert!(!permits_inbound(Principal::Kernel, Udp, Network, 5005));
+
+        // The microphone service is not in the live Blueprint catalog, so its
+        // old named profile must not remain an independently reachable caller.
+        let retired = Principal::Blueprint("esp32_stt");
+        assert!(!permits_inbound(retired, Udp, Network, 5004));
+        assert!(allows_inbound(Udp, Network, 5004));
     }
 
     #[test]

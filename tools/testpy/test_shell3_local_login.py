@@ -15,7 +15,7 @@ import re
 import subprocess
 import tempfile
 
-from test_sdk_metadata_v2 import item
+from source_slice import item
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = Path(__file__).with_name("fixtures") / "shell3_local_login.rs"

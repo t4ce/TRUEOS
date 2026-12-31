@@ -88,6 +88,32 @@ mod write_gate {
     }
     impl Drop for RootWriteLease { fn drop(&mut self) { assert_eq!(crate::HELD.fetch_sub(1, crate::Ordering::SeqCst), 1); } }
 }
+mod authorized {
+    #[derive(Clone, Copy)]
+    pub enum Actor {
+        Host,
+    }
+    pub async fn check_tree_under_lease(
+        _: Actor,
+        _: crate::block::DeviceHandle,
+        _: &crate::trueos_fs::FsParams,
+        _: &str,
+    ) -> Result<(), crate::block::Error> {
+        Ok(())
+    }
+}
+mod file_objects {
+    pub struct Retained;
+    pub async fn prepare_orphans(
+        _: crate::block::DeviceHandle,
+        _: &crate::trueos_fs::FsParams,
+        _: &str,
+        _: bool,
+    ) -> Result<Retained, crate::block::Error> {
+        Ok(Retained)
+    }
+    pub fn commit_orphans(_: Retained) {}
+}
 struct KernelBlockIo(block::DeviceHandle);
 impl KernelBlockIo { fn new(disk: block::DeviceHandle) -> Self { Self(disk) } }
 mod trueos_fs {

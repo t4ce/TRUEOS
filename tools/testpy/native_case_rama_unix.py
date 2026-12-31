@@ -18,7 +18,7 @@ import tempfile
 
 from test_native_mio import ROOT, TOOLCHAIN, environment, info, manifest
 from native_case_rama_tcp import STAGE_DRIVER
-from test_sdk_metadata_v2 import item
+from source_slice import item
 
 SDK = ROOT.parent / 'TRUEOS-Blueprints'
 FIXTURE = Path(__file__).with_name('fixtures') / 'native_rama_unix.rs'

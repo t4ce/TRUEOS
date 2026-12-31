@@ -409,7 +409,7 @@ static AUTH_REQUESTS:spin::Once<&'static crate::net::adapter::NetQueue<AuthReque
 """
 
 def production_remote_harness():
-    from test_sdk_metadata_v2 import item
+    from source_slice import item
     from test_net_queue_wake import production_wait_queue
     command=(ROOT/'src/shell3/system/cry.rs').read_text();ssh=(ROOT/'src/shell3/ssh.rs').read_text();queue=(ROOT/'src/net/adapter.rs').read_text()
     tui=(ROOT/'src/shell3/tui.rs').read_text()

@@ -1,29 +1,12 @@
-#!/usr/bin/env python3
-"""Run both production SDK bounded-GET wrappers against their native ABI."""
-from pathlib import Path
-import re
-import subprocess
-import tempfile
-import unittest
+"""Bounded-fetch SDK ownership against a controlled native CABI boundary."""
 
-ROOT = Path(__file__).resolve().parents[2]
-SOURCES = (
-    ROOT.parent / "TRUEOS-V/src/vnetfs.rs",
-    ROOT.parent / "TRUEOS-V/src/vnetfs.rs",
-)
+from __future__ import annotations
 
-
-def item(source, signature):
-    start = source.index(signature)
-    cursor = source.index("{", start) + 1
-    depth = 1
-    while depth:
-        depth += (source[cursor] == "{") - (source[cursor] == "}")
-        cursor += 1
-    return source[start:cursor]
+from .support import SDK_ROOT, item
 
 
 HARNESS = r'''
+#![allow(dead_code)]
 use std::cell::RefCell;
 
 struct Boundary {
@@ -72,7 +55,7 @@ mod vcabi {
             state.read
         })
     }
-    pub @SAFETY@fn trueos_cabi_net_fetch_bytes_discard(id: u32) -> i32 {
+    pub fn trueos_cabi_net_fetch_bytes_discard(id: u32) -> i32 {
         boundary(|state| { state.events.push("discard"); state.discards.push(id); });
         0
     }
@@ -99,8 +82,7 @@ fn valid_start_preserves_utf8_url_and_both_budget_edges() {
 #[test]
 fn invalid_start_budgets_are_rejected_before_the_abi_or_a_size_cast() {
     for (timeout, limit) in [(0, 1), (90_001, 1), (u32::MAX, 1),
-        (1, 0), (1, 256 * 1024 * 1024 + 1), (1, usize::MAX)]
-    {
+        (1, 0), (1, 256 * 1024 * 1024 + 1), (1, usize::MAX)] {
         reset();
         assert_eq!(fetch_bytes_with_options(b"https://trueos.eu/apps", timeout, limit), Err(-4));
         boundary(|state| {
@@ -116,6 +98,22 @@ fn rejected_native_start_does_not_claim_an_operation() {
     reset(); boundary(|state| state.start = 0);
     assert_eq!(fetch_bytes_with_options(b"https://trueos.eu/apps", 90_000, 1024 * 1024), Err(-4));
     boundary(|state| {
+        assert_eq!(state.events, ["start"]);
+        assert!(state.discards.is_empty());
+    });
+}
+
+#[test]
+fn zero_and_oversized_urls_are_passed_exactly_and_native_rejection_is_not_discarded() {
+    reset();
+    assert_eq!(fetch_bytes_with_options(&[], 90_000, 4), Ok(17));
+    boundary(|state| assert_eq!(state.urls, [Vec::<u8>::new()]));
+
+    reset(); boundary(|state| state.start = 0);
+    let oversized = vec![b'a'; 4097];
+    assert_eq!(fetch_bytes_with_options(&oversized, 90_000, 4), Err(-4));
+    boundary(|state| {
+        assert_eq!(state.urls, [oversized]);
         assert_eq!(state.events, ["start"]);
         assert!(state.discards.is_empty());
     });
@@ -182,30 +180,15 @@ fn an_empty_body_is_consumed_and_released_without_synthetic_bytes() {
 '''
 
 
-class BoundedFetchSdkBoundary(unittest.TestCase):
-    def test_both_sdk_boundaries(self):
-        toolchain = re.search(r'channel\s*=\s*"([^"]+)"', (ROOT / "rust-toolchain.toml").read_text())[1]
-        for source_path in SOURCES:
-            with self.subTest(source=source_path):
-                source = source_path.read_text()
-                production = "\n".join(item(source, signature) for signature in (
-                    "pub fn fetch_bytes_with_options(",
-                    "pub fn fetch_bytes_result_len(",
-                    "pub fn fetch_bytes_read_bounded(",
-                    "pub fn fetch_bytes_discard(",
-                ))
-                safety = "unsafe " if source_path == SOURCES[1] else ""
-                harness = HARNESS.replace("// @PRODUCTION@", production).replace("@SAFETY@", safety)
-                with tempfile.TemporaryDirectory(prefix="trueos-sdk-bounded-fetch-") as temporary:
-                    directory = Path(temporary)
-                    rust = directory / "tests.rs"
-                    binary = directory / "tests"
-                    rust.write_text(harness)
-                    subprocess.run(["rustc", "+" + toolchain, "--edition=2024", "--test",
-                                    "-Dwarnings", "--target", "x86_64-unknown-linux-gnu",
-                                    str(rust), "-o", str(binary)], check=True, timeout=60)
-                    subprocess.run([str(binary)], check=True, timeout=60)
-
-
-if __name__ == "__main__":
-    unittest.main()
+def build() -> str:
+    source = (SDK_ROOT / "src/vnetfs.rs").read_text()
+    production = "\n".join(
+        item(source, signature)
+        for signature in (
+            "pub fn fetch_bytes_with_options(",
+            "pub fn fetch_bytes_result_len(",
+            "pub fn fetch_bytes_read_bounded(",
+            "pub fn fetch_bytes_discard(",
+        )
+    )
+    return HARNESS.replace("// @PRODUCTION@", production)

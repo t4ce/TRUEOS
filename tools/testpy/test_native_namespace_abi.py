@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from test_sdk_metadata_v2 import item
+from source_slice import item
 ROOT=Path(__file__).resolve().parents[2]
 def main():
     source=(ROOT/'src/r/io/async_fs_cabi.rs').read_text()

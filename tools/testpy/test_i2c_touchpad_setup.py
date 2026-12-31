@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import tomllib
 
-from test_sdk_metadata_v2 import item
+from source_slice import item
 
 
 ROOT = Path(__file__).resolve().parents[2]

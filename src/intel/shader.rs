@@ -296,7 +296,7 @@ pub(crate) fn voxy_headless_supports_physical_device(vendor: u16, device: u16, r
     voxy_headless_tgl::PHYSICAL_TARGETS.contains(&(vendor, device, revision))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "optional-sibling-shader-tests"))]
 #[path = "voxy_headless_tests.rs"]
 mod voxy_headless_tests;
 

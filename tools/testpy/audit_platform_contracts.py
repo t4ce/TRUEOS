@@ -102,6 +102,44 @@ FAMILIES = {
     "c_abi_termination": names("exit _exit abort"),
 }
 
+# Representative names that must remain blocked by the live prebind gate. The
+# table is deliberately explicit: a broad prefix such as sys_* is not an ABI.
+RETIRED_ABI_PROBES = {
+    "c_allocation_and_process": {
+        "malloc_usable_size",
+        "trueos_cabi_alloc",
+        "trueos_cabi_calloc",
+        "trueos_cabi_free",
+        "trueos_cabi_realloc",
+        "trueos_cabi_malloc_usable_size",
+        "exit",
+        "_exit",
+    },
+    "ring_crypto": {"ring_core_probe_import"},
+    "legacy_sys_runtime": {
+        "sys_alloc_words",
+        "sys_getenv",
+        "sys_argc",
+        "sys_argv",
+        "sys_sha_compress",
+        "sys_cycle_count",
+        "sys_log",
+        "sys_output",
+        "sys_panic",
+        "sys_sha_buffer",
+    },
+    "shell2_frontend": {
+        "trueos_cabi_shell2_frontend_attach_v1",
+        "trueos_cabi_shell2_frontend_detach_v1",
+        "trueos_cabi_shell2_frontend_read_v1",
+        "trueos_cabi_shell2_frontend_submit_input_v1",
+        "trueos_cabi_shell2_raw_write",
+    },
+    "synchronous_fs": {
+        "trueos_cabi_async_fs_metadata_start_v1",
+    },
+}
+
 
 def file_info(path):
     if not path.is_file():
@@ -142,55 +180,56 @@ def function_source(path, name):
             "text": source[match.start():end + 2]}
 
 
-def allocation_evidence(resolvers):
-    """Confirm named frontends still reach registry helpers in current source."""
-    path = ROOT / "src/std_abi_shim.rs"
-    adapter_path = ROOT / "src/blueprint_shims.rs"
-    proof = {}
-    for name, method in (("c_allocation_insert", "insert"),
-                         ("c_allocation_remove", "remove"),
-                         ("c_allocation_get", "get")):
-        item = function_source(path, name)
-        confirmed = bool(item and re.search(
-            rf'C_ALLOCATIONS\.lock\(\)\.{method}\(', item["text"]))
-        proof[name] = dict(item or {}, registry_helper_confirmed=confirmed,
-                           status="confirmed" if confirmed else "unconfirmed")
-    helpers = {
-        "c_malloc_aligned": "c_allocation_insert",
-        "c_free_ptr": "c_allocation_remove",
-        "c_realloc_ptr": "c_allocation_get",
-        "calloc": "c_malloc_aligned",
-        "trueos_cabi_malloc_usable_size": "c_allocation_get",
+def retired_abi_evidence(path=None):
+    """Verify that launch prebind rejects each retired ABI family in live source."""
+    path = path or ROOT / "src/hv/blueprint/prebind.rs"
+    retired = function_source(path, "retired_import_error")
+    gate = function_source(path, "prebind_import_error")
+    launch = function_source(path, "prebind_required_readiness")
+    body = retired["text"] if retired else ""
+    rejected_symbols = set(re.findall(r'"([A-Za-z_][A-Za-z0-9_]*)"', body))
+    rejected_prefixes = set(re.findall(r'name\.starts_with\("([^"]+)"\)', body))
+    launch_path_confirmed = bool(
+        gate
+        and re.search(r'\bretired_import_error\(name\)', gate["text"])
+        and launch
+        and re.search(r'\bprebind_import_error\(import\.name\)', launch["text"])
+        and re.search(r'return Err\(', launch["text"])
+    )
+    families = {}
+    missing = []
+    for family, probes in RETIRED_ABI_PROBES.items():
+        rejected = sorted(
+            name
+            for name in probes
+            if name in rejected_symbols
+            or any(name.startswith(prefix) for prefix in rejected_prefixes)
+        )
+        absent = sorted(probes - set(rejected))
+        families[family] = {
+            "probes": sorted(probes),
+            "rejected": rejected,
+            "missing": absent,
+            "status": "confirmed" if not absent and launch_path_confirmed else "unconfirmed",
+        }
+        if absent or not launch_path_confirmed:
+            missing.append(family)
+    return {
+        "source": file_info(path),
+        "function": retired,
+        "rejected_prefixes": sorted(rejected_prefixes),
+        "rejected_symbols": sorted(rejected_symbols),
+        "families": families,
+        "missing_families": missing,
+        "launch_path_confirmed": launch_path_confirmed,
+        "status": "confirmed" if not missing else "unconfirmed",
     }
-    for name, callee in helpers.items():
-        item = function_source(path, name)
-        confirmed = bool(item and proof[callee]["registry_helper_confirmed"] and
-                         re.search(rf'\b{callee}\s*\(', item["text"]))
-        proof[name] = dict(item or {}, registry_helper_confirmed=confirmed,
-                           status="confirmed" if confirmed else "unconfirmed")
-    frontends = {}
-    for name in sorted(FAMILIES["native_named_c_pointer_allocation"] |
-                       FAMILIES["legacy_c_pointer_allocation"]):
-        implementation = resolvers.get(name, {}).get("implementation", "")
-        if not implementation:
-            continue
-        implementation_file = (path if implementation.startswith("crate::std_abi_shim::")
-                               else adapter_path if implementation.startswith(
-                                   "crate::blueprint_shims::") else None)
-        item = (function_source(implementation_file, implementation.rsplit("::", 1)[-1])
-                if implementation_file else None)
-        body = item["text"].split("{", 1)[1] if item else ""
-        callees = [helper for helper, evidence in proof.items()
-                   if evidence["registry_helper_confirmed"] and item and
-                   re.search(rf'\b{helper}\s*\(', body)]
-        frontends[name] = {"implementation": implementation,
-                           "registry_path_confirmed": bool(callees),
-                           "status": "confirmed" if callees else "unconfirmed",
-                           "calls_registry_helpers": callees}
-        if item:
-            frontends[name].update(source=item["source"], line=item["line"])
-    return {"source": file_info(path), "frontends": frontends,
-            "adapter_source": file_info(adapter_path), "helper_evidence": proof}
+
+
+def is_retired_import(name, evidence):
+    return name in evidence.get("rejected_symbols", ()) or any(
+        name.startswith(prefix) for prefix in evidence["rejected_prefixes"]
+    )
 
 
 def audit(builtins, kernel_target=None):
@@ -214,11 +253,8 @@ def audit(builtins, kernel_target=None):
         resolvers.update(resolver_arms(path))
     for name in unsupported_names:
         resolvers.pop(name, None)
-    alloc = allocation_evidence(resolvers)
+    retired = retired_abi_evidence()
     families = dict(FAMILIES)
-    families["confirmed_registry_backed_allocation"] = {
-        name for name, evidence in alloc["frontends"].items()
-        if evidence["registry_path_confirmed"]}
 
     ready_path = builtins / "ready.json"
     ready = json.loads(ready_path.read_text()) if ready_path.is_file() else {}
@@ -252,6 +288,9 @@ def audit(builtins, kernel_target=None):
             "unix_compat_count": len(imported & unix_names),
             "unix_compat_imports": sorted(imported & unix_names),
             "unsupported_unix_imports": sorted(imported & unsupported_names),
+            "retired_abi_imports": sorted(
+                name for name in imported if is_retired_import(name, retired)
+            ),
             "families": {key: sorted(imported & group)
                          for key, group in families.items() if imported & group},
         }
@@ -262,6 +301,9 @@ def audit(builtins, kernel_target=None):
                              "imported_symbols": sorted(all_imports & group)}
     declared_exports = kernel_exported_symbols()
     unknown = sorted(all_imports - resolvers.keys() - declared_exports)
+    retired_imports = sorted(
+        name for name in all_imports if is_retired_import(name, retired)
+    )
     return {
         "utc": datetime.now(timezone.utc).isoformat(), "builtins_directory": str(builtins),
         "scope": "Selected compact builtin ELF imports, package hashes, and current kernel resolver source.",
@@ -272,7 +314,7 @@ def audit(builtins, kernel_target=None):
             "Resolver paths are parsed from current sources, not proof of a deployed kernel binding.",
             "Direct textual match-arm parsing does not evaluate cfg or dynamic resolver conditions; source provenance is advisory.",
             "Missing or unparsed resolver arms remain visible as unknown; no fallback success is inferred.",
-            "Unconfirmed allocation paths mean insufficient textual evidence, not absence of registry use.",
+            "Retired-ABI evidence proves the current source prebind gate; ELF results prove what selected cached artifacts still import.",
         ],
         "classifier": dict(file_info(classifier_path), symbol_count=len(unix_names)),
         "ready_manifest": file_info(ready_path),
@@ -282,7 +324,8 @@ def audit(builtins, kernel_target=None):
         "resolver_sources": [file_info(path) for path in sources],
         "generated_cabi_resolver_available": bool(generated),
         "declared_kernel_exports": sorted(all_imports & declared_exports),
-        "allocation_implementation_evidence": alloc,
+        "retired_abi_rejection_evidence": retired,
+        "retired_abi_imports": retired_imports,
         "consumer_count": len(consumers), "consumers": consumers, "families": inventory,
         "import_implementations": {name: resolvers[name] for name in sorted(all_imports)
                                    if name in resolvers},
@@ -296,7 +339,11 @@ def main():
                         help="Builtin output directory (default: %(default)s)")
     parser.add_argument("--output", type=Path, help="Write JSON here instead of stdout")
     parser.add_argument("--kernel-target-dir", type=Path, help="Cargo target directory for this generation's resolver evidence")
-    parser.add_argument("--strict", action="store_true", help="Fail unless every imported symbol has a resolver or declared kernel export")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail on unresolved imports, retired ABI imports, or a missing prebind rejection family",
+    )
     args = parser.parse_args()
     try:
         result = audit(args.builtins.resolve(), args.kernel_target_dir.resolve() if args.kernel_target_dir else None)
@@ -307,8 +354,21 @@ def main():
         args.output.write_text(data)
     else:
         print(data, end="")
-    if args.strict and result["unknown_resolver_imports"]:
-        parser.exit(1, f"audit_platform_contracts: {len(result['unknown_resolver_imports'])} unresolved imported symbols\n")
+    if args.strict:
+        failures = []
+        if result["unknown_resolver_imports"]:
+            failures.append(
+                f"{len(result['unknown_resolver_imports'])} unresolved imported symbols"
+            )
+        if result["retired_abi_imports"]:
+            failures.append(
+                f"{len(result['retired_abi_imports'])} retired ABI imports"
+            )
+        missing = result["retired_abi_rejection_evidence"]["missing_families"]
+        if missing:
+            failures.append("missing retired ABI rejection families: " + ", ".join(missing))
+        if failures:
+            parser.exit(1, "audit_platform_contracts: " + "; ".join(failures) + "\n")
 
 
 if __name__ == "__main__":

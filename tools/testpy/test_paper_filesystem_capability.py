@@ -16,7 +16,7 @@ import tempfile
 import tomllib
 
 from source_contract import constant, item
-from test_sdk_metadata_v2 import item as source_item
+from source_slice import item as source_item
 
 
 ROOT = Path(__file__).resolve().parents[2]

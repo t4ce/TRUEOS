@@ -143,7 +143,7 @@ async fn handle_mcp_request_observed(body: &[u8]) -> (u16, String) {
             Some(status) => tool_ok(&id, &start_observation_payload(&status)),
             None => mcp_error(&id, HyperVMcpError::InvalidHandle),
         },
-        Err(error) => tool_error(&id, &error),
+        Err(error) => mcp_error(&id, error),
     }
 }
 
@@ -283,7 +283,7 @@ fn start_observation_payload(status: &hyperv_mcp_service::StartAppStatus) -> Str
         String::new()
     };
     format!(
-        r#"{{{{"handle":{},"app_id":{},"state":"{state}","source":"{source}","matrix_slot":{app_slot},"vm_slot":{app_vm_slot},"confirmed_started":{},"message":{},"error":{},"exit_reason":{}{controller_field}}}}}"#,
+        r#"{{"handle":{},"app_id":{},"state":"{state}","source":"{source}","matrix_slot":{app_slot},"vm_slot":{app_vm_slot},"confirmed_started":{},"message":{},"error":{},"exit_reason":{}{controller_field}}}"#,
         status.handle.0,
         json_string(&status.app_id),
         !controller && status.phase == StartAppPhase::Started,
@@ -651,7 +651,10 @@ fn parse_http_request(rx: &[u8]) -> HttpParse<'_> {
 }
 
 /// Async entry point for the loopback HTTP/MCP service (spawned by `spawn_service`).
-#[trueos_executor::task]
+#[cfg_attr(
+    all(not(test), not(trueos_host_source_tests)),
+    trueos_executor::task
+)]
 pub async fn hyperv_mcp_http_task() {
     use crate::r::net::VNet;
     use alloc::vec::Vec;

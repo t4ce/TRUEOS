@@ -7,7 +7,7 @@ The kernel comparison itself is covered by test_native_file_objects.py.
 """
 from pathlib import Path
 import argparse,json,re,subprocess,tempfile
-from test_sdk_metadata_v2 import item
+from source_slice import item
 from test_native_mio import ROOT,TOOLCHAIN,environment,info
 CODEX=ROOT.parent/'codex/codex-rs'
 TESTS=r'''

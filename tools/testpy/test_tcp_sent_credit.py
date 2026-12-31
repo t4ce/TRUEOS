@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 from test_net_queue_wake import production_wait_queue
-from test_sdk_metadata_v2 import item
+from source_slice import item
 
 ROOT = Path(__file__).resolve().parents[2]
 

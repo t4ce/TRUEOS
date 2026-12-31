@@ -116,6 +116,25 @@ mod tests {
         assert!(REGISTRY.lock().entries.is_empty());assert!(start_host(Owner::Vm{id:1,generation:7},&frame())>0);
         crate::hv::GENERATION.store(8,Ordering::SeqCst);assert!(start_host(Owner::Vm{id:0,generation:8},&frame())>0);
     }
+    #[test] fn generation_bump_during_blocked_poll_ends_old_run_without_late_publication() {
+        reset();let owner=Owner::Vm{id:0,generation:7};let(_,sink)=start(owner);publish(&sink);
+        ready(sink.push_body(&vec![5;BODY_WINDOW])).unwrap();
+        let(count,waker)=waker();let mut cx=Context::from_waker(&waker);
+        let mut blocked=std::pin::pin!(sink.push_body(b"late"));
+        assert!(blocked.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(discard_for_vm(0,7),1);
+        crate::hv::GENERATION.store(8,Ordering::SeqCst);
+        assert_eq!(blocked.as_mut().poll(&mut cx),Poll::Ready(Err(FS_ERR_NOT_FOUND)));
+        assert!(sink.is_cancelled());assert!(count.0.load(Ordering::SeqCst)>0);
+        producer_retired(&sink);assert!(REGISTRY.lock().entries.is_empty());
+    }
+    #[test] fn repeated_discard_is_idempotent_before_and_after_producer_retirement() {
+        reset();let owner=Owner::Kernel;let(id,sink)=start(owner);
+        assert_eq!(discard_host(owner,id),0);assert_eq!(discard_host(owner,id),0);
+        assert!(sink.is_cancelled());assert!(REGISTRY.lock().entries.contains_key(&id));
+        producer_retired(&sink);assert_eq!(discard_host(owner,id),0);
+        assert!(!REGISTRY.lock().entries.contains_key(&id));
+    }
     #[test] fn stale_pending_producer_self_retires_without_body_or_handle() {
         reset();let owner=Owner::Vm{id:0,generation:7};let(id,sink)=start(owner);publish(&sink);ready(sink.push_body(b"old run")).unwrap();
         crate::hv::GENERATION.store(8,Ordering::SeqCst);producer_retired(&sink);

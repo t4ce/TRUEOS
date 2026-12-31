@@ -554,7 +554,8 @@ mod tests {
     use super::*;
     use core::future::{Future, ready};
     use core::pin::pin;
-    use core::task::{Context, Poll, Wake, Waker};
+    use alloc::task::Wake;
+    use core::task::{Context, Poll, Waker};
     use std::sync::Arc;
 
     struct TestWake;

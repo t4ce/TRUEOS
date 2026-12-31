@@ -19,6 +19,7 @@ mod block {
     pub enum Error {
         InvalidParam,
         Io,
+        NotReady,
     }
     #[derive(Clone, Copy)]
     pub struct DeviceHandle(pub u32);
@@ -134,6 +135,20 @@ mod write_gate {
         }
     }
 }
+mod authorized {
+    #[derive(Clone, Copy)]
+    pub enum Actor {
+        Host,
+    }
+    pub async fn check_path_under_lease(
+        _: Actor,
+        _: crate::block::DeviceHandle,
+        _: &crate::trueos_fs::FsParams,
+        _: &str,
+    ) -> Result<(), crate::block::Error> {
+        Ok(())
+    }
+}
 struct KernelBlockIo;
 impl KernelBlockIo {
     fn new(_: block::DeviceHandle) -> Self {
@@ -151,12 +166,23 @@ mod trueos_fs {
         pub data_lba: u64,
         pub data_end_lba_exclusive: Option<u64>,
     }
+    #[derive(Clone, Copy)]
+    pub enum RecordKey {
+        Ffa,
+    }
+    pub struct DirectoryWriteMetadata {
+        pub file_id: u64,
+        pub record_key: RecordKey,
+    }
     pub struct Record;
-    pub async fn append_directory_prevalidated(
+    pub async fn append_directory_with_metadata_prevalidated(
         _: &crate::KernelBlockIo,
         p: &FsParams,
         path: &str,
+        metadata: DirectoryWriteMetadata,
     ) -> Result<Option<Record>, crate::block::Error> {
+        assert_eq!(metadata.file_id, 0);
+        assert!(matches!(metadata.record_key, RecordKey::Ffa));
         assert_eq!(
             (p.super_lba, p.data_lba, p.data_end_lba_exclusive),
             (1, 2, Some(100))
@@ -180,6 +206,25 @@ mod trueos_fs {
 }
 fn map_engine_err(e: block::Error) -> block::Error {
     e
+}
+fn indexed_removal_entry(
+    disk_id: block::DiscId,
+    path: &str,
+) -> Result<Option<IndexRef>, block::Error> {
+    Ok(ROOTS
+        .lock()
+        .iter()
+        .find(|mount| mount.disk_id == disk_id)
+        .and_then(|mount| mount.index.as_ref())
+        .and_then(|index| index.get(path.as_bytes()).copied()))
+}
+async fn inherited_record_key_under_lease(
+    _: block::DeviceHandle,
+    _: &trueos_fs::FsParams,
+    _: &str,
+) -> Result<trueos_fs::RecordKey, block::Error> {
+    assert_eq!(HELD.load(Ordering::SeqCst), 1);
+    Ok(trueos_fs::RecordKey::Ffa)
 }
 fn bump_root_cache_gen(_: u32) {
     assert_eq!(HELD.load(Ordering::SeqCst), 1);

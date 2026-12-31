@@ -35,6 +35,38 @@ def strict(builtins: Path, output: Path) -> subprocess.CompletedProcess[str]:
 
 
 def main() -> None:
+    retired = audit.retired_abi_evidence()
+    assert retired["status"] == "confirmed", retired
+    assert retired["missing_families"] == [], retired
+    assert retired["launch_path_confirmed"]
+    for family, evidence in retired["families"].items():
+        assert evidence["status"] == "confirmed", (family, evidence)
+        assert evidence["missing"] == [], (family, evidence)
+    for blocked in [
+        "trueos_cabi_alloc",
+        "malloc_usable_size",
+        "ring_core_probe_import",
+        "sys_getenv",
+        "trueos_cabi_shell2_raw_write",
+    ]:
+        assert audit.is_retired_import(blocked, retired), blocked
+    assert not audit.is_retired_import("trueos_cabi_env_var", retired)
+
+    # A negative source copy proves the gate fails when a family arm is lost.
+    source = (ROOT / "src/hv/blueprint/prebind.rs").read_text()
+    damaged = source.replace(
+        '"trueos_cabi_alloc"', '"trueos_cabi_alloc_replacement"'
+    ).replace('name.starts_with("ring_core_")', 'name.starts_with("ring_core_v2_")')
+    with tempfile.TemporaryDirectory(prefix="trueos-prebind-negative-") as temporary:
+        path = Path(temporary) / "prebind.rs"
+        path.write_text(damaged)
+        rejected = audit.retired_abi_evidence(path)
+        assert rejected["status"] == "unconfirmed"
+        assert set(rejected["missing_families"]) >= {
+            "c_allocation_and_process",
+            "ring_crypto",
+        }
+
     with tempfile.TemporaryDirectory(prefix="trueos-platform-audit-") as temporary:
         root = Path(temporary)
         known = object_tree(root, "trueos_cabi_env_var")
@@ -43,6 +75,8 @@ def main() -> None:
         assert passed.returncode == 0, passed.stderr
         data = json.loads(receipt.read_text())
         assert data["unknown_resolver_imports"] == []
+        assert data["retired_abi_imports"] == []
+        assert data["retired_abi_rejection_evidence"]["status"] == "confirmed"
         assert "trueos_cabi_env_var" in data["declared_kernel_exports"]
 
         unknown = object_tree(root, "trueos_missing_contract_symbol")
@@ -56,6 +90,8 @@ def main() -> None:
     if list(real.glob("objects/*/module.stripped.o")):
         result = audit.audit(real)
         assert result["unknown_resolver_imports"] == [], result["unknown_resolver_imports"]
+        assert result["retired_abi_imports"] == [], result["retired_abi_imports"]
+        assert result["retired_abi_rejection_evidence"]["status"] == "confirmed"
         assert result["declared_kernel_exports"]
         print(f"platform audit: {result['consumer_count']} real builtins, zero unresolved imports")
     else:

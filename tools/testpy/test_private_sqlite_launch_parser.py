@@ -2,7 +2,7 @@
 """Compare actual trusted launch admission with native SQLite argv/script parsing."""
 from pathlib import Path
 import hashlib,json,re,subprocess,tempfile
-from test_sdk_metadata_v2 import item
+from source_slice import item
 ROOT=Path(__file__).resolve().parents[2];BLUE=ROOT.parent/'TRUEOS-Blueprints'
 kernel=ROOT/'src/hv/blueprint/blueprint.rs';app=BLUE/'apps/sqlite/src/main.rs';private=BLUE/'apps/sqlite/src/private_storage.rs'
 fragments=[item(kernel.read_text(),needle)for needle in ['fn safe_archive_stem(', 'pub(crate) fn codex_sqlite_service_requested(', 'pub(crate) fn build_process_args(']]

@@ -7,7 +7,7 @@ call, local launch stack, native path parser and resolver execute unchanged.
 """
 from pathlib import Path
 import hashlib,json,re,subprocess
-from test_sdk_metadata_v2 import item
+from source_slice import item
 ROOT=Path(__file__).resolve().parents[2]
 
 def main():
