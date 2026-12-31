@@ -1,10 +1,9 @@
 <p align="center"><img src="logo.jpg" width="320" alt="TRUEOS logo"></p>
 
-<h1 align="center">A RUST KERNEL WHERE CODEX RUNS NATIVE.</h1>
-<h1 align="center">BUILD YOUR UNIVERSE ABOVE TOKIO.</h1>
+
 
 <p align="center"><strong>TRUEOS · ONE ~19 MB BUNDLE · RUST KERNEL · CODEX ON THE DESKTOP</strong></p>
-<p align="center"><em>No doubt something has changed.</em></p>
+
 <p align="center"><a href="https://github.com/t4ce/TRUEOS/releases/latest"><img src="https://img.shields.io/github/v/release/t4ce/TRUEOS?label=DOWNLOAD%20TRUEOS&color=brightgreen" alt="Download TRUEOS — latest release"></a></p>
 <p align="center"><a href="tools/trueos-boot/README.md">BOOT IT</a> · <a href="https://github.com/t4ce/TRUEOS-Blueprints">BUILD A BLUEPRINT</a></p>
 
@@ -12,9 +11,6 @@ TRUEOS is a Rust kernel with a native desktop, a browser, an editor, and an agen
 The agent is **Codex CLI**: OpenAI's official Rust CLI, compiled with `rustc` for TRUEOS and running natively on the machine.
 Codex is an on-demand Blueprint, downloaded separately from the ~19 MB base bundle. Its current package is **about 80.5 MB**. Anyone can install it through AppDB, using the same catalog and package workflow as any other app; AppDB has no special distribution path for Codex.
 Sign in with your Codex account; sign-in pages open in Hull. Your account's usage limits still apply.
-**Meet Lilly**, the animated face of Spirit on your desktop. She shows when the agent is working or waiting for your next decision or prompt. Subagent indicators automatically use each agent's suggested name, so you can visually keep track of their states.
-
-<p align="center"><img src="tools/aiupsell/assets/lilly.png" width="144" alt="Lilly, the animated face of Spirit on TRUEOS"></p>
 
 TRUEOS is a research and engineering tool for developers and hobbyists. Tech enthusiasts can get the most out of it: driver support is still small, but the tooling to wire that last mile, with AI or with both hands, is wide open in [tools/](tools/).
 
