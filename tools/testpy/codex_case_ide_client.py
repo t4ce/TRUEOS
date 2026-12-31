@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,7 +34,12 @@ def main():
         # This is a host test, independent of the kernel Cargo configuration.
         for name in ["CARGO_BUILD_TARGET", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"]:
             env.pop(name, None)
-        subprocess.run(["cargo", "test", "--offline"], cwd=directory, env=env, check=True)
+        subprocess.run(
+            ["cargo", "+" + toolchain(), "test", "--offline"],
+            cwd=directory,
+            env=env,
+            check=True,
+        )
 
 
 if __name__ == "__main__":

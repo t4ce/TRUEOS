@@ -9,7 +9,7 @@ import runpy
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-fixture = runpy.run_path(str(ROOT / "tools/testpy/test_http_mp4_streaming.py"), run_name="mp4_fixtures")
+fixture = runpy.run_path(str(ROOT / "tools/testpy/media_case_http_mp4_streaming.py"), run_name="mp4_fixtures")
 
 executor = r'''
 extern crate self as atomic_waker;

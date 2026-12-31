@@ -30,7 +30,7 @@ fn main(){let args:Vec<_>=std::env::args().collect();overlay::stage_dirs_sys(Pat
  run(['rustc','+'+channel,'--edition=2024',str(work/'stage.rs'),'-o',str(work/'stage')],work)
  run([str(work/'stage'),str(work),str(source)],work)
  staged=work/'source-overlay-crates/dirs-sys-0.5.0-trueos'
- shell=(CODEX/'shell-command/src/shell_detect.rs').read_text();greeting=(CODEX/'core/src/realtime_prompt.rs').read_text()
+ shell=(CODEX/'shell-command/src/shell_detect.rs').read_text();greeting=(CODEX/'prompts/src/realtime.rs').read_text()
  added='''\n#[cfg(test)]mod native_tests {use super::*;
 fn set(key:&str,value:Option<&str>){unsafe{if let Some(value)=value{std::env::set_var(key,value)}else{std::env::remove_var(key)}}}
 #[test]fn native_home_is_the_captured_value_and_has_no_passwd_fallback(){for value in [None,Some(""),Some("/apps/codex_7"),Some("relative-native-home")]{set("HOME",value);let expected=value.filter(|v|!v.is_empty()).map(std::path::PathBuf::from);assert_eq!(home_dir(),expected);assert_eq!(codex::get_user_home_path(),expected);}set("HOME",None);}
@@ -50,6 +50,8 @@ mod codex {use std::path::PathBuf;const DEFAULT_USER_FIRST_NAME:&str="there";
  run(['rustc','+'+channel,'--edition=2015','--crate-type=rlib','--crate-name','option_ext',str(option),'-o',str(work/'liboption_ext.rlib')],work)
  command=['rustc','+'+channel,'--edition=2024','--test','--crate-name','dirs_sys','--cfg','target_os="trueos"','-Aexplicit_builtin_cfgs_in_flags','--extern','option_ext='+str(work/'liboption_ext.rlib'),str(lib),'-o',str(work/'tests')]
  run(command,work);output=run([str(work/'tests'),'--test-threads=1'],work);print(output)
- files=[BLUE/'src/native_identity_overlay.rs',BLUE/'src/dirs_sys_trueos.rs',CODEX/'shell-command/src/shell_detect.rs',CODEX/'core/src/realtime_prompt.rs',CODEX/'core/Cargo.toml']
+ files=[BLUE/'src/native_identity_overlay.rs',BLUE/'src/dirs_sys_trueos.rs',CODEX/'shell-command/src/shell_detect.rs',CODEX/'prompts/src/realtime.rs',CODEX/'prompts/Cargo.toml']
  receipt={'status':'passed','utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'command':command,'source_sha256':{str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in files},'stdout':output,'scope':'Actual pinned dirs-sys 0.5 staging module and selected full provider, with native Codex helpers extracted unchanged; host environment controls only. No kernel/user authentication files touched.'}
- (ROOT/'bld/codex-native-migration-20261107/native-identity-tests.json').write_text(json.dumps(receipt,indent=2)+'\n')
+ receipt_path=ROOT/'tgt/testpy-case-receipts/native-identity-tests.json'
+ receipt_path.parent.mkdir(parents=True,exist_ok=True)
+ receipt_path.write_text(json.dumps(receipt,indent=2)+'\n')

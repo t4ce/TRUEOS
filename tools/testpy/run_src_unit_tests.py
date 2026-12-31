@@ -481,7 +481,7 @@ mod r {
             pub error: Option<String>,
             pub exit_reason: Option<String>,
         }
-        pub fn start_app_detailed(_: StartAppRequest) -> Result<AppHandle, HyperVMcpError> {
+        pub fn start_app_detailed(_: StartAppRequest) -> Result<AppHandle, String> {
             Ok(AppHandle(1))
         }
         pub async fn wait_for_start_app(handle: AppHandle) -> Option<StartAppStatus> {

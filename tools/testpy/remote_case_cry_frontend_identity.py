@@ -482,7 +482,7 @@ trueos-time={{path={json.dumps(str(ROOT/'crates/trueos-executor/embassy-time'))}
         sunset=work/'sunset';shutil.copytree(ROOT/'vendor/sunset',sunset)
         with (sunset/'Cargo.toml').open('a') as stream: stream.write('\n[workspace]\n')
         run('sunset-encrypted-auth',cargo+['test','--offline','--manifest-path',str(sunset/'Cargo.toml'),'--target','x86_64-unknown-linux-gnu','--features','std','--lib','native_protocol_tests','--','--test-threads=1'])
-    paths=['src/crypt.rs','src/shell3/tui/accounts.rs','vendor/sunset/src/event.rs','vendor/sunset/src/native_protocol_tests.rs','src/shell3/ssh.rs','src/shell3/tui.rs','src/shell3/admin.rs','src/shell3/tty.rs','src/shell3/net.rs','src/shell3/system/cry.rs','src/net/adapter.rs','tools/testpy/fixtures/remote_cry_tests.rs','tools/testpy/test_cry_frontend_identity.py']
+    paths=['src/crypt.rs','src/shell3/tui/accounts.rs','vendor/sunset/src/event.rs','vendor/sunset/src/native_protocol_tests.rs','src/shell3/ssh.rs','src/shell3/tui.rs','src/shell3/admin.rs','src/shell3/tty.rs','src/shell3/net.rs','src/shell3/system/cry.rs','src/net/adapter.rs','tools/testpy/fixtures/remote_cry_tests.rs','tools/testpy/remote_case_cry_frontend_identity.py']
     paths.extend(['src/shell3/ssh_boot.rs','src/shell3/local_account.rs','src/shell3/title.rs','src/shell3/metafmtstr.rs'])
     sources=[{'path':str(ROOT/p),'sha256':hashlib.sha256((ROOT/p).read_bytes()).hexdigest()} for p in paths]
     (output/'receipt.json').write_text(json.dumps({'scope':__doc__,'checks':checks,'sources':sources},indent=2)+'\n')

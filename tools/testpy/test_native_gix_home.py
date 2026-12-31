@@ -11,7 +11,7 @@ def run(command,cwd):
 with tempfile.TemporaryDirectory(prefix='trueos-gix-home-') as folder:
  work=Path(folder)
  # Compile the production staging module itself, with filesystem helpers only.
- fixture=Path(__file__).with_name('test_codex_native_identity.py').read_text();start=fixture.index(" host=r'''")+len(" host=r'''");end=fixture.index("'''.replace('@OVERLAY@'",start);stage=fixture[start:end]
+ fixture=Path(__file__).with_name('codex_case_native_identity.py').read_text();start=fixture.index(" host=r'''")+len(" host=r'''");end=fixture.index("'''.replace('@OVERLAY@'",start);stage=fixture[start:end]
  stage=stage.replace('overlay::stage_dirs_sys','overlay::stage_gix_config_value').replace('@OVERLAY@',str(BLUE/'src/native_identity_overlay.rs'))
  (work/'stage.rs').write_text(stage)
  run(['rustc','+'+channel,'--edition=2024',str(work/'stage.rs'),'-o',str(work/'stage')],work)

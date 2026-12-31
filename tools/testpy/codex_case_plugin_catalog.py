@@ -14,6 +14,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import tomllib
+from source_contract import toolchain
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,7 +93,7 @@ impl RemotePluginServiceConfig {
         env = os.environ.copy()
         env.setdefault("CARGO_TARGET_DIR", str(ROOT / "bld/test-codex-plugin-catalog"))
         subprocess.run(
-            ["cargo", "test", "--offline", "--manifest-path", str(workspace / "Cargo.toml")],
+            ["cargo", "+" + toolchain(), "test", "--offline", "--manifest-path", str(workspace / "Cargo.toml")],
             cwd=workspace,
             env=env,
             check=True,

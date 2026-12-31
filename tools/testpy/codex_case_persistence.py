@@ -3,7 +3,7 @@
 
 The host harness compiles unchanged production items, with a small fake disk
 selector and async directory creator. It never opens app data or credentials.
-Run with ``python3 tools/testpy/test_codex_persistence.py``; only rustc is needed.
+Run with ``python3 tools/testpy/codex_case_persistence.py``; only rustc is needed.
 """
 
 from pathlib import Path

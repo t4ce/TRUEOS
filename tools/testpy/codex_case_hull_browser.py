@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 import tomllib
+from source_contract import toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 CODEX = Path(os.environ.get("TRUEOS_CODEX_ROOT", ROOT.parent / "codex"))
@@ -37,6 +38,9 @@ static CALLS: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 static STATUS: AtomicI32 = AtomicI32::new(0);
 #[path = @BROWSER@] mod browser;
 pub use browser::open_browser;
+mod webbrowser_shim {}
+pub struct Browser;
+impl Browser { pub fn is_available() -> bool { true } }
 fn reset(status: i32) { CALLS.lock().unwrap().clear(); STATUS.store(status, Ordering::SeqCst); }
 pub fn open(target: &str) -> std::io::Result<()> {
     CALLS.lock().unwrap().push(format!("native\0{target}").into_bytes());
@@ -54,10 +58,15 @@ pub mod vshell {
 @DESTINATION@
 @SDK@
 }
+mod thread_links { pub fn thread_id(_: &str) -> Option<u64> { None } }
 mod app {
+    #[derive(Default)]
+    pub struct AppEventSender;
+    impl AppEventSender { pub fn send(&self, _: AppEvent) {} }
+    pub enum AppEvent { OpenThreadLink { thread_id: u64 } }
     #[derive(Default)] pub struct ChatWidget { pub errors: Vec<String> }
     impl ChatWidget { pub fn add_error_message(&mut self, e: String) { self.errors.push(e); } }
-    #[derive(Default)] pub struct App { pub chat_widget: ChatWidget }
+    #[derive(Default)] pub struct App { pub chat_widget: ChatWidget, pub app_event_tx: AppEventSender }
     impl App {
 @USAGE_ACTION@
     }
@@ -119,7 +128,7 @@ def main():
             f'[workspace]\n[dependencies]\nurl="={url_version}"\n'
         )
         for trueos in (False, True):
-            command = ["cargo", "test", "--lib", "--no-run", "--offline", "--message-format=json",
+            command = ["cargo", "+" + toolchain(), "test", "--lib", "--no-run", "--offline", "--message-format=json",
                        "--target", "x86_64-unknown-linux-gnu", "--target-dir", str(ROOT / "tgt/host-tools/codex-hull-browser")]
             env = dict(os.environ)
             if trueos:

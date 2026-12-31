@@ -143,7 +143,7 @@ async fn handle_mcp_request_observed(body: &[u8]) -> (u16, String) {
             Some(status) => tool_ok(&id, &start_observation_payload(&status)),
             None => mcp_error(&id, HyperVMcpError::InvalidHandle),
         },
-        Err(error) => mcp_error(&id, error),
+        Err(error) => tool_error(&id, &error),
     }
 }
 

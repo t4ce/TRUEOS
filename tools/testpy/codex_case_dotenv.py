@@ -143,12 +143,24 @@ def main():
     prefix = re.search(r'^const ILLEGAL_ENV_VAR_PREFIX: &str = "[^"]+";', arg0, re.MULTILINE)
     if prefix is None:
         raise ValueError("missing production dotenv namespace prefix")
+    token_constants = []
+    for name in ("TERMINAL_RESUME_TOKEN_ENV", "LEGACY_RESUME_TOKEN_ENV"):
+        constant = re.search(
+            rf'^(?:pub )?const {name}: &str = "[^"]+";',
+            arg0,
+            re.MULTILINE,
+        )
+        if constant is None:
+            raise ValueError(f"missing production dotenv constant: {name}")
+        token_constants.append(constant.group())
     policy = POLICY.read_text()
     prewarm = re.search(r'const STARTUP_PREWARM_ENV: &str = "([^"]+)";', policy)
     if prewarm is None:
         raise ValueError("missing production startup override key")
     dotenv = DOTENV_HARNESS.replace("@POLICY@", json.dumps(str(POLICY)))
-    dotenv = dotenv.replace("@PREFIX@", prefix.group()).replace("@FILTER@", function(arg0, "set_filtered"))
+    dotenv = dotenv.replace(
+        "@PREFIX@", "\n".join([prefix.group(), *token_constants])
+    ).replace("@FILTER@", function(arg0, "set_filtered"))
     with tempfile.TemporaryDirectory(prefix="trueos-codex-dotenv-") as temporary:
         directory = Path(temporary)
         source = directory / "dotenv.rs"

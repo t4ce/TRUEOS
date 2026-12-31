@@ -38,7 +38,14 @@ mod r {
     }
     pub mod services {
         pub(crate) use crate::codex_input_service;
+        pub mod hull_mcp_registry {
+            pub const VFILE_PREFIX: &str = "vFile:hull-mcp/";
+            pub fn read_for_owner(_: u32, _: &str) -> Result<Vec<u8>, i32> {
+                Err(crate::r::cabi_codes::FS_ERR_NOT_FOUND)
+            }
+        }
         pub mod audio_http { pub mod voice {
+            pub const VMIC_VFILE_PREFIX: &str = "vFile:audio-http/mic/";
             pub fn read(vm: u8, generation: u64, command: &str) -> Result<Vec<u8>, i32> {
                 assert_eq!(vm, 0);
                 assert_eq!(generation, 28);
@@ -49,6 +56,9 @@ mod r {
                     return Err(crate::r::cabi_codes::FS_ERR_PERMISSION_DENIED);
                 }
                 Ok(vec![192, 0, 2, 1])
+            }
+            pub fn read_vmic_for_owner(_: u32, _: &str) -> Result<Vec<u8>, i32> {
+                Err(crate::r::cabi_codes::FS_ERR_NOT_FOUND)
             }
         } }
     }
@@ -109,6 +119,9 @@ mod async_fs_adapter {
         let id = SEQUENCE.fetch_add(1, Ordering::SeqCst);
         operations.insert(id, Operation { owner, state: OperationState::Read(bytes) });
         id as i32
+    }
+    fn start_completed_read(owner: u32, bytes: Vec<u8>) -> i32 {
+        start_completed_read_inner(owner, bytes)
     }
     @RESERVED_READ@
 

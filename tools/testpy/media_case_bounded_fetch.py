@@ -10,8 +10,8 @@ import re
 import subprocess
 import tempfile
 
-import test_media_https_redirects as media
-from test_fetch_final_url import item, vm_arm
+import media_case_media_https_redirects as media
+from media_case_fetch_final_url import item, vm_arm
 
 ROOT = Path(__file__).resolve().parents[2]
 HTTPS = (ROOT / "src/r/net/https.rs").read_text()
@@ -73,8 +73,6 @@ def stubs():
     source = source.replace("assert_eq!(op,OP_BP_FETCH_BYTES_START);", "assert!([OP_BP_FETCH_BYTES_START,OP_BP_FETCH_BYTES_START_WITH_OPTIONS_V1].contains(&op));")
     source = source.replace("crate::dispatch_start(1,a,payload.len() as u32);", "if op==OP_BP_FETCH_BYTES_START {crate::dispatch_start(1,a,payload.len() as u32);} else {crate::dispatch_bounded_start(1,a,b,payload.len() as u32);}")
     return source + r'''
-static CABI_JSON_POST_CANCELLATIONS:Mutex<alloc::collections::BTreeMap<u32,Arc<JsonPostCancellation>>>=
-    Mutex::new(alloc::collections::BTreeMap::new());
 thread_local! {
     static GENERATION:Cell<Option<u64>>=const {Cell::new(Some(7))};
     static TASKS:RefCell<Vec<core::pin::Pin<Box<dyn Future<Output=()>>>>>=const {RefCell::new(Vec::new())};

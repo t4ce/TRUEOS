@@ -40,6 +40,7 @@ use core::sync::atomic::{AtomicBool,AtomicU32,Ordering};
 use core::task::{Context,Poll};
 use std::cell::{Cell,RefCell};
 use std::collections::VecDeque;
+use crate::r::net::wall::Caller;
 const HTTPS_REQUEST_CANCELLED:&str="cancelled";
 const DEFAULT_USER_AGENT:&str="TRUEOS test";
 const HTTPS_EVENT_QUEUE_DEPTH:usize=1024;
@@ -69,7 +70,12 @@ impl Future for Sleep {
   if Instant::now()>=self.0 {Poll::Ready(())}else{Poll::Pending}
  }
 }
-mod r {pub mod readiness {pub const NET_ANY_CONFIGURED:u32=1;pub const TLS_SOCKET_SERVICE_READY:u32=2;pub async fn wait_for(_:u32){}}}
+mod r {
+ pub mod readiness {pub const NET_ANY_CONFIGURED:u32=1;pub const TLS_SOCKET_SERVICE_READY:u32=2;pub async fn wait_for(_:u32){}}
+ pub mod net { pub mod wall {
+  #[derive(Clone,Copy,Debug,Eq,PartialEq)] pub enum Caller { Kernel, Blueprint(u8) }
+ } }
+}
 mod vnet {pub type NetHandle=u32;pub struct EndpointV4{pub addr:[u8;4],pub port:u16}}
 #[derive(Clone)]struct TlsClientConfig;
 #[derive(Clone)]struct TlsRoots;
@@ -77,7 +83,7 @@ struct TlsTimeouts{connect_ms:u32,tls_ms:u32,idle_ms:u32}
 struct TlsCancelCompletion;
 impl TlsCancelCompletion{fn new()->Self{Self}}
 enum TlsCommand {
- OpenTcpConnect{remote:vnet::EndpointV4,server_name:String,cfg:TlsClientConfig,roots:TlsRoots,timeouts:TlsTimeouts},
+ OpenTcpConnect{caller:Caller,remote:vnet::EndpointV4,server_name:String,cfg:TlsClientConfig,roots:TlsRoots,timeouts:TlsTimeouts},
  Send{handle:u32,data:Vec<u8>},Close{handle:u32},CancelOwner{completion:Arc<TlsCancelCompletion>},
 }
 enum TlsEvent {Opened{handle:u32},Connected{handle:u32},Data{handle:u32,data:Vec<u8>},Closed{handle:u32},Error{msg:&'static str},TlsError{err:&'static str}}
@@ -126,9 +132,11 @@ impl HttpsJsonClient{
 #[derive(Default)]struct NetProfile;
 impl NetProfile{fn resolve_device_index(&self)->Option<usize>{Some(0)}}
 async fn fence_https_owner(cmds:&'static Queue<TlsCommand>)->bool{cmds.push(TlsCommand::CancelOwner{completion:Arc::new(TlsCancelCompletion::new())}).unwrap();true}
+fn authorize_destination(_:Caller,_:&str,_:u16)->Result<(),String>{Ok(())}
+fn authorize_peer(_:Caller,_:core::net::IpAddr,_:u16)->Result<(),String>{Ok(())}
 fn log_download_response(_: &FetchTarget,_:[u8;4],_:&HttpsRequest<'_>,_:&[u8],_:&HttpsJsonResponse,_:Instant,_:Option<u64>,_:Option<u64>){}
 fn decode_response_content(response:HttpsJsonResponse,_:usize)->Result<HttpsJsonResponse,String>{Ok(response)}
-async fn request_https_response_once_cancellable(_: &FetchTarget,_:&HttpsRequest<'_>,_:u32,_:usize,_:Option<&JsonPostCancellation>)->Result<HttpsJsonResponse,String>{panic!("media client fell back to one-shot transport")}
+async fn request_https_response_once_cancellable(_: &FetchTarget,_:&HttpsRequest<'_>,_:u32,_:usize,_:Option<&JsonPostCancellation>,_:Caller)->Result<HttpsJsonResponse,String>{panic!("media client fell back to one-shot transport")}
 '''
 
 tests = r'''
@@ -139,30 +147,30 @@ tests = r'''
  fn reply(offset:u64,body:&[u8],extra:&str,close:bool)->Step{let header=format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/8\r\nETag: \"v1\"\r\n{}\r\n",body.len(),offset,offset+body.len() as u64-1,extra);Step::Reply([header.as_bytes(),body].concat(),close)}
  fn range(client:&mut MediaRangeClient,offset:u64,identity:Option<&MediaRangeIdentity>)->Result<MediaRangeResponse,String>{run(client.get_range("https://media.test/movie.mp4",offset,4,50,&MediaFetchCancellation::new(),None,None,identity))}
  #[test]fn adjacent_ranges_reuse_the_connection_and_queue_owner(){
-  setup([reply(0,b"abcd","",false),reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new();
+  setup([reply(0,b"abcd","",false),reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new(Caller::Kernel);
   let first=range(&mut client,0,None).unwrap();assert_eq!(range(&mut client,4,Some(&first.identity)).unwrap().bytes,b"efgh");
   PEER.with(|p|{let p=p.borrow();assert_eq!((p.opens,p.allocations,p.dns,p.fences),(1,1,1,0));assert!(p.wires.iter().all(|w|w.contains("Connection: keep-alive\r\n")));});
   run(client.close());assert!(client.connection.is_none());PEER.with(|p|assert_eq!(p.borrow().fences,1));
  }
  #[test]fn server_close_header_and_same_batch_close_are_never_retained(){
   for (headers,close) in [("Connection: close\r\n",false),("",true)]{
-   setup([reply(0,b"abcd",headers,close),reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new();let first=range(&mut client,0,None).unwrap();assert!(client.connection.is_none());assert!(range(&mut client,4,Some(&first.identity)).is_ok());
+   setup([reply(0,b"abcd",headers,close),reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new(Caller::Kernel);let first=range(&mut client,0,None).unwrap();assert!(client.connection.is_none());assert!(range(&mut client,4,Some(&first.identity)).is_ok());
    PEER.with(|p|{let p=p.borrow();assert_eq!((p.opens,p.allocations,p.fences),(2,1,1));});run(client.close());
   }
  }
  #[test]fn idle_server_close_retries_once_with_fresh_connection(){
-  setup([reply(0,b"abcd","",false),Step::Disconnect,reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new();let first=range(&mut client,0,None).unwrap();assert_eq!(range(&mut client,4,Some(&first.identity)).unwrap().bytes,b"efgh");
+  setup([reply(0,b"abcd","",false),Step::Disconnect,reply(4,b"efgh","",false)]);let mut client=MediaRangeClient::new(Caller::Kernel);let first=range(&mut client,0,None).unwrap();assert_eq!(range(&mut client,4,Some(&first.identity)).unwrap().bytes,b"efgh");
   PEER.with(|p|{let p=p.borrow();assert_eq!((p.opens,p.wires.len(),p.fences),(2,3,1));assert_eq!(p.wires[1],p.wires[2]);});run(client.close());
  }
  #[test]fn repeated_disconnect_is_bounded_and_fenced(){
-  setup([reply(0,b"abcd","",false),Step::Disconnect,Step::Disconnect]);let mut client=MediaRangeClient::new();let first=range(&mut client,0,None).unwrap();assert!(range(&mut client,4,Some(&first.identity)).is_err());assert!(client.connection.is_none());PEER.with(|p|{let p=p.borrow();assert_eq!((p.opens,p.wires.len()),(2,3));assert!(p.fences>=2);});
+  setup([reply(0,b"abcd","",false),Step::Disconnect,Step::Disconnect]);let mut client=MediaRangeClient::new(Caller::Kernel);let first=range(&mut client,0,None).unwrap();assert!(range(&mut client,4,Some(&first.identity)).is_err());assert!(client.connection.is_none());PEER.with(|p|{let p=p.borrow();assert_eq!((p.opens,p.wires.len()),(2,3));assert!(p.fences>=2);});
  }
  #[test]fn changed_range_identity_closes_the_retained_transport(){
   let bad=match reply(4,b"efgh","",false){Step::Reply(bytes,c)=>Step::Reply(String::from_utf8(bytes).unwrap().replace("\"v1\"","\"v2\"").into_bytes(),c),_=>unreachable!()};
-  setup([reply(0,b"abcd","",false),bad]);let mut client=MediaRangeClient::new();let first=range(&mut client,0,None).unwrap();assert_eq!(range(&mut client,4,Some(&first.identity)).unwrap_err(),"media representation changed during playback");assert!(client.connection.is_none());PEER.with(|p|assert!(p.borrow().fences>=1));
+  setup([reply(0,b"abcd","",false),bad]);let mut client=MediaRangeClient::new(Caller::Kernel);let first=range(&mut client,0,None).unwrap();assert_eq!(range(&mut client,4,Some(&first.identity)).unwrap_err(),"media representation changed during playback");assert!(client.connection.is_none());PEER.with(|p|assert!(p.borrow().fences>=1));
  }
  #[test]fn timeout_cancels_and_fences_without_reconnect(){
-  setup([Step::Pending]);let mut client=MediaRangeClient::new();let result=run(client.get_range("https://media.test/movie.mp4",0,4,3,&MediaFetchCancellation::new(),None,None,None));assert_eq!(result.unwrap_err(),"cancelled");assert!(client.connection.is_none());PEER.with(|p|{let p=p.borrow();assert_eq!(p.opens,1);assert!(p.fences>=1);});
+  setup([Step::Pending]);let mut client=MediaRangeClient::new(Caller::Kernel);let result=run(client.get_range("https://media.test/movie.mp4",0,4,3,&MediaFetchCancellation::new(),None,None,None));assert_eq!(result.unwrap_err(),"cancelled");assert!(client.connection.is_none());PEER.with(|p|{let p=p.borrow();assert_eq!(p.opens,1);assert!(p.fences>=1);});
  }
  #[test]fn retention_requires_exact_http11_length_framing(){
   for raw in [b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok".as_slice(),b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokextra",b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\nok",b"HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok",b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n X-Extra: folded\r\n\r\nok",b"HTTP/1.1 200 OK\r\n\r\nok"]{assert!(!media_response_allows_reuse(raw));}

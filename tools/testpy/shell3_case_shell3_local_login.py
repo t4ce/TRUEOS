@@ -4,7 +4,7 @@
 The actual admin admission, login request arm, cancellation guard, completion,
 return, and menu loop compile unchanged. Terminal storage, delayed Cry responses,
 input decoding, and timers are fixtures; cryptographic verification is covered by
-test_cry_frontend_identity.py. No rig or account files are modified.
+remote_case_cry_frontend_identity.py. No rig or account files are modified.
 """
 
 import argparse

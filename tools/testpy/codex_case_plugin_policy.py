@@ -35,6 +35,7 @@ def item(source, pattern):
 
 def main():
     source = (CODEX / "codex-rs/features/src/lib.rs").read_text()
+    feature_policy = (CODEX / "codex-rs/features/src/feature_policy.rs").read_text()
     tests = (CODEX / "codex-rs/features/src/tests.rs").read_text()
     manager = (CODEX / "codex-rs/core-plugins/src/manager.rs").read_text()
     startup = item(manager, r"^    pub fn maybe_start_plugin_startup_tasks_for_config\b")
@@ -70,6 +71,10 @@ def main():
         ("Features", "struct", "Debug, Clone, Default, PartialEq"),
     ]:
         declarations += [f"#[derive({derives})]", item(source, rf"^pub {kind} {name}\b")]
+    declarations += [
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]",
+        item(feature_policy, r"^pub enum Audience\b"),
+    ]
     declarations += [source[registry_start:registry_end], item(source, r"^impl Feature\b")]
     methods = [
         item(source, rf"^    pub fn {name}\b") for name in [

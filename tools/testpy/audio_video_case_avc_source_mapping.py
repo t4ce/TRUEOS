@@ -174,6 +174,10 @@ def main():
             rf'^(?:pub\(crate\) )?const {name}:[^\n]+;', production, re.MULTILINE
         )[0])
     definitions = '\n'.join(constants)
+    wd = (ROOT / 'src/intel/media/wd_xyuv8888.rs').read_text()
+    for name in ('WD_WIDTH', 'WD_HEIGHT'):
+        value = re.search(rf'^pub\(crate\) const {name}: usize = (\d+);', wd, re.MULTILINE)[1]
+        definitions = definitions.replace(f'super::wd_xyuv8888::{name}', value)
     definitions += '\n#[derive(Copy, Clone, Debug, Eq, PartialEq)]\n'
     definitions += '\n'.join(item(production, signature) for signature in (
         'enum AvcRawSurfaceFormat', 'impl AvcRawSurfaceFormat', 'impl ProbeBacking',

@@ -21,6 +21,10 @@ CODEX_ROLES = CODEX / "codex-rs/arg0/src/trueos_threads.rs"
 
 
 HARNESS = r'''extern crate self as tracing;
+extern crate alloc as rust_alloc;
+pub mod alloc_prelude {
+    pub use rust_alloc::{boxed::Box, string::{String, ToString}, vec::Vec};
+}
 #[macro_export]
 macro_rules! info { ($($tokens:tt)*) => { () }; }
 #[path = @TOKIO_ROLES@] mod pool_roles;
@@ -114,12 +118,6 @@ def main() -> None:
             raise SystemExit(f"missing production source: {source}")
     with tempfile.TemporaryDirectory(prefix="trueos-codex-thread-roles-") as temporary:
         directory = Path(temporary)
-        for index, source in enumerate([TOKIO_ROLES, CODEX_ROLES]):
-            executable = directory / f"contracts-{index}"
-            subprocess.run([
-                "rustc", "--edition=2024", "--test", str(source), "-o", str(executable),
-            ], check=True)
-            subprocess.run([str(executable)], check=True)
         source = directory / "ffi.rs"
         source.write_text(HARNESS.replace("@TOKIO_ROLES@", json.dumps(str(TOKIO_ROLES)))
                           .replace("@CODEX_ROLES@", json.dumps(str(CODEX_ROLES))))

@@ -9,6 +9,18 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def toolchain() -> str:
+    """Return the repository-pinned Rust channel used by every testpy gate."""
+    match = re.search(
+        r'^channel\s*=\s*"([^"]+)"',
+        (ROOT / "rust-toolchain.toml").read_text(),
+        re.MULTILINE,
+    )
+    if not match:
+        raise RuntimeError("repository Rust toolchain channel missing")
+    return match.group(1)
+
+
 def _mask(source: str) -> str:
     """Replace comments and literals with whitespace while preserving offsets."""
     out = list(source)

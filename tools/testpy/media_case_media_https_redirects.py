@@ -36,6 +36,9 @@ PRODUCTION = "\n".join([
     between("pub(crate) fn cabi_net_fetch_bytes_start_with_context_host(", "pub(crate) fn cabi_net_fetch_post_json_bytes_start_host("),
     between("#[derive(Default)]\nstruct CabiNetFetchBytesResult", "/// Decoded `OP_BP_FETCH_POST_JSON_BYTES_START`"),
     between('pub unsafe extern "C" fn trueos_cabi_net_fetch_bytes_start_with_referrer(', "pub(crate) fn fetch_bytes_request_context("),
+    between("fn register_json_post_cancellation(", "fn cancel_json_post_operation("),
+    between("fn cancel_json_post_operation(", "fn finish_json_post_operation("),
+    between("fn finish_json_post_operation(", "#[derive(Default)]\nstruct CabiNetFetchBytesResult"),
     SOURCE[SOURCE.index("pub(crate) fn fetch_bytes_request_context("):],
 ])
 
@@ -179,10 +182,11 @@ async fn request_https_response_once_cancellable(
     mock_https_response(target,request,timeout,max_bytes,cancellation,caller).await
 }
 async fn request_https_happy_eyeballs(
-    target:&FetchTarget,request:&HttpsRequest<'_>,timeout:u32,max_bytes:usize,caller:Caller,
+    target:&FetchTarget,request:&HttpsRequest<'_>,timeout:u32,max_bytes:usize,
+    cancellation:Option<&JsonPostCancellation>,caller:Caller,
 )->Result<HttpsJsonResponse,String> {
     TRANSPORT.with(|t|t.borrow_mut().happy_calls+=1);
-    mock_https_response(target,request,timeout,max_bytes,None,caller).await
+    mock_https_response(target,request,timeout,max_bytes,cancellation,caller).await
 }
 
 struct Mutex<T>(std::sync::Mutex<T>);
@@ -192,6 +196,8 @@ impl<T> Mutex<T> {
 }
 static CABI_NET_FETCH_SEQ:core::sync::atomic::AtomicU32=core::sync::atomic::AtomicU32::new(1);
 static CABI_NET_FETCH_BYTES_RESULTS:Mutex<alloc::collections::BTreeMap<u32,CabiNetFetchBytesResult>>=
+    Mutex::new(alloc::collections::BTreeMap::new());
+static CABI_JSON_POST_CANCELLATIONS:Mutex<alloc::collections::BTreeMap<u32,alloc::sync::Arc<JsonPostCancellation>>>=
     Mutex::new(alloc::collections::BTreeMap::new());
 struct SpawnRecord {url:String,timeout:u32,max_bytes:usize,happy:bool,referrer:Option<String>,caller:Caller}
 thread_local! {
@@ -205,7 +211,7 @@ struct HostPage {payload:[u8;PAYLOAD_CAP]}
 enum DispatchOutcome {Resume}
 fn host_ptr(_:u8)->Option<*mut HostPage> {Some(VM_HOST.with(|page|page.get()))}
 fn write_response(_:u8,_:u32,status:u32,value:u64,_:u32) {VM_RESPONSE.with(|v|v.set((status,value)));}
-fn spawn_fetch_bytes(_:u32,url:String,timeout:u32,max_bytes:usize,happy:bool,referrer:Option<String>,caller:Caller) {
+fn spawn_fetch_bytes(_:u32,url:String,timeout:u32,max_bytes:usize,happy:bool,referrer:Option<String>,_:alloc::sync::Arc<JsonPostCancellation>,caller:Caller) {
     SPAWNED.with(|s|s.borrow_mut().push(SpawnRecord{url,timeout,max_bytes,happy,referrer,caller}));
 }
 mod hv {pub fn current_hull_guest_context_vm_id()->Option<u8> {crate::GUEST.with(|v|v.get().then_some(1))}}

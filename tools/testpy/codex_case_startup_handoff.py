@@ -7,7 +7,7 @@ handoff policy. This checks synchronous paint, one-shot admission, errors, and
 a queue-arrival race without a runtime, input stream, timer, or full TUI build.
 The Codex TUI tests separately cover real history and draft rendering.
 
-Run with ``python3 tools/testpy/test_codex_startup_handoff.py``. Set
+Run with ``python3 tools/testpy/codex_case_startup_handoff.py``. Set
 TRUEOS_CODEX_ROOT when the Codex checkout is not a sibling of TRUEOS.
 """
 
@@ -90,6 +90,7 @@ mod production {
 
         impl Tui {
             pub fn is_owned_screen(&self) -> bool { self.owned }
+            pub fn prepare_draw_size(&mut self) -> std::result::Result<u8, &'static str> { Ok(0) }
         }
     }
 
@@ -151,10 +152,16 @@ mod production {
         startup_protected_input_boundary: bool,
         chat_widget: Chat,
         queued_protected: bool,
+        pending_input_drain: Option<()>,
     }
 
     impl App {
         fn has_queued_startup_protected_request(&self) -> bool { self.queued_protected }
+        fn awaiting_side_replay(&mut self, _: &mut tui::Tui) -> bool { false }
+        fn root_thread_id(&self) -> Option<u64> {
+            self.primary_session_configured.map(|_| 1)
+        }
+        fn handle_draw_pre_render(&mut self, _: &mut tui::Tui, _: u8) -> Result<()> { Ok(()) }
 
         fn render_chat_widget_frame(&mut self, tui: &mut tui::Tui, _: u8) -> Result<()> {
             codex_arg0::startup_timing::record("step", "paint");

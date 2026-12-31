@@ -36,6 +36,15 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 type Result<T> = std::result::Result<T, String>;
+mod codex_utils_paths { pub mod path_uri {
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct PathUri(pub std::path::PathBuf);
+    impl PathUri {
+        pub fn from_host_native_path(path: &std::path::Path) -> Result<Self, ()> {
+            Ok(Self(path.to_path_buf()))
+        }
+    }
+} }
 static EVENTS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 fn record(event: &'static str) { EVENTS.lock().unwrap().push(event); }
 fn take_events() -> Vec<&'static str> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
@@ -52,10 +61,11 @@ mod codex_arg0 { pub mod startup_timing {
     }
 } }
 #[derive(Debug, PartialEq)]
-enum AppCommand { ListSkills { cwds: Vec<PathBuf>, force_reload: bool }, Manual }
+enum AppCommand
+    { ListSkills { cwd: codex_utils_paths::path_uri::PathUri, force_reload: bool }, Manual }
 impl AppCommand {
-    fn list_skills(cwds: Vec<PathBuf>, force_reload: bool) -> Self {
-        Self::ListSkills { cwds, force_reload }
+    fn list_skills(cwd: codex_utils_paths::path_uri::PathUri, force_reload: bool) -> Self {
+        Self::ListSkills { cwd, force_reload }
     }
 }
 #[derive(Debug)]
@@ -74,20 +84,22 @@ struct App {
 }
 #[derive(Debug, PartialEq)]
 enum AppRunControl { Continue }
+#[derive(Debug, PartialEq)]
+enum Dispatch { Done(AppRunControl) }
 impl App {
     fn new() -> Self {
         Self { config: Config { cwd: "/fixture".into() },
             startup_skills_refresh_cwd: None, inline_requests: 0 }
     }
     // Production dispatch admission, followed by an intentionally pending RPC boundary.
-    async fn dispatch(&mut self, event: AppEvent) -> Result<AppRunControl> {
+    async fn dispatch(&mut self, event: AppEvent) -> Result<Dispatch> {
 @DISPATCH_ENTRY@
         if let AppEvent::CodexOp(AppCommand::ListSkills { .. }) = event {
             self.inline_requests += 1;
             record("inline_rpc");
             std::future::pending::<()>().await;
         }
-        Ok(AppRunControl::Continue)
+        Ok(Dispatch::Done(AppRunControl::Continue))
     }
 }
 #[path = @POLICY_PATH@]
@@ -184,7 +196,7 @@ fn nonunicode_override_is_rejected_without_logging_value() {
     if cfg!(target_os="trueos") { assert!(take_events().contains(&"static_warning")); }
 }
 #[test]
-fn initial_event_returns_while_measured_background_rpc_is_pending() {
+fn initial_event_returns_while_background_rpc_is_pending() {
     take_events();
     let mut app = App::new();
     app.startup_skills_refresh_cwd = Some("/fixture".into());
@@ -194,15 +206,18 @@ fn initial_event_returns_while_measured_background_rpc_is_pending() {
     assert!(poll(work.as_mut()).is_pending());
     {
         let mut foreground = pin!(app.dispatch(automatic("/fixture")));
-        assert_eq!(poll(foreground.as_mut()), Poll::Ready(Ok(AppRunControl::Continue)));
+        assert_eq!(
+            poll(foreground.as_mut()),
+            Poll::Ready(Ok(Dispatch::Done(AppRunControl::Continue))),
+        );
     }
     assert_eq!(app.inline_requests, 0);
     assert!(app.startup_skills_refresh_cwd.is_none());
     assert!(sent.lock().unwrap().is_empty());
-    assert_eq!(take_events(), ["measure_begin", "fetch_polled", "tui_startup_skills_coalesced"]);
+    assert_eq!(take_events(), ["fetch_polled", "tui_startup_skills_coalesced"]);
     done.store(true, Ordering::Relaxed);
     assert!(poll(work.as_mut()).is_ready());
-    assert_eq!(take_events(), ["fetch_polled", "measure_end"]);
+    assert_eq!(take_events(), ["fetch_polled"]);
     assert!(matches!(&sent.lock().unwrap()[0], AppEvent::SkillsListLoaded { cwd, result: Ok(_) } if cwd == &PathBuf::from("/fixture")));
 }
 #[test]
@@ -231,7 +246,8 @@ fn changed_directory_consumes_token_without_suppressing_later_work() {
     let mut app = App::new();
     app.startup_skills_refresh_cwd = Some("/fixture".into());
     assert!(matches!(app.normalize_session_skills_refresh(automatic("/other")),
-        Some(AppEvent::CodexOp(AppCommand::ListSkills { cwds, force_reload:true })) if cwds == [PathBuf::from("/other")]));
+        Some(AppEvent::CodexOp(AppCommand::ListSkills { cwd, force_reload:true }))
+            if cwd.0 == PathBuf::from("/other")));
     assert!(app.startup_skills_refresh_cwd.is_none());
     assert!(app.normalize_session_skills_refresh(automatic("/fixture")).is_some());
 }
@@ -248,7 +264,12 @@ fn explicit_manual_command_keeps_wait_and_does_not_consume_token() {
     let mut app = App::new();
     app.startup_skills_refresh_cwd = Some("/fixture".into());
     {
-        let event = AppEvent::CodexOp(AppCommand::list_skills(vec!["/fixture".into()], true));
+        let event = AppEvent::CodexOp(AppCommand::list_skills(
+            codex_utils_paths::path_uri::PathUri::from_host_native_path(
+                std::path::Path::new("/fixture"),
+            ).unwrap(),
+            true,
+        ));
         let mut explicit = pin!(app.dispatch(event));
         assert!(poll(explicit.as_mut()).is_pending());
     }
@@ -328,8 +349,12 @@ def main():
     startup = (TUI / "app/startup.rs").read_text()
     sampler = item(startup, r"^fn startup_dispatch_sample\(")
     flow = (TUI / "chatwidget/session_flow.rs").read_text()
-    assert flow.index("self.refresh_plugin_mentions();") < flow.index("self.apply_session_info_cell(") < flow.index("AppEvent::RefreshSessionSkills {")
-    assert "self.refresh_skills_for_current_cwd(/*force_reload*/ true);" in flow
+    assert (
+        flow.index("self.refresh_plugin_mentions();")
+        < flow.index("self.apply_session_info_cell(")
+        < flow.index("self.refresh_skills_for_current_cwd(")
+    )
+    assert "self.thread_params_mode != crate::ThreadParamsMode::Cloud" in flow
     assert startup.index("app.arm_startup_skills_refresh();") < startup.index("app.refresh_startup_skills(&app_server);")
     assert startup.count("startup_dispatch_sample(") == 3  # Definition + app/server callers.
     assert "Duration::from_secs(/*secs*/ 120)" in startup
@@ -337,16 +362,14 @@ def main():
     assert "let event_name: &'static str = (&event).into();" in startup
     assert "event={event_name} op={op}" in startup
     # Preserve the existing stale-result guard and explicit/manual RPC path.
-    guard_match = re.search(
-        r"AppEvent::SkillsListLoaded \{ ref cwd, \.\. \}\s+if (?P<guard>.*?) =>\s*\{",
-        dispatch, re.S,
+    assert "self.chat_widget.session_cwd() != cwd" in dispatch
+    assert "app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud" in dispatch
+    stale_guard = (
+        "cwds_differ(cwd, self.config.cwd.as_path()) || "
+        "app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud"
     )
-    assert guard_match, "SkillsListLoaded admission guard"
-    stale_guard = guard_match.group("guard")
-    assert "cwds_differ(cwd, self.config.cwd.as_path())" in stale_guard
-    assert "app_server.thread_params_mode() == crate::ThreadParamsMode::Cloud" in stale_guard
     routing = (TUI / "app/thread_routing.rs").read_text()
-    arm = routing[routing.index("            AppCommand::ListSkills { cwds, force_reload } => {"):]
+    arm = routing[routing.index("            AppCommand::ListSkills { cwd, force_reload } => {"):]
     arm = arm[:arm.index("            AppCommand::Compact =>")]
     assert ".skills_list(" in arm and ".await," in arm
     policy = TUI / "app/startup_skills.rs"

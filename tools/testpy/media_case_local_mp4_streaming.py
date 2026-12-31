@@ -4,7 +4,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from test_http_mp4_streaming import (
+from media_case_http_mp4_streaming import (
     ROOT, access_units, demux, memory_reader, nal_bits, run_harness, source, tail,
 )
 
