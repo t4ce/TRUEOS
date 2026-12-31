@@ -490,7 +490,12 @@ fn callex_control_account(
 pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Actor, local: core::net::SocketAddr) -> Result<(), ()> {
     if let Some(vm) = crate::allports::hull_mcp_port_vm(local.port()) {
         if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }
-        return hull_mcp_instance(actor).filter(|(owner, _)| *owner == vm).map(|_| ()).ok_or(());
+        let account = hull_mcp_instance(actor)
+            .filter(|(owner, _)| *owner == vm)
+            .map(|(_, account)| account)
+            .ok_or(())?;
+        crate::r::services::hull_mcp_registry::register_listener(vm, local.port(), account);
+        return Ok(());
     }
     if !matches!(local.port(), CODEX_SQLITE_PORT | LICO_MCP_TCP_PORT | CALLEX_CONTROL_TCP_PORT) { return Ok(()); }
     if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }

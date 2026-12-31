@@ -267,6 +267,9 @@ impl Captured {
                     }
                 }
             }
+            ["mcp"] | ["adm", "mcp"] | ["hv", "mcp"] => {
+                self.write_lines(crate::r::services::hull_mcp_registry::summary_lines());
+            }
             ["exit"] => {
                 self.clear_input();
                 self.stdin_closed = true;

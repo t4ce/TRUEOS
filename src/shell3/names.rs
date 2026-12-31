@@ -497,16 +497,28 @@ pub(super) const VME_GROUP: CommandGroup = CommandGroup {
 };
 
 /// Extra noninteractive commands exposed by captured/agent sessions.
-const AGENT_EXTRA_NAMES: [CommandEntry; 1] = [CommandEntry {
-    name: "services",
-    color: RgbaColor::White,
-    group: "System",
-    summary: "Show the latest system service status snapshot.",
-    keywords: "daemons services status snapshot",
-    usage: "services",
-    interactive: false,
-    agent_safe: true,
-}];
+const AGENT_EXTRA_NAMES: [CommandEntry; 2] = [
+    CommandEntry {
+        name: "services",
+        color: RgbaColor::White,
+        group: "System",
+        summary: "Show the latest system service status snapshot.",
+        keywords: "daemons services status snapshot",
+        usage: "services",
+        interactive: false,
+        agent_safe: true,
+    },
+    CommandEntry {
+        name: "mcp",
+        color: RgbaColor::White,
+        group: "System",
+        summary: "Show live registered Hull MCP endpoints.",
+        keywords: "hull browser mcp endpoints discovery",
+        usage: "mcp",
+        interactive: false,
+        agent_safe: true,
+    },
+];
 
 pub(super) fn global_entries() -> impl Iterator<Item = &'static CommandEntry> {
     DOC_GROUPS
