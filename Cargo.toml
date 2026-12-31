@@ -232,3 +232,4 @@ symphonia-codec-aac = { path = "vendor/symphonia-codec-aac-0.5.5-trueos" }
 
 [build-dependencies]
 sha2 = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }

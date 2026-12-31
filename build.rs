@@ -33,6 +33,7 @@ fn main() {
 
     generate_portal_imports(Path::new(&manifest_dir)).expect("generate portal imports");
     generate_app_buildins();
+    generate_hyperv_app_seed(Path::new(&manifest_dir));
     generate_development_ssh_identity(Path::new(&manifest_dir))
         .expect("prepare stable development SSH identity");
 }
@@ -575,4 +576,101 @@ fn generate_app_buildins() {
         "const APP_DB_IMAGE_LEN: usize = {raw_size};\nconst APP_DB_EXPECTED_APPS: usize = {};\n", names.len()
     )).expect("generate app.db image metadata");
     println!("cargo:warning=embedding app.db image with {} buildin app(s)", names.len());
+}
+
+/// Build the fixed names HyperVMCP can advertise before AppDB or a network
+/// catalogue exists. Blueprint discovery is deliberately optional; the
+/// Buildins repository remains the fallback source even for kernel-only builds.
+fn generate_hyperv_app_seed(manifest_dir: &Path) {
+    println!("cargo:rerun-if-env-changed=TRUEOS_BLUEPRINTS_APPS_JSON");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let buildins_source = env::var_os("TRUEOS_BUILDINS_SOURCE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| manifest_dir.join("../TRUEOS-Buildins"));
+    let buildins_manifest = buildins_source.join("buildins.json");
+    println!("cargo:rerun-if-changed={}", buildins_manifest.display());
+    let mut buildins = fs::read_to_string(&buildins_manifest)
+        .ok()
+        .and_then(|text| manifest_names(&text).ok())
+        .unwrap_or_default();
+    if buildins.is_empty() {
+        println!(
+            "cargo:warning=HyperVMCP application seed has no Buildins list at {}",
+            buildins_manifest.display()
+        );
+    }
+
+    let apps_json = env::var_os("TRUEOS_BLUEPRINTS_APPS_JSON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| manifest_dir.join("../TRUEOS-Blueprints/apps.json"));
+    println!("cargo:rerun-if-changed={}", apps_json.display());
+    let mut blueprints = Vec::new();
+    match fs::read_to_string(&apps_json) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(value) => {
+                if let Some(apps) = value.get("apps").and_then(serde_json::Value::as_array) {
+                    for app in apps {
+                        let name = app.as_str().or_else(|| {
+                            app.get("name").and_then(serde_json::Value::as_str)
+                        });
+                        if let Some(name) = name.filter(|name| valid_seed_app_id(name)) {
+                            blueprints.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            Err(error) => println!(
+                "cargo:warning=optional HyperVMCP Blueprint seed skipped: {} is invalid JSON: {error}",
+                apps_json.display()
+            ),
+        },
+        Err(error) => println!(
+            "cargo:warning=optional HyperVMCP Blueprint seed skipped: {}: {error}",
+            apps_json.display()
+        ),
+    }
+
+    normalize_seed_apps(&mut buildins);
+    normalize_seed_apps(&mut blueprints);
+    blueprints.retain(|name| !buildins.iter().any(|buildin| buildin.eq_ignore_ascii_case(name)));
+    let buildin_count = buildins.len();
+    let blueprint_count = blueprints.len();
+    let mut generated = String::from(
+        "// Generated from Buildins/buildins.json and optional Blueprints/apps.json.\n",
+    );
+    generated.push_str("pub(crate) const SEEDED_BUILDINS: &[&str] = &[\n");
+    for name in buildins {
+        let _ = writeln!(generated, "    {name:?},");
+    }
+    generated.push_str("];\n");
+    generated.push_str("pub(crate) const SEEDED_BLUEPRINTS: &[&str] = &[\n");
+    for name in blueprints {
+        let _ = writeln!(generated, "    {name:?},");
+    }
+    generated.push_str("];\n");
+    println!(
+        "cargo:warning=embedding HyperVMCP app seed with {} buildins and {} blueprints",
+        buildin_count,
+        blueprint_count,
+    );
+    fs::write(out.join("hyperv-mcp-apps.rs"), generated)
+        .expect("write HyperVMCP compile-time application seed");
+}
+
+fn valid_seed_app_id(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+        })
+}
+
+fn normalize_seed_apps(names: &mut Vec<String>) {
+    names.retain(|name| valid_seed_app_id(name));
+    names.sort_by(|left, right| {
+        left.to_ascii_lowercase()
+            .cmp(&right.to_ascii_lowercase())
+            .then_with(|| left.cmp(right))
+    });
+    names.dedup_by(|left, right| left.eq_ignore_ascii_case(right));
 }

@@ -52,7 +52,7 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
             (
                 200,
                 format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"{version}","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}}}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"protocolVersion":"{version}","serverInfo":{{"name":"hyperv-mcp","version":"0.1.0"}},"capabilities":{{"tools":{{}}}},"instructions":"list_apps is preloaded from the kernel build with the Buildins seed and optional Blueprints apps.json seed. Call it before requesting an online refresh; installed and online fields report current AppDB and App Store evidence."}}}}}}}}"#
                 ),
             )
         }
@@ -72,10 +72,11 @@ pub fn handle_mcp_request(body: &[u8]) -> (u16, String) {
                 return (202, String::new());
             };
             let id = id.to_string();
+            let seed_summary = hyperv_mcp_service::seeded_catalog_description();
             (
                 200,
                 format!(
-                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"List installed buildins and blueprints plus launchable apps from the latest App Store online catalogue","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Asynchronously ask the App Store to reload the upstream catalogue, then call list_apps to observe the new revision","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch an installed app or install-and-launch an online catalogue app by ID. Wait up to 3 seconds for a directly launched app to report VM admission, failure, or exit, and return its Matrix slot when known. An online request reports App Store controller progress without claiming the requested app started. Terminal apps open in a fresh Shell3; UI4-only and headless apps stay in their Matrix slot without taking over the caller terminal","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health, installed apps, and online catalogue state","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
+                    r#"{{"jsonrpc":"2.0","id":{id},"result":{{"tools":[{{"name":"list_apps","description":"Immediate no-network catalog. {seed_summary}. Also returns installed/online evidence and tracked running instances.","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"refresh_apps","description":"Asynchronously ask the App Store to reload the upstream catalogue, then call list_apps to observe the new revision","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"start_app","description":"Launch an installed app or install-and-launch an online catalogue app by ID. Wait up to 3 seconds for a directly launched app to report VM admission, failure, or exit, and return its Matrix slot when known. An online request reports App Store controller progress without claiming the requested app started. Terminal apps open in a fresh Shell3; UI4-only and headless apps stay in their Matrix slot without taking over the caller terminal","inputSchema":{{"type":"object","properties":{{"app_id":{{"type":"string","description":"App or blueprint identifier"}},"dock_corner":{{"type":"string","enum":["TopLeft","TopRight","BottomLeft","BottomRight"]}},"target_window":{{"type":"integer","minimum":0}}}},"required":["app_id"],"additionalProperties":false}}}},{{"name":"stop_app","description":"Gracefully stop a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"pause_app","description":"Pause a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"resume_app","description":"Resume a paused app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"kill_app","description":"Force-terminate a running app handle","inputSchema":{{"type":"object","properties":{{"handle":{{"type":"integer","minimum":1}}}},"required":["handle"],"additionalProperties":false}}}},{{"name":"status","description":"Return snapshots for all tracked app handles","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}},{{"name":"predict","description":"Return a placeholder prediction for a single prompt string","inputSchema":{{"type":"object","properties":{{"input":{{"type":"string","description":"Prompt text"}}}},"required":["input"],"additionalProperties":false}}}},{{"name":"probe","description":"Check HyperVMCP service health, running app count, embedded seed counts, installed apps, and online catalogue state","inputSchema":{{"type":"object","properties":{{}},"additionalProperties":false}}}}]}}}}"#
                 ),
             )
         }
@@ -309,12 +310,14 @@ fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
         "probe" => {
             let p = hyperv_mcp_service::probe();
             let payload = format!(
-                r#"{{"healthy":{},"running_apps":{},"refresh_seq":{},"online_catalog_apps":{},"online_catalog_revision":{}}}"#,
+                r#"{{"healthy":{},"running_apps":{},"refresh_seq":{},"online_catalog_apps":{},"online_catalog_revision":{},"seeded_buildins":{},"seeded_blueprints":{}}}"#,
                 p.healthy,
                 p.running_apps,
                 p.refresh_seq,
                 p.online_catalog_apps,
-                p.online_catalog_revision
+                p.online_catalog_revision,
+                p.seeded_buildins,
+                p.seeded_blueprints
             );
             tool_ok(id, &payload)
         }
@@ -330,6 +333,7 @@ fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
         "list_apps" => {
             let apps = hyperv_mcp_service::list_apps();
             let p = hyperv_mcp_service::probe();
+            let running = hyperv_mcp_service::status();
             let mut items = String::new();
             for (idx, entry) in apps.iter().enumerate() {
                 if idx != 0 {
@@ -340,17 +344,34 @@ fn handle_tool_call(id: &str, params: &Value) -> (u16, String) {
                     hyperv_mcp_service::AppKind::Blueprint => "blueprint",
                 };
                 items.push_str(&format!(
-                    r#"{{"id":{},"kind":"{kind}","installed":{},"online":{},"launchable":true}}"#,
+                    r#"{{"id":{},"kind":"{kind}","installed":{},"online":{},"seeded":{},"launchable":true}}"#,
                     json_string(&entry.id),
                     entry.installed,
-                    entry.online
+                    entry.online,
+                    entry.seeded
+                ));
+            }
+            let mut running_items = String::new();
+            for (idx, entry) in running.iter().enumerate() {
+                if idx != 0 {
+                    running_items.push(',');
+                }
+                let vm_slot = entry.vm.map_or_else(|| String::from("null"), |vm| vm.to_string());
+                running_items.push_str(&format!(
+                    r#"{{"handle":{},"app_id":{},"matrix_slot":{},"vm_slot":{vm_slot}}}"#,
+                    entry.handle.0,
+                    json_string(&entry.app_id),
+                    json_string(&entry.slot),
                 ));
             }
             let payload = format!(
-                r#"{{"apps":[{items}],"online_catalog":{{"loaded":{},"revision":{},"app_count":{}}}}}"#,
+                r#"{{"apps":[{items}],"running":[{running_items}],"running_count":{},"online_catalog":{{"loaded":{},"revision":{},"app_count":{}}},"embedded_seed":{{"buildins":{},"blueprints":{}}}}}"#,
+                p.running_apps,
                 p.online_catalog_revision != 0,
                 p.online_catalog_revision,
-                p.online_catalog_apps
+                p.online_catalog_apps,
+                p.seeded_buildins,
+                p.seeded_blueprints
             );
             tool_ok(id, &payload)
         }

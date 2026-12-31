@@ -16,6 +16,18 @@ use spin::Mutex;
 
 use crate::shell3::service::AppLaunchSource;
 
+include!(concat!(env!("OUT_DIR"), "/hyperv-mcp-apps.rs"));
+
+pub fn seeded_catalog_description() -> String {
+    alloc::format!(
+        "Embedded Buildins ({}) include: {}. Embedded Blueprints ({}) include: {}",
+        SEEDED_BUILDINS.len(),
+        SEEDED_BUILDINS.join(", "),
+        SEEDED_BLUEPRINTS.len(),
+        SEEDED_BLUEPRINTS.join(", "),
+    )
+}
+
 /// Idle grace window before the single pull-mode AppDB instance is closed.
 pub const APPDB_IDLE_CLOSE_MS: u64 = 8_000;
 /// Bound how long an MCP launch waits for a directly launched app to reach VM admission.
@@ -47,6 +59,8 @@ pub struct AppEntry {
     pub kind: AppKind,
     pub installed: bool,
     pub online: bool,
+    /// Present in the compile-time application catalog, independently of AppDB and network state.
+    pub seeded: bool,
 }
 
 /// Request payload for `start_app`.
@@ -128,6 +142,8 @@ pub struct ProbeResult {
     pub refresh_seq: u64,
     pub online_catalog_apps: usize,
     pub online_catalog_revision: u64,
+    pub seeded_buildins: usize,
+    pub seeded_blueprints: usize,
 }
 
 /// Running app record tracked by the HyperVMCP service.
@@ -200,41 +216,62 @@ pub fn appdb_active() -> bool {
     STATE.lock().appdb_active
 }
 
-/// Advertise installed buildins/blueprints together with the last online catalogue published by
-/// the App Store. Installed entries are launchable now; online-only entries are launchable
-/// through the App Store's existing download-and-install path.
+/// Advertise the build-time application seed, installed AppDB entries, and the last online
+/// catalogue published by App Store. The seed makes the first MCP catalog read independent of
+/// network availability without pretending that uninstalled entries are already installed.
 pub fn list_apps() -> Vec<AppEntry> {
     let online = STATE.lock().catalog.clone();
     let mut apps = Vec::new();
-    for installed in crate::app_db::list().unwrap_or_default() {
-        let id = strip_bp_suffix(installed.archive.as_str());
-        let is_online = online
-            .iter()
-            .any(|entry| entry.id.eq_ignore_ascii_case(id));
+    for name in SEEDED_BUILDINS {
         apps.push(AppEntry {
-            id: String::from(id),
-            kind: if crate::app_db::is_seeded_buildin_archive(installed.archive.as_str()) {
-                AppKind::Buildin
-            } else {
-                AppKind::Blueprint
-            },
-            installed: true,
-            online: is_online,
+            id: String::from(*name),
+            kind: AppKind::Buildin,
+            installed: false,
+            online: false,
+            seeded: true,
         });
     }
-    for entry in online {
-        if apps
-            .iter()
-            .any(|installed| installed.id.eq_ignore_ascii_case(entry.id.as_str()))
-        {
+    for name in SEEDED_BLUEPRINTS {
+        if apps.iter().any(|entry| entry.id.eq_ignore_ascii_case(name)) {
             continue;
         }
         apps.push(AppEntry {
-            id: entry.id,
+            id: String::from(*name),
             kind: AppKind::Blueprint,
             installed: false,
-            online: true,
+            online: false,
+            seeded: true,
         });
+    }
+    for installed in crate::app_db::list().unwrap_or_default() {
+        let id = strip_bp_suffix(installed.archive.as_str());
+        let kind = if crate::app_db::is_seeded_buildin_archive(installed.archive.as_str()) {
+            AppKind::Buildin
+        } else {
+            AppKind::Blueprint
+        };
+        if let Some(entry) = apps.iter_mut().find(|entry| entry.id.eq_ignore_ascii_case(id)) {
+            entry.kind = kind;
+            entry.installed = true;
+        } else {
+            apps.push(AppEntry {
+                id: String::from(id),
+                kind,
+                installed: true,
+                online: false,
+                seeded: false,
+            });
+        }
+    }
+    for entry in online {
+        if let Some(app) = apps.iter_mut().find(|app| app.id.eq_ignore_ascii_case(entry.id.as_str())) {
+            app.online = true;
+        } else {
+            apps.push(AppEntry {
+                online: true,
+                ..entry
+            });
+        }
     }
     apps.sort_by(|left, right| {
         left.id
@@ -291,6 +328,7 @@ pub fn publish_online_catalog(archives: &[String]) -> Result<u64, &'static str> 
             kind: AppKind::Blueprint,
             installed: false,
             online: true,
+            seeded: false,
         });
     }
     entries.sort_by(|left, right| {
@@ -711,6 +749,8 @@ pub fn probe() -> ProbeResult {
         refresh_seq: state.refresh_seq,
         online_catalog_apps: state.catalog.len(),
         online_catalog_revision: state.catalog_revision,
+        seeded_buildins: SEEDED_BUILDINS.len(),
+        seeded_blueprints: SEEDED_BLUEPRINTS.len(),
     }
 }
 
