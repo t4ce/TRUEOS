@@ -170,6 +170,7 @@ pub const OP_BP_SHELL3_SESSION_OPEN_V1: u32 = 0x189;
 pub const OP_BP_SHELL3_SESSION_READ_V1: u32 = 0x18a;
 pub const OP_BP_SHELL3_SESSION_WRITE_V1: u32 = 0x18b;
 pub const OP_BP_SHELL3_SESSION_CONTROL_V1: u32 = 0x18c;
+pub const OP_BP_HULL_MCP_LIST_V1: u32 = 0x270;
 pub const OP_BP_LAUNCH_SCRIPT_V1: u32 = 0x186;
 pub const OP_BP_IMG_OPEN_V1: u32 = 0x17B; // NUL-separated TRUEOSFS paths -> queued/rc
 pub const OP_BP_VID_OPEN_V1: u32 = 0x182; // primary-root video path -> queued/rc
@@ -3853,6 +3854,22 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
                     u32::from_le_bytes(p[4..].try_into().unwrap()) as usize)
             }).unwrap_or(-1);
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
+            DispatchOutcome::Resume
+        }
+        OP_BP_HULL_MCP_LIST_V1 => {
+            let cap = (arg0 as usize).min(PAYLOAD_CAP);
+            let owner = crate::r::io::async_fs_cabi::owner_for_vm(vm_id);
+            match crate::r::services::hull_mcp_registry::list_for_owner(owner) {
+                Ok(bytes) if bytes.len() <= cap => {
+                    write_record_slice_response(vm_id, seq, bytes.len() as u64, &bytes);
+                }
+                Ok(_) => {
+                    write_response(vm_id, seq, STATUS_OK, (-2i64) as u64, 0);
+                }
+                Err(code) => {
+                    write_response(vm_id, seq, STATUS_OK, (code as i64) as u64, 0);
+                }
+            }
             DispatchOutcome::Resume
         }
         OP_BP_SHELL3_WINDOW_V1 => {

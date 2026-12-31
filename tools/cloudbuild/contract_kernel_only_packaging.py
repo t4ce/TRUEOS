@@ -208,13 +208,16 @@ class BuildScriptSeedTests(unittest.TestCase):
         # These two production functions are std-only; the rest of build.rs
         # needs the OS checkout and unrelated build dependencies.
         production = (build_plan.ROOT / "build.rs").read_text()
-        functions = "fn manifest_names(" + production.split("fn manifest_names(", 1)[1]
+        functions_start = production.index("fn manifest_names(")
+        functions_end = production.index("\n/// Build the fixed names HyperVMCP", functions_start)
+        functions = production[functions_start:functions_end]
         harness = cls.directory / "seed.rs"
         harness.write_text("use std::{env, fs, path::PathBuf};\n" + functions +
                            "\nfn main() { generate_app_buildins(); }\n")
         cls.binary = cls.directory / "seed"
+        channel = tomllib.loads((build_plan.ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
         subprocess.run([shutil.which("rustc"), "--edition=2021", str(harness), "-o", str(cls.binary)],
-                       cwd=cls.directory, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+                       cwd=cls.directory, env={**os.environ, "RUSTUP_TOOLCHAIN": channel},
                        check=True, capture_output=True, timeout=30)
 
     @classmethod

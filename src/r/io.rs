@@ -415,6 +415,7 @@ pub(crate) mod abi_wire;
 pub mod async_fs_cabi;
 pub mod calculator_cabi;
 pub mod fs_cabi;
+pub mod hull_mcp_cabi;
 pub mod shell3_sessions_cabi;
 pub mod input_cabi;
 pub mod vgpu_cabi;

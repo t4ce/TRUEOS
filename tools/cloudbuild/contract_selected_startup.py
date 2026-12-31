@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 from build_plan import ROOT
@@ -152,8 +153,9 @@ fn main() {
         source = directory / "startup.rs"
         source.write_text(harness)
         cls.binary = directory / "startup"
+        channel = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
         subprocess.run([shutil.which("rustc"), "--edition=2021", str(source), "-o", str(cls.binary)],
-                       cwd=directory, env={**os.environ, "RUSTUP_TOOLCHAIN": "nightly-2026-07-10"},
+                       cwd=directory, env={**os.environ, "RUSTUP_TOOLCHAIN": channel},
                        check=True, capture_output=True, text=True, timeout=30)
 
     def test_selected_defaults_and_explicit_online_startup(self):

@@ -139,10 +139,14 @@ pub(crate) fn summary_lines() -> Vec<String> {
     lines
 }
 
+pub(crate) fn list_for_owner(owner: u32) -> Result<Vec<u8>, i32> {
+    let actor = crate::r::fs::trueosfs::authorized::actor_from_owner(owner).map_err(|_| -1)?;
+    list_for_actor(actor)
+}
+
 pub(crate) fn read_for_owner(owner: u32, path: &str) -> Result<Vec<u8>, i32> {
     if !is_read(path) {
         return Err(-2);
     }
-    let actor = crate::r::fs::trueosfs::authorized::actor_from_owner(owner).map_err(|_| -1)?;
-    list_for_actor(actor)
+    list_for_owner(owner)
 }
