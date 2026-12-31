@@ -43,6 +43,9 @@ fn owner_current(owner: Owner) -> bool {
 struct State {
     head: Option<Vec<u8>>,
     body: VecDeque<u8>,
+    upload: Vec<u8>,
+    upload_expected: usize,
+    upload_ready: bool,
     terminal: Option<Result<(), i32>>,
     cancelled: bool,
     producer_done: bool,
@@ -109,6 +112,24 @@ impl ResponseSink {
 
     pub fn is_cancelled(&self) -> bool {
         self.shared.state.lock().cancelled || !owner_current(self.shared.owner)
+    }
+    /// Wait for the guest to finish uploading an exact-length request body,
+    /// then consume it once for the producer. GET/HEAD requests are immediately
+    /// ready with an empty body.
+    pub async fn take_request_body(&self) -> Result<Vec<u8>, i32> {
+        loop {
+            let observed = self.shared.changed.observe();
+            {
+                let mut state = self.shared.state.lock();
+                if state.cancelled || !owner_current(self.shared.owner) {
+                    return Err(FS_ERR_NOT_FOUND);
+                }
+                if state.upload_ready {
+                    return Ok(core::mem::take(&mut state.upload));
+                }
+            }
+            self.shared.changed.wait_after(observed).await;
+        }
     }
     pub async fn cancelled(&self) {
         loop {
@@ -254,6 +275,9 @@ pub(crate) fn start_host(owner: Owner, frame: &[u8]) -> i32 {
             state: Mutex::new(State {
                 head: None,
                 body,
+                upload: Vec::new(),
+                upload_expected: request.body_len as usize,
+                upload_ready: request.body_len == 0,
                 terminal: None,
                 cancelled: false,
                 producer_done: false,
@@ -271,6 +295,36 @@ pub(crate) fn start_host(owner: Owner, frame: &[u8]) -> i32 {
         crate::remote_work_wake::wake_cpu_for_remote_work(0);
         id as i32
     })
+}
+
+/// Append one bounded request-body chunk. The final exact-length chunk marks
+/// the upload ready; the producer consumes the owned bytes once.
+pub(crate) fn write_body_host(owner: Owner, id: u32, bytes: &[u8]) -> i32 {
+    if bytes.is_empty() || bytes.len() > MAX_FRAME_BYTES {
+        return FS_ERR_BAD_PARAM;
+    }
+    let shared = match accessible(owner, id) {
+        Ok(value) => value,
+        Err(code) => return code,
+    };
+    let mut state = shared.state.lock();
+    if state.cancelled || state.upload_ready {
+        return FS_ERR_BAD_PARAM;
+    }
+    if state.upload.len().checked_add(bytes.len()).is_none_or(|len| len > state.upload_expected) {
+        return FS_ERR_TOO_LARGE;
+    }
+    if state.upload.try_reserve(bytes.len()).is_err() {
+        return FS_ERR_NO_SPACE;
+    }
+    state.upload.extend_from_slice(bytes);
+    state.upload_ready = state.upload.len() == state.upload_expected;
+    let ready = state.upload_ready;
+    drop(state);
+    if ready {
+        shared.changed.notify_all();
+    }
+    0
 }
 
 /// Empty output is a non-consuming length query, including after body EOF.
@@ -468,6 +522,7 @@ pub(crate) enum VmCommand {
     Start,
     Head { id: u32, cap: usize },
     Read { id: u32, cap: usize },
+    Body { id: u32, cap: usize },
     Discard { id: u32 },
 }
 pub(crate) fn decode_vm_command(
@@ -484,10 +539,26 @@ pub(crate) fn decode_vm_command(
             Err(FS_ERR_BAD_PARAM)
         };
     }
-    if request_len != 0 || arg0 == 0 || arg0 > i32::MAX as u64 {
+    if arg0 == 0 || arg0 > i32::MAX as u64 {
         return Err(FS_ERR_BAD_PARAM);
     }
     let id = arg0 as u32;
+    if op == OP_BP_HTTP_REQUEST_BODY_V1 {
+        return if arg1 != 0
+            && arg1 <= MAX_BODY_READ_BYTES as u64
+            && request_len as u64 == arg1
+        {
+            Ok(VmCommand::Body {
+                id,
+                cap: request_len,
+            })
+        } else {
+            Err(FS_ERR_BAD_PARAM)
+        };
+    }
+    if request_len != 0 {
+        return Err(FS_ERR_BAD_PARAM);
+    }
     match op {
         OP_BP_HTTP_REQUEST_HEAD_V1 if arg1 <= MAX_FRAME_BYTES as u64 => Ok(VmCommand::Head {
             id,
@@ -546,6 +617,37 @@ pub unsafe extern "C" fn trueos_cabi_net_http_request_start_v1(
         ) as i32
     } else {
         current_owner().map_or(FS_ERR_NOT_FOUND, |owner| start_host(owner, bytes))
+    }
+}
+
+/// Upload one bounded POST-body chunk. The wire starts the request only after
+/// the exact declared body length arrives.
+/// # Safety
+/// `data` must reference `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn trueos_cabi_net_http_request_body_v1(
+    id: u32,
+    data: *const u8,
+    len: usize,
+) -> i32 {
+    if id == 0 || data.is_null() || len == 0 || len > MAX_BODY_READ_BYTES {
+        return FS_ERR_BAD_PARAM;
+    }
+    let Some(bytes) = crate::native_abi::abi_read_bytes(data, len) else {
+        return FS_ERR_BAD_PARAM;
+    };
+    if crate::hv::current_hull_guest_context_vm_id().is_some() {
+        guest_call(
+            trueos_vm::vmcall::OP_BP_HTTP_REQUEST_BODY_V1,
+            u64::from(id),
+            len as u64,
+            bytes,
+            &mut [],
+        ) as i32
+    } else {
+        current_owner().map_or(FS_ERR_NOT_FOUND, |owner| {
+            write_body_host(owner, id, bytes)
+        })
     }
 }
 /// # Safety

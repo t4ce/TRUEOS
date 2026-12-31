@@ -99,21 +99,26 @@ async fn cancelled_or<F: Future>(
     })
     .await
 }
-struct Empty;
-impl Body for Empty {
+struct Upload(Vec<u8>);
+impl Body for Upload {
     type Data = Bytes;
     type Error = Infallible;
     fn poll_frame(
         self: Pin<&mut Self>,
         _: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        Poll::Ready(None)
+        let this = self.get_mut();
+        if this.0.is_empty() {
+            Poll::Ready(None)
+        } else {
+            Poll::Ready(Some(Ok(Frame::data(Bytes::from(core::mem::take(&mut this.0))))))
+        }
     }
     fn is_end_stream(&self) -> bool {
-        true
+        self.0.is_empty()
     }
     fn size_hint(&self) -> SizeHint {
-        SizeHint::with_exact(0)
+        SizeHint::with_exact(self.0.len() as u64)
     }
 }
 struct Activity {
@@ -423,6 +428,7 @@ async fn connect(
 async fn exchange(
     slot: &Arc<Slot>,
     request: &RequestOwned,
+    upload: Vec<u8>,
     sink: &ResponseSink,
 ) -> Result<(), i32> {
     let (uri, host, port, tls) = parse(request)?;
@@ -449,13 +455,14 @@ async fn exchange(
     let mut builder = hyper::client::conn::http1::Builder::new();
     builder.max_headers(128).max_buf_size(32 * 1024);
     let (mut sender, connection) = builder
-        .handshake::<_, Empty>(io)
+        .handshake::<_, Upload>(io)
         .await
         .map_err(|_| NET_ERR_HTTP)?;
     let mut builder = hyper::Request::builder()
         .method(match request.method {
             Method::Get => hyper::Method::GET,
             Method::Head => hyper::Method::HEAD,
+            Method::Post => hyper::Method::POST,
         })
         .uri(uri.path_and_query().map(|v| v.as_str()).unwrap_or("/"))
         .header(hyper::header::HOST, uri.authority().unwrap().as_str());
@@ -480,7 +487,7 @@ async fn exchange(
     if !accept_encoding {
         builder = builder.header(hyper::header::ACCEPT_ENCODING, "identity");
     }
-    let outgoing = builder.body(Empty).map_err(|_| FS_ERR_BAD_PARAM)?;
+    let outgoing = builder.body(Upload(upload)).map_err(|_| FS_ERR_BAD_PARAM)?;
     let exchanging = async {
         let mut response = sender.send_request(outgoing).await.map_err(|error| {
             if error.is_parse() {
@@ -581,6 +588,13 @@ async fn exchange(
 const NET_PENDING_LOCAL: i32 = -116;
 /// Service wrapper keeps this future alive through the real two-level fence.
 pub async fn start_exchange(request: RequestOwned, sink: ResponseSink) {
+    let upload = match sink.take_request_body().await {
+        Ok(body) => body,
+        Err(error) => {
+            sink.finish(Err(error));
+            return;
+        }
+    };
     let result = cancelled_or(
         crate::r::readiness::wait_for(
             crate::r::readiness::NET_ANY_CONFIGURED | crate::r::readiness::TLS_SOCKET_SERVICE_READY,
@@ -608,7 +622,7 @@ pub async fn start_exchange(request: RequestOwned, sink: ResponseSink) {
         }
         Timer::after(Duration::from_millis(1)).await;
     };
-    let result = exchange(&slot, &request, &sink).await;
+    let result = exchange(&slot, &request, upload, &sink).await;
     sink.finish(result);
     // Stop the TLS producer first, then fence all old lower commands/sockets and
     // drain lower events. The slot stays busy/quarantined until this ACK arrives.

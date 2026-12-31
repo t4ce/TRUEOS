@@ -12,8 +12,9 @@ mod tests {
         *crate::vcabi::MOCK.lock()=None;
         *crate::vmcall::RESULT.lock()=(1,0,0);
     }
-    fn request()->RequestOwned {RequestOwned{method:Method::Get,url:"https://example.test/a?q=1".into(),headers:vec![Header{name:"x-repeat".into(),value:vec![128,255]},Header{name:"x-repeat".into(),value:b"second".to_vec()}],timeouts:Timeouts::default()}}
+    fn request()->RequestOwned {RequestOwned{method:Method::Get,url:"https://example.test/a?q=1".into(),headers:vec![Header{name:"x-repeat".into(),value:vec![128,255]},Header{name:"x-repeat".into(),value:b"second".to_vec()}],body_len:0,timeouts:Timeouts::default()}}
     fn frame()->Vec<u8> {wire::encode_request(&request()).unwrap()}
+    fn post(body_len:u32)->RequestOwned {RequestOwned{method:Method::Post,url:"https://example.test/post".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body_len,timeouts:Timeouts::default()}}
     fn start(owner:Owner)->(u32,ResponseSink) {
         let id=start_host(owner,&frame());assert!(id>0,"{id}");
         let pending=REGISTRY.lock().pending.pop_front().unwrap();assert_eq!(pending.request,request());
@@ -30,6 +31,25 @@ mod tests {
         assert_eq!(wire::decode_request(&wire::encode_request(&req).unwrap()).unwrap(),req);
         let h=head();assert_eq!(wire::decode_head(&wire::encode_head(&h).unwrap()).unwrap(),h);
         assert_eq!(h.values("X-Repeat").collect::<Vec<_>>(),[&[128,255][..],&b"second"[..]]);
+    }
+    #[test] fn post_request_waits_for_exact_chunked_body_before_production() {
+        reset();
+        let spec=post(11);
+        let frame=wire::encode_request(&spec).unwrap();
+        assert_eq!(&frame[..4],b"THQ2");
+        assert_eq!(wire::decode_request(&frame).unwrap(),spec);
+        let id=start_host(Owner::Kernel,&frame);assert!(id>0);
+        let sink=REGISTRY.lock().pending.pop_front().unwrap().sink;
+        let(count,waker)=waker();let mut cx=Context::from_waker(&waker);
+        let mut body=std::pin::pin!(sink.take_request_body());
+        assert!(body.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(write_body_host(Owner::Kernel,id as u32,b"hello "),0);
+        assert!(body.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(write_body_host(Owner::Kernel,id as u32,b"world"),0);
+        assert_eq!(write_body_host(Owner::Kernel,id as u32,b"!"),FS_ERR_BAD_PARAM);
+        assert_eq!(body.as_mut().poll(&mut cx),Poll::Ready(Ok(b"hello world".to_vec())));
+        assert!(count.0.load(Ordering::SeqCst)>0);
+        assert_eq!(discard_host(Owner::Kernel,id as u32),0);
     }
     #[test] fn codec_all_truncations_trailing_reserved_method_and_count_rejected() {
         let f=frame();for len in 0..f.len(){assert!(wire::decode_request(&f[..len]).is_err(),"{len}");}

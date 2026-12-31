@@ -26,6 +26,10 @@ mod hv {
 mod r {
     pub mod services {
         pub mod hull_download_service { pub const PREFIX: &str = "vFile:hulldownloads/"; }
+        pub mod hull_mcp_registry { pub const VFILE_PREFIX: &str = "vFile:hull-mcp/"; }
+        pub mod audio_http {
+            pub mod voice { pub const VMIC_VFILE_PREFIX: &str = "vFile:audio-voice/"; }
+        }
         pub mod codex_input_service { pub const VFILE_PREFIX: &str = "vFile:codex-input/"; }
         pub mod ide_workspace_service {
             pub fn is_read(_: &str) -> bool { false }

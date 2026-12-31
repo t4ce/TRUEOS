@@ -31,6 +31,7 @@ pub mod vmcall {
     pub const OP_BP_HTTP_REQUEST_HEAD_V1:u32=0x251;
     pub const OP_BP_HTTP_REQUEST_READ_V1:u32=0x252;
     pub const OP_BP_HTTP_REQUEST_DISCARD_V1:u32=0x253;
+    pub const OP_BP_HTTP_REQUEST_BODY_V1:u32=0x254;
     pub const STATUS_OK:u32=0;
     pub static RESULT:crate::Mutex<(u32,u64,usize)>=crate::Mutex::new((1,0,0));
     pub fn call_with_payload_reported_len(_:u32,_:u64,_:u64,_:&[u8],_:&mut[u8])->(u32,u64,usize) {*RESULT.lock()}
@@ -100,6 +101,7 @@ mod vcabi {
     pub static MOCK:Mutex<Option<Mock>>=Mutex::new(None);
     fn mocked<T>(f:impl FnOnce(&mut Mock)->T)->Option<T> {MOCK.lock().as_mut().map(f)}
     pub unsafe fn trueos_cabi_net_http_request_start_v1(p:*const u8,n:usize)->i32 {mocked(|m|m.start).unwrap_or_else(||unsafe{r::net::http_request_cabi::trueos_cabi_net_http_request_start_v1(p,n)})}
+    pub unsafe fn trueos_cabi_net_http_request_body_v1(id:u32,p:*const u8,n:usize)->i32 {mocked(|_|0).unwrap_or_else(||unsafe{r::net::http_request_cabi::trueos_cabi_net_http_request_body_v1(id,p,n)})}
     pub unsafe fn trueos_cabi_net_http_request_head_v1(id:u32,p:*mut u8,n:usize)->isize {
         if let Some(value)=mocked(|m|{if n==0 {m.query} else {let copied=m.head.len().min(n);unsafe{std::ptr::copy_nonoverlapping(m.head.as_ptr(),p,copied)};m.head_read}}) {return value;}
         unsafe{r::net::http_request_cabi::trueos_cabi_net_http_request_head_v1(id,p,n)}

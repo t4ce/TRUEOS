@@ -2,16 +2,16 @@
 use alloc::{boxed::Box, format, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 use spin::Mutex;
-use trueos_time::{Duration, Timer};
+use trueos_time::{Duration, Instant, Timer};
 #[path = "download_queue.rs"]
 mod queue;
 use crate::r::cabi_codes::*;
 use crate::r::fs::trueosfs::authorized::Actor;
 use crate::r::net::wall::Caller;
-use queue::{Next, Queue};
+use queue::{Next, Queue, ReplyError};
 
 pub const PREFIX: &str = "vFile:hulldownloads/";
-pub const MAX_FRAME: usize = queue::MAX_RECEIVED_FRAME;
+pub const MAX_FRAME: usize = queue::MAX_SERVICE_FRAME;
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 
 fn buildin_caller(owner: u32, actor: Actor, expected: &str) -> Result<(Caller, u64), i32> {
@@ -37,11 +37,32 @@ fn generation(path: &str, operation: &str) -> Result<u64, i32> {
         .ok_or(FS_ERR_BAD_PARAM)
 }
 pub fn read_for_owner(owner: u32, actor: Actor, path: &str) -> Result<Vec<u8>, i32> {
+    if let Some(token) = path
+        .strip_prefix(PREFIX)
+        .and_then(|path| path.strip_prefix("reply/"))
+        .and_then(|token| token.parse::<u64>().ok())
+    {
+        let (_, run) = buildin_caller(owner, actor, "hull.bp")?;
+        return match QUEUE
+            .lock()
+            .take_reply(owner, run, token, Instant::now().as_millis())
+            .map_err(|_| FS_ERR_BAD_PARAM)?
+        {
+            Some(bytes) => Ok(bytes),
+            None => Ok(vec![b'W']),
+        };
+    }
     let generation = generation(path, "next/")?;
     let (_, run) = buildin_caller(owner, actor, "trauma.bp")?;
     match QUEUE
         .lock()
-        .next(generation, owner, run)
+        .next_at(
+            generation,
+            owner,
+            run,
+            Instant::now().as_millis(),
+            queue::IDLE_LINGER_MS,
+        )
         .map_err(|_| FS_ERR_BAD_PARAM)?
     {
         Next::Job(bytes) => Ok(bytes),
@@ -91,6 +112,59 @@ pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Re
             spawner.spawn(task);
         }
         return Ok(());
+    }
+    if path == "vFile:hulldownloads/fetch" {
+        if !queue::valid_fetch(bytes) {
+            return Err(FS_ERR_BAD_PARAM);
+        }
+        let (caller, run) = buildin_caller(owner, actor, "hull.bp")?;
+        let url_len = usize::from(u16::from_le_bytes(
+            bytes[9..11].try_into().map_err(|_| FS_ERR_BAD_PARAM)?,
+        ));
+        let url = core::str::from_utf8(&bytes[17..17 + url_len]).map_err(|_| FS_ERR_BAD_PARAM)?;
+        crate::r::net::https::authorize_url_for_caller(url, caller)
+            .map_err(|_| FS_ERR_PERMISSION_DENIED)?;
+        let spawner = crate::workers::pick_background_spawner().ok_or(FS_ERR_IO)?;
+        let mut queue = QUEUE.lock();
+        let id = queue
+            .submit_fetch(bytes, owner, run)
+            .map_err(|_| FS_ERR_NO_SPACE)?;
+        if let Some(generation) = queue.begin() {
+            let task = match launch_worker(generation, None) {
+                Ok(task) => task,
+                Err(_) => {
+                    queue.cancel_pending(id);
+                    queue.failed(generation);
+                    return Err(FS_ERR_NO_SPACE);
+                }
+            };
+            spawner.spawn(task);
+        }
+        return Ok(());
+    }
+    if let Some((generation, id)) = path
+        .strip_prefix(PREFIX)
+        .and_then(|path| path.strip_prefix("reply/"))
+        .and_then(|path| path.split_once('/'))
+        .and_then(|(generation, id)| {
+            Some((generation.parse::<u64>().ok()?, id.parse::<u64>().ok()?))
+        })
+    {
+        let (_, run) = buildin_caller(owner, actor, "trauma.bp")?;
+        return QUEUE
+            .lock()
+            .put_reply(
+                generation,
+                owner,
+                run,
+                id,
+                bytes,
+                Instant::now().as_millis(),
+            )
+            .map_err(|error| match error {
+                ReplyError::Full => FS_ERR_NO_SPACE,
+                ReplyError::Invalid => FS_ERR_BAD_PARAM,
+            });
     }
     let generation = generation(path, "done/")?;
     let id = u64::from_le_bytes(bytes.try_into().map_err(|_| FS_ERR_BAD_PARAM)?);

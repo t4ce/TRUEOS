@@ -347,6 +347,7 @@ pub const OP_BP_HTTP_REQUEST_START_V1: u32 = 0x250;
 pub const OP_BP_HTTP_REQUEST_HEAD_V1: u32 = 0x251;
 pub const OP_BP_HTTP_REQUEST_READ_V1: u32 = 0x252;
 pub const OP_BP_HTTP_REQUEST_DISCARD_V1: u32 = 0x253;
+pub const OP_BP_HTTP_REQUEST_BODY_V1: u32 = 0x254;
 pub const OP_BP_HTTP_AUDIO_CLIP_SUBMIT_V1: u32 = trueos_vm::vmcall::OP_BP_HTTP_AUDIO_CLIP_SUBMIT_V1;
 pub const OP_BP_HTTP_AUDIO_STREAM_V1: u32 = trueos_vm::vmcall::OP_BP_HTTP_AUDIO_STREAM_V1;
 pub const OP_BP_STDIO_IS_TERMINAL_V1: u32 = trueos_vm::vmcall::OP_BP_STDIO_IS_TERMINAL_V1;
@@ -4667,7 +4668,8 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             DispatchOutcome::Resume
         }
         OP_BP_HTTP_REQUEST_START_V1 | OP_BP_HTTP_REQUEST_HEAD_V1
-        | OP_BP_HTTP_REQUEST_READ_V1 | OP_BP_HTTP_REQUEST_DISCARD_V1 => {
+        | OP_BP_HTTP_REQUEST_READ_V1 | OP_BP_HTTP_REQUEST_DISCARD_V1
+        | OP_BP_HTTP_REQUEST_BODY_V1 => {
             use crate::r::net::http_request_cabi::{self as http, VmCommand};
             let Ok(command) = http::decode_vm_command(op, arg0, arg1, req_len as usize) else {
                 write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
@@ -4695,6 +4697,10 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
                     let out = unsafe { &mut (&mut (*p).payload)[..cap] };
                     let rc = http::read_host(owner, id, out);
                     (rc, if rc > 0 { rc as usize } else { 0 })
+                }
+                VmCommand::Body { id, cap } => {
+                    let input = unsafe { &(&(*p).payload)[..cap] };
+                    (http::write_body_host(owner, id, input) as isize, 0)
                 }
                 VmCommand::Discard { id } => (http::discard_host(owner, id) as isize, 0),
             };
