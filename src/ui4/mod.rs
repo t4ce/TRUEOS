@@ -22,6 +22,7 @@ mod context_menu;
 pub(crate) use context_menu::{CONTEXT_MENU_FONT_HEIGHT, CONTEXT_MENU_FONT_WIDTH};
 mod cursor_frame_inout;
 mod damage;
+mod desktop_gesture;
 mod display_metrics;
 pub(crate) use display_metrics::{physical_extent_pixels, physical_extent_pixels_fraction};
 pub(crate) mod drag_drop;

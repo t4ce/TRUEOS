@@ -109,6 +109,14 @@ pub mod gfx {
     pub const SCREENSHOT_CAPTURE_ENABLED: bool = false;
 }
 
+pub mod ui4 {
+    /// Maximum press-to-press interval for a desktop double click. A pair at
+    /// exactly this boundary still counts; later presses start a new pair.
+    pub const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS: u64 = 500;
+    /// Minimum time between shell launches requested for the same cursor.
+    pub const DESKTOP_SHELL_LAUNCH_MIN_INTERVAL_MS: u64 = 1_000;
+}
+
 pub mod media_encode {
     // Single source of truth for stream pacing and AVC SPS VUI timing.
     // The encoder currently validates the 40, 50 and 60 Hz operating points.
