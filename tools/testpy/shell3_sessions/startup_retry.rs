@@ -235,8 +235,8 @@ mod shell3 {
     }
     struct MatrixSlots;
     impl MatrixSlots {
-        fn echo(_: Option<&str>, _: Option<u64>, error: String) {
-            WORLD.with_borrow_mut(|world| world.errors.push(error));
+        fn echo(_: Option<&str>, _: Option<u64>, error: impl Into<String>) {
+            WORLD.with_borrow_mut(|world| world.errors.push(error.into()));
         }
     }
     pub(crate) struct QueuedApp { slot: String, lifetime: u64 }
