@@ -14,7 +14,7 @@ bench = false
 
 [dependencies]
 r-efi = "=5.3.0"
-microfont = { path = "../../TRUEOS-V/vendor/microfont", default-features = false, features = ["hex"] }
+microfont = { path = "../../../TRUEOS-V/vendor/microfont", default-features = false, features = ["hex"] }
 
 [profile.dev]
 panic = "abort"
