@@ -177,6 +177,22 @@ impl Queue {
         self.idle_since_ms = None;
         !self.pending.is_empty()
     }
+
+    /// Retire a running generation whose worker owner was never bound. This
+    /// happens when the launch observer did not publish `started`, for example
+    /// a worker VM that was admitted but never reached its first guest poll.
+    pub fn recover_unowned(&mut self) -> bool {
+        if !self.running || self.owner.is_some() {
+            return false;
+        }
+        while let Some(job) = self.active.pop_back() {
+            self.pending.push_front(job);
+        }
+        self.running = false;
+        self.owner = None;
+        self.idle_since_ms = None;
+        true
+    }
     fn authorize(&self, generation: u64, owner: u32, run: u64) -> Result<bool, ()> {
         if !self.running || generation != self.generation {
             return Err(());
@@ -501,6 +517,18 @@ mod tests {
         assert!(q.next(g, 7, 9).is_err());
         assert!(!q.failed(g));
         assert!(matches!(q.next(new, 7, 9), Ok(Next::Job(_))));
+    }
+    #[test]
+    fn unowned_running_generation_can_be_recovered_and_readmitted() {
+        let mut q = Queue::new();
+        let id = q.submit(&payload(1)).unwrap();
+        let stale = q.begin().unwrap();
+        assert!(q.recover_unowned());
+        assert!(!q.running);
+        let generation = q.begin().unwrap();
+        assert_ne!(stale, generation);
+        q.started(generation, 7, 9);
+        assert_eq!(job_id(q.next(generation, 7, 9).unwrap()), id);
     }
     #[test]
     fn warm_worker_lingers_for_burst_window_before_draining() {
