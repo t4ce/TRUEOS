@@ -9,6 +9,7 @@ dependencies = [
  "acpi",
  "aes",
  "aml",
+ "arf",
  "atomic-waker",
  "base64",
  "bytes",
@@ -184,6 +185,12 @@ name = "anyhow"
 version = "1.0.104"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+
+[[package]]
+name = "arf"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1498c1cd0769a402cde7028a6f6565b6a2444bd1dde2e0f2f582aec5d61c8ed6"
 
 [[package]]
 name = "ascii"

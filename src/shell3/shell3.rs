@@ -58,6 +58,7 @@ pub mod net;
 pub(crate) mod sessions;
 mod captured;
 mod ssh;
+mod ssh_ai;
 mod ssh_boot;
 pub(crate) mod rdp;
 mod rdp_channel;

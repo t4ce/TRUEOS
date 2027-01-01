@@ -310,13 +310,19 @@ impl<'a> Runner<'a, server::Server> {
     /// End a server shell with an exit status, EOF, and channel close.
     /// Call once, after application data and pending wire output are drained.
     pub fn send_session_exit(&mut self, channel: &ChanHandle) -> Result<()> {
+        self.send_session_exit_status(channel, 0)
+    }
+
+    /// Like [`send_session_exit`], with an explicit exit status for exec
+    /// channels that carry a command result rather than an interactive shell.
+    pub fn send_session_exit_status(&mut self, channel: &ChanHandle, status: u32) -> Result<()> {
         let num = self.conn.channels.by_handle_mut(channel).send_num()?;
         let mut sender = self.traf_out.sender(&mut self.keys);
         sender.send(packets::ChannelRequest {
             num,
             want_reply: false,
             req: packets::ChannelReqType::ExitStatus(packets::ExitStatus {
-                status: 0,
+                status,
             }),
         })?;
         self.send_channel_eof(channel)?;

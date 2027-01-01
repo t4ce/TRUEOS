@@ -88,6 +88,8 @@ pub(super) struct Session {
     authenticated: bool,
     access_account: Option<trueos_crypto::AccountId>,
     shell_requested: bool,
+    ai_mode: bool,
+    exec: Option<AiExec>,
     rdp: Option<super::rdp_channel::Channel>,
     runnable: bool,
     size: Option<(usize, usize)>,
@@ -95,8 +97,15 @@ pub(super) struct Session {
     pub closed: bool,
 }
 
+struct AiExec {
+    output: Vec<u8>,
+    offset: usize,
+    status: u32,
+    exit_sent: bool,
+}
+
 impl Session {
-    pub fn new() -> Result<Self, crate::crypt::CryError> {
+    pub fn new(ai_mode: bool) -> Result<Self, crate::crypt::CryError> {
         let seed = super::ssh_boot::host_seed()?;
         let mut runner = Runner::new_server_owned();
         runner
@@ -116,6 +125,8 @@ impl Session {
             authenticated: false,
             access_account: None,
             shell_requested: false,
+            ai_mode,
+            exec: None,
             rdp: None,
             runnable: false,
             size: None,
@@ -153,8 +164,10 @@ impl Session {
         if self.closed || self.finished {
             return;
         }
-        if !self.shell_requested && !self.rdp.as_ref().is_some_and(|rdp| rdp.initialized())
-            && trueos_time::Instant::now() >= self.deadline {
+        let waiting_for_channel = !self.shell_requested
+            && self.exec.is_none()
+            && !self.rdp.as_ref().is_some_and(|rdp| rdp.initialized());
+        if waiting_for_channel && trueos_time::Instant::now() >= self.deadline {
             self.closed = true;
             if let Some(completion) = &self.auth {
                 completion.cancelled.store(true, Ordering::Release);
@@ -290,7 +303,8 @@ impl Session {
                             }
                         }
                         ServEvent::SessionShell(h) => {
-                            if self.authenticated
+                            if !self.ai_mode
+                                && self.authenticated
                                 && self.size.is_some()
                                 && !self.shell_requested
                                 && self.rdp.is_none()
@@ -308,7 +322,8 @@ impl Session {
                         ServEvent::SessionSubsystem(h) => {
                             let account = self.access_account
                                 .filter(|account| crate::crypt::local_shell_account() == Some(*account));
-                            if let Some(account) = account
+                            if !self.ai_mode
+                                && let Some(account) = account
                                 && self.authenticated && !self.shell_requested && self.rdp.is_none()
                                 && self.channel.as_ref().is_some_and(|c| c.num() == h.channel())
                                 && h.command()? == "trueos-rdp"
@@ -317,7 +332,29 @@ impl Session {
                                 self.rdp = Some(super::rdp_channel::Channel::new(account));
                             } else { h.fail()?; }
                         }
-                        ServEvent::SessionExec(h) => h.fail()?,
+                        ServEvent::SessionExec(h) => {
+                            let allowed = self.ai_mode
+                                && self.authenticated
+                                && self.exec.is_none()
+                                && !self.shell_requested
+                                && self.rdp.is_none()
+                                && self
+                                    .channel
+                                    .as_ref()
+                                    .is_some_and(|c| c.num() == h.channel());
+                            if allowed {
+                                let reply = super::ssh_ai::run(h.command()?);
+                                h.succeed()?;
+                                self.exec = Some(AiExec {
+                                    output: reply.bytes,
+                                    offset: 0,
+                                    status: reply.status,
+                                    exit_sent: false,
+                                });
+                            } else {
+                                h.fail()?;
+                            }
+                        }
                         ServEvent::SessionEnv(h) => h.fail()?,
                         ServEvent::Defunct => self.closed = true,
                         ServEvent::PollAgain => {}
@@ -375,11 +412,34 @@ impl Session {
                         progressed |= count != 0;
                     }
                 }
+                if let Some(exec) = self.exec.as_mut() {
+                    if !exec.exit_sent {
+                        let remaining = &exec.output[exec.offset..];
+                        if !remaining.is_empty() {
+                            let count =
+                                self.runner.write_channel(channel, ChanData::Normal, remaining)?;
+                            if count == 0 {
+                                self.runnable = true;
+                            } else {
+                                exec.offset += count;
+                                progressed = true;
+                            }
+                        }
+                        if exec.offset == exec.output.len() {
+                            self.runner.send_session_exit_status(channel, exec.status)?;
+                            exec.exit_sent = true;
+                            self.finished = true;
+                        }
+                    }
+                }
             }
             if self.closed || !progressed {
                 self.runnable = false;
                 break;
             }
+        }
+        if self.exec.as_ref().is_some_and(|exec| !exec.exit_sent) {
+            self.runnable = true;
         }
         if !self.finished
             && terminal
@@ -407,7 +467,7 @@ impl Session {
     }
 
     pub(super) fn next_deadline(&self) -> Option<trueos_time::Instant> {
-        (!self.closed && !self.finished && !self.shell_requested
+        (!self.closed && !self.finished && self.exec.is_none() && !self.shell_requested
             && !self.rdp.as_ref().is_some_and(|rdp| rdp.initialized()))
             .then_some(self.deadline)
     }

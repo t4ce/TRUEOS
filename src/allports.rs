@@ -41,6 +41,10 @@ pub mod services {
     pub const NET_SHELL_TCP_PORT: u16 = 4245;
     /// Shell3 plaintext TTY bring-up; reserved for the future SSH transport.
     pub const SHELL3_TCP_PORT: u16 = well_known::SSH;
+    /// SSH transport for AI sessions. Same authentication, but the shell
+    /// request resolves to a plain-text command channel instead of the
+    /// interactive Shell3 TUI.
+    pub const SHELL3_AI_SSH_PORT: u16 = 2222;
     pub const VM_STORE_REPL_PORT: u16 = 32_123;
     pub const TRUEOS_DISCOVERY_UDP_PORT: u16 = 32_343;
     /// Loopback handoff from the shared LAN listener to the Swarm Blueprint.

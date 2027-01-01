@@ -20,6 +20,110 @@ pub(super) fn start(frontend: Frontend) -> Result<(), String> {
     Ok(())
 }
 
+/// Non-interactive live-log snapshot for the AI SSH command channel.
+///
+/// Supported forms are `tail [n]` and `grep <pattern> [n]`. The AI leg uses
+/// plain text here instead of the interactive Log menu.
+pub(super) fn dump(args: &str) -> Vec<String> {
+    let mut parts = args.split_whitespace();
+    let Some(command) = parts.next() else {
+        return vec![String::from("usage: log tail [n] | log grep <pattern> [n]")];
+    };
+    let (filter, limit) = match command {
+        "tail" => {
+            let count = parts
+                .next()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(40)
+                .clamp(1, 256);
+            (None, count)
+        }
+        "grep" => {
+            let Some(pattern) = parts.next() else {
+                return vec![String::from("usage: log grep <pattern> [n]")];
+            };
+            let count = parts
+                .next()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(80)
+                .clamp(1, 256);
+            (Some(pattern.to_ascii_lowercase()), count)
+        }
+        _ => return vec![String::from("usage: log tail [n] | log grep <pattern> [n]")],
+    };
+
+    // The AI shell is a diagnostic reader, so start from the oldest retained
+    // bytes in the bounded ring rather than only logs written after attach.
+    let mut cursor = 0;
+    let mut buffer = vec![0u8; 4096];
+    let mut stream = Stream::default();
+    for _ in 0..64 {
+        let Some((count, lost)) =
+            crate::log_os::logtotcp::copy_for_screen(&mut cursor, &mut buffer)
+        else {
+            break;
+        };
+        if count == 0 && lost == 0 {
+            break;
+        }
+        stream.feed(&buffer[..count], lost);
+    }
+    if !stream.pending.is_empty() {
+        stream.flush();
+    }
+
+    let matched: Vec<String> = match filter {
+        None => stream.lines.into_iter().collect(),
+        Some(pattern) => stream
+            .lines
+            .into_iter()
+            .filter(|line| line.to_ascii_lowercase().contains(&pattern))
+            .collect(),
+    };
+    if matched.len() > limit {
+        matched[matched.len() - limit..].to_vec()
+    } else if matched.is_empty() {
+        vec![String::from("(no matching log lines)")]
+    } else {
+        matched
+    }
+}
+
+pub(super) fn profile_snapshot() -> String {
+    format!("log profile: {}", policy::profile_name())
+}
+
+pub(super) fn profile_list() -> Vec<String> {
+    Profile::ALL
+        .iter()
+        .map(|profile| String::from(profile.name()))
+        .collect()
+}
+
+pub(super) fn apply_profile(name: &str) -> Result<String, String> {
+    let index = Profile::ALL
+        .iter()
+        .position(|profile| profile.name().eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("unknown log profile: {name}"))?;
+    policy::apply_profile(index);
+    Ok(format!("log profile applied: {}", policy::profile_name()))
+}
+
+pub(super) fn set_area_level(area: &str, level: &str) -> Result<String, String> {
+    let area = A::ALL
+        .iter()
+        .find(|candidate| candidate.tag().eq_ignore_ascii_case(area))
+        .copied()
+        .ok_or_else(|| format!("unknown log area: {area}"))?;
+    let level = L::ALL
+        .iter()
+        .find(|candidate| candidate.tag().eq_ignore_ascii_case(level))
+        .copied()
+        .ok_or_else(|| format!("unknown log level: {level}"))?;
+    policy::set_area_log_policy(area, P::up(level.filter()));
+    Ok(format!("log area {} = {}", area.tag(), level.tag()))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Areas,

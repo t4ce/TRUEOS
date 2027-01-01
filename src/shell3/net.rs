@@ -1,7 +1,8 @@
-//! Port 22: SSH terminals; non-SSH connections receive a greeting and FIN.
+//! Port 22: SSH terminals; port 2222: plain-text AI exec. Non-SSH
+//! connections receive a greeting and FIN.
 //! The listener routes socket events; event-driven AP tasks own each SSH model.
 use super::tty::Terminal;
-use crate::allports::services::SHELL3_TCP_PORT;
+use crate::allports::services::{SHELL3_AI_SSH_PORT, SHELL3_TCP_PORT};
 use crate::net::adapter::{
     NetCommand, NetEvent, NetHandle, NetQueue, SocketKind, register_app_queues,
 };
@@ -96,8 +97,14 @@ struct PendingTerminal {
     prefix: Vec<u8>,
 }
 
+struct Route {
+    handle: NetHandle,
+    slot: u32,
+}
+
 struct Connection {
     handle: NetHandle,
+    ai_mode: bool,
     terminal: Option<Terminal>,
     ssh: Option<super::ssh::Session>,
     pending: Option<PendingTerminal>,
@@ -111,9 +118,16 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(handle: NetHandle, slot: u32, peer_port: Option<u16>, now: Instant) -> Self {
+    fn new(
+        handle: NetHandle,
+        slot: u32,
+        peer_port: Option<u16>,
+        ai_mode: bool,
+        now: Instant,
+    ) -> Self {
         Self {
             handle,
+            ai_mode,
             terminal: None,
             ssh: None,
             pending: Some(PendingTerminal {slot, peer_port, until: now + Duration::from_millis(PROTOCOL_PROBE_MS), prefix: Vec::new()}),
@@ -150,7 +164,7 @@ impl Connection {
                 return;
             }
             if pending.prefix.len() == SSH_PREFIX.len() {
-                match super::ssh::Session::new() {
+                match super::ssh::Session::new(self.ai_mode) {
                     Ok(mut ssh) => {
                         ssh.input(&pending.prefix);
                         ssh.input(&bytes[index + 1..]);
@@ -273,7 +287,7 @@ impl Drop for Connection {
 }
 
 enum WorkerEvent {
-    Accepted(NetHandle, Option<u16>),
+    Accepted(NetHandle, Option<u16>, bool),
     Socket(NetEvent),
 }
 
@@ -348,8 +362,14 @@ impl WorkerTerminals {
         for event in self.events.drain(64) {
             let _trace = TraceScope::enter(self.slot, 2);
             match event {
-                WorkerEvent::Accepted(handle, peer_port) => {
-                    self.connections.push(Connection::new(handle, self.slot, peer_port, Instant::now()));
+                WorkerEvent::Accepted(handle, peer_port, ai_mode) => {
+                    self.connections.push(Connection::new(
+                        handle,
+                        self.slot,
+                        peer_port,
+                        ai_mode,
+                        Instant::now(),
+                    ));
                 }
                 WorkerEvent::Socket(NetEvent::TcpData { handle, data }) => {
                     if let Some(connection) =
@@ -456,11 +476,12 @@ pub async fn terminal_task() {
     register_app_queues("shell3-tcp", commands, events);
     COMMANDS.call_once(|| commands);
     notify_work();
-    let mut listener = None;
-    let mut opening = false;
+    let mut listener_ssh: Option<NetHandle> = None;
+    let mut listener_ai: Option<NetHandle> = None;
+    let mut opening_port: Option<u16> = None;
     let mut retry_at = Instant::now();
     // Only transport routing lives here. Shell3 and Terminal never do.
-    let mut routes: Vec<(NetHandle, u32)> = Vec::new();
+    let mut routes: Vec<Route> = Vec::new();
     let mut deferred: Option<(u32, WorkerEvent, u32)> = None;
     let mut rejected = None;
     let mut errors = 0u64;
@@ -500,17 +521,27 @@ pub async fn terminal_task() {
                     handle,
                     kind: SocketKind::Tcp,
                 } => {
-                    listener = Some(handle);
-                    opening = false;
+                    let port = opening_port.take().unwrap_or(SHELL3_TCP_PORT);
+                    let ai_mode = port == SHELL3_AI_SSH_PORT;
+                    if ai_mode {
+                        listener_ai = Some(handle);
+                    } else {
+                        listener_ssh = Some(handle);
+                    }
                     crate::log_info!(target: "service";
-                        "shell3-tcp: listening port={} sessions={} plaintext=0 nc=greeting-close\n",
-                        SHELL3_TCP_PORT, routes.len(),
+                        "shell3-tcp: listening port={} sessions={} ai={} plaintext=0 nc=greeting-close\n",
+                        port, routes.len(), ai_mode,
                     );
                 }
                 NetEvent::TcpEstablished { handle, .. } | NetEvent::TcpData { handle, .. }
-                    if listener == Some(handle) =>
+                    if listener_ssh == Some(handle) || listener_ai == Some(handle) =>
                 {
-                    listener = None;
+                    let ai_mode = listener_ai == Some(handle);
+                    if ai_mode {
+                        listener_ai = None;
+                    } else {
+                        listener_ssh = None;
+                    }
                     let peer_port = match &event {
                         NetEvent::TcpEstablished { peer, peer6, .. } => peer
                             .as_ref().map(|endpoint| endpoint.port)
@@ -520,8 +551,11 @@ pub async fn terminal_task() {
                     match super::service::reserve_terminal_slot() {
                         Ok(slot) => {
                             if let Some(queue) = queue_for(slot) {
-                                if queue.push(WorkerEvent::Accepted(handle, peer_port)).is_ok() {
-                                    routes.push((handle, slot));
+                                if queue
+                                    .push(WorkerEvent::Accepted(handle, peer_port, ai_mode))
+                                    .is_ok()
+                                {
+                                    routes.push(Route { handle, slot });
                                     // Established is informational; early data must follow
                                     // Accepted in FIFO order on the same permanent owner.
                                     if matches!(event, NetEvent::TcpData { .. }) {
@@ -545,11 +579,14 @@ pub async fn terminal_task() {
                 NetEvent::TcpData { handle, .. }
                 | NetEvent::TcpSent { handle, .. }
                 | NetEvent::Closed { handle } => {
-                    if listener == Some(handle) {
-                        listener = None;
+                    if listener_ssh == Some(handle) {
+                        listener_ssh = None;
                     }
-                    if let Some(index) = routes.iter().position(|(h, _)| *h == handle) {
-                        let slot = routes[index].1;
+                    if listener_ai == Some(handle) {
+                        listener_ai = None;
+                    }
+                    if let Some(index) = routes.iter().position(|route| route.handle == handle) {
+                        let slot = routes[index].slot;
                         if matches!(event, NetEvent::Closed { .. }) {
                             routes.remove(index);
                         }
@@ -567,29 +604,39 @@ pub async fn terminal_task() {
                     if errors <= 2 || errors.is_power_of_two() {
                         crate::log_warn!(target: "service"; "shell3-tcp: error={}\n", msg);
                     }
-                    if opening {
-                        opening = false;
+                    if opening_port.is_some() {
+                        opening_port = None;
                         retry_at = Instant::now() + Duration::from_millis(1_000);
                     }
                 }
                 _ => {}
             }
         }
-        if listener.is_none()
-            && !opening
+        if opening_port.is_none()
+            && (listener_ssh.is_none() || listener_ai.is_none())
             && routes.len() < MAX_CONNECTIONS
             && !WORKER_QUEUES.lock().is_empty()
             && Instant::now() >= retry_at
         {
-            opening = commands
-                .push(NetCommand::OpenTcpListen {
-                    port: SHELL3_TCP_PORT,
-                })
-                .is_ok();
-            commands_blocked |= !opening;
+            let port = if listener_ssh.is_none() {
+                Some(SHELL3_TCP_PORT)
+            } else if listener_ai.is_none() {
+                Some(SHELL3_AI_SSH_PORT)
+            } else {
+                None
+            };
+            if let Some(port) = port {
+                let opened = commands.push(NetCommand::OpenTcpListen { port }).is_ok();
+                if opened {
+                    opening_port = Some(port);
+                }
+                commands_blocked |= !opened;
+            }
         }
         PASS.record(crate::r::input_timing::now_ms().saturating_sub(pass_started));
-        let retry_deadline = (listener.is_none() && !opening && routes.len() < MAX_CONNECTIONS
+        let retry_deadline = (opening_port.is_none()
+            && (listener_ssh.is_none() || listener_ai.is_none())
+            && routes.len() < MAX_CONNECTIONS
             && !WORKER_QUEUES.lock().is_empty() && Instant::now() < retry_at).then_some(retry_at);
         let mut incoming = core::pin::pin!(events.wait_change_after(events_observed));
         let mut registration = core::pin::pin!(ROUTER_WAKE.wait_after(router_observed));

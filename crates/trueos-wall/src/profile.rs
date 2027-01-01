@@ -38,13 +38,14 @@ use Scope::{Local, Network};
 
 const WEB: Rule = tcp(Network, &[], &[80, 443]);
 const HTTPS: Rule = tcp(Network, &[], &[443]);
+const SHELL3_AI_SSH: u16 = 2222;
 const IDEDIT_HTML: u16 = 42_128;
 const ESP32_RTP: Rule = udp(Network, &[5004], &[]);
 
 pub(crate) const KERNEL_SERVICES: &[AppProfile] = &[
     service("logtotcp", &[tcp(Network, &[1], &[])]),
     service("ws-time", &[tcp(Network, &[2], &[])]),
-    service("shell3-ssh", &[tcp(Network, &[22], &[])]),
+    service("shell3-ssh", &[tcp(Network, &[22], &[]), tcp(Network, &[SHELL3_AI_SSH], &[])]),
     service("http-trueosfs", &[tcp(Network, &[80], &[80])]),
     service(
         "audio-http",
