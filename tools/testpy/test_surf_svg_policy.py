@@ -93,7 +93,7 @@ def main() -> None:
         )
     ))
     policy = "\n".join(production_function(source, name)
-                       for name in ("canonical_url", "target_extent"))
+                       for name in ("private_or_loopback_host", "canonical_url", "target_extent"))
     module = json.dumps(str(ROOT / "src/r/services/surf_svg_policy.rs"))
     harness = ("extern crate alloc;\nmod services {\nmod surf_image_policy {\n"
                "use alloc::{format,string::String};\n" + constants + "\n" + policy
