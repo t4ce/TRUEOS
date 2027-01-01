@@ -19,7 +19,7 @@ pub(super) fn complete(target: MatrixTarget, reason: String) {
     let worker = if matches!(reason.as_str(), "os:shutdown" | "os:reboot") {
         crate::workers::spawner_for_slot(0)
     } else {
-        crate::workers::pick_background_spawner()
+        super::helper::pick_spawner()
     };
     let Some(worker) = worker else {
         print_matrix_target_line(&target, "os: no administration worker available");

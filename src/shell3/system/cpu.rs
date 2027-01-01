@@ -149,7 +149,7 @@ async fn menu_task(target: super::MatrixTarget) {
             }
         }
         if let Some(command) = command {
-            let Some(spawner) = crate::workers::pick_background_spawner() else {
+            let Some(spawner) = helper::pick_spawner() else {
                 message = "No background worker is ready.".into();
                 continue;
             };

@@ -665,10 +665,7 @@ impl Menu {
                 let audio = self.audio.as_ref().unwrap();
                 if video.status.lock().saved && audio.status.lock().saved {
                     let status = Arc::new(Mutex::new(None));
-                    if let Some(spawner) = crate::workers::pick_eff_background_spawner_with_slot()
-                        .map(|(_, _, spawner)| spawner)
-                        .or_else(crate::workers::pick_background_spawner)
-                    {
+                    if let Some(spawner) = helper::pick_spawner() {
                         if let Ok(token) = mux_task(video.clone(), audio.clone(), status.clone()) {
                             spawner.spawn(token);
                             self.muxing = Some(status);

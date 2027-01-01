@@ -31,7 +31,7 @@ pub(super) enum Source {
 
 pub(super) fn request(target: MatrixTarget, recording: Recording, source: Source) -> Result<(), &'static str> {
     let spawner =
-        crate::workers::pick_background_spawner().ok_or("No recording worker available.")?;
+        super::helper::pick_spawner().ok_or("No recording worker available.")?;
     let task =
         record_task(target, recording, source).map_err(|_| "Audio recording workers are busy.")?;
     spawner.spawn(task);

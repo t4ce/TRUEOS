@@ -29,7 +29,7 @@ pub(super) fn start(lease: MatrixSlotLease) -> Result<(), &'static str> {
     {
         return Ok(());
     }
-    let worker = crate::workers::pick_background_spawner().ok_or("log: no background worker")?;
+    let worker = super::helper::pick_spawner().ok_or("log: no background worker")?;
     let tap = Arc::new(Tap {
         lease: lease.clone(),
         active: AtomicBool::new(true),

@@ -19,6 +19,13 @@ impl Work {
     }
 }
 
+/// Prefer E-core workers so Shell3 helpers stay off P-core VMX Hull lanes.
+pub(super) fn pick_spawner() -> Option<crate::workers::WorkerSpawner> {
+    crate::workers::pick_eff_background_spawner_with_slot()
+        .map(|(_, _, spawner)| spawner)
+        .or_else(crate::workers::pick_background_spawner)
+}
+
 /// A parked helper is reused; only a new lease needs a worker task.
 pub(super) fn admit(
     name: &str,
@@ -28,10 +35,7 @@ pub(super) fn admit(
         tui::request(frontend, name).map_err(String::from)?;
         return Ok(None);
     }
-    let spawner = crate::workers::pick_eff_background_spawner_with_slot()
-        .map(|(_, _, spawner)| spawner)
-        .or_else(crate::workers::pick_background_spawner)
-        .ok_or("No background worker is ready.")?;
+    let spawner = pick_spawner().ok_or("No background worker is ready.")?;
     if super::matrix_slots().lock().ids.iter().any(|id| id == name) {
         return Err("Helper slot is occupied.".into());
     }
