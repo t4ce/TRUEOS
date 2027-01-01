@@ -1,13 +1,13 @@
-//! Hull's bounded text-only bridge. Guest pointers are copied into a wire
+//! Surf's bounded text-only bridge. Guest pointers are copied into a wire
 //! payload; the host only parses owned UTF-8 and rechecks the exact write lease.
 
 use super::{
     ERROR_BUSY, ERROR_CONTEXT, ERROR_INVALID, ERROR_NOT_FOUND, ERROR_STATE, ERROR_UI4, SURFACES,
     WindowOwner, blueprint_owner, guest_status, surface_mut,
 };
-use crate::r::services::hull_font_service::{self, HullTextRun};
+use crate::r::services::surf_font_service::{self, SurfTextRun};
 use alloc::{string::String, vec::Vec};
-use v::bp_abi::TrueosUi4HullTextRunV1;
+use v::bp_abi::TrueosUi4SurfTextRunV1;
 
 const MAX_RUNS: usize = 2_048;
 const MAX_RUN_TEXT_BYTES: usize = 4_096;
@@ -82,9 +82,9 @@ fn valid_geometry(x: f32, y: f32, size: f32, advance: f32) -> bool {
 
 /// Overlay after the preceding sprite draw has synchronously retired and before
 /// publication. No guest pointer, font allocation, or raster work holds SURFACES.
-pub unsafe extern "C" fn trueos_cabi_ui4_hull_text_runs_v1(
+pub unsafe extern "C" fn trueos_cabi_ui4_surf_text_runs_v1(
     window_id: u32,
-    runs: *const TrueosUi4HullTextRunV1,
+    runs: *const TrueosUi4SurfTextRunV1,
     run_count: usize,
 ) -> i32 {
     if run_count > MAX_RUNS || (run_count != 0 && runs.is_null()) {
@@ -139,7 +139,7 @@ pub unsafe extern "C" fn trueos_cabi_ui4_hull_text_runs_v1(
     }
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
         return guest_status(
-            trueos_vm::vmcall::OP_BP_UI4_HULL_TEXT_RUNS_V1,
+            trueos_vm::vmcall::OP_BP_UI4_SURF_TEXT_RUNS_V1,
             window_id as u64,
             0,
             &payload,
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn trueos_cabi_ui4_hull_text_runs_v1(
     draw_wire(owner, window_id, &payload)
 }
 
-fn decode_wire(payload: &[u8]) -> Result<Vec<HullTextRun>, i32> {
+fn decode_wire(payload: &[u8]) -> Result<Vec<SurfTextRun>, i32> {
     let header: [u8; 4] = payload.get(..4).ok_or(ERROR_INVALID)?.try_into().unwrap();
     let count = u32::from_le_bytes(header) as usize;
     if count > MAX_RUNS {
@@ -185,8 +185,8 @@ fn decode_wire(payload: &[u8]) -> Result<Vec<HullTextRun>, i32> {
             .map_err(|_| ERROR_INVALID)?;
         // Long natural-width runs are split without asking the Blueprint to
         // duplicate the service's physical-size quantization calculation.
-        let x = x + hull_font_service::natural_advance_px(size_px) * word(24) as f32;
-        runs.push(HullTextRun {
+        let x = x + surf_font_service::natural_advance_px(size_px) * word(24) as f32;
+        runs.push(SurfTextRun {
             text: String::from(text),
             x,
             baseline_y,
@@ -227,7 +227,7 @@ pub(crate) fn draw_wire(owner: WindowOwner, window_id: u32, payload: &[u8]) -> i
     if runs.is_empty() {
         return 0;
     }
-    let prepared = match hull_font_service::prepare_blocking(runs, width, height) {
+    let prepared = match surf_font_service::prepare_blocking(runs, width, height) {
         Ok(prepared) => prepared,
         Err(_) => return ERROR_UI4,
     };
@@ -304,8 +304,8 @@ pub(crate) fn draw_wire(owner: WindowOwner, window_id: u32, payload: &[u8]) -> i
         .as_ref()
         .map_or(0, |region| region.row_bytes * region.rows * 2);
     let cache_sync_rows = region.as_ref().map_or(0, |region| region.rows * 2);
-    crate::log_important!(target: "hull-font";
-        "hull-font: overlay owner={:?} window={} extent={}x{} frame_bytes={} overlay_us={} cache_sync_us={} paint_us={} cache_sync_bytes={} cache_sync_rows={} status={}\n",
+    crate::log_important!(target: "surf-font";
+        "surf-font: overlay owner={:?} window={} extent={}x{} frame_bytes={} overlay_us={} cache_sync_us={} paint_us={} cache_sync_bytes={} cache_sync_rows={} status={}\n",
         owner, window_id, width, height, view.byte_len,
         crate::ui4::text_blit::nanos(overlay_finished.wrapping_sub(overlay_started)) / 1000,
         crate::ui4::text_blit::nanos(cache_sync_ticks) / 1000,

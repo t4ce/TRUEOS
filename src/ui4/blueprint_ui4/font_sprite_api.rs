@@ -2,7 +2,7 @@
 //! No font rasterizer or mask bytes cross the Blueprint boundary.
 use super::{
     ERROR_BUSY, ERROR_CONTEXT, ERROR_INVALID, ERROR_NOT_FOUND, ERROR_UI4, SURFACES, WindowOwner,
-    blueprint_owner, hull_image_api, surface_mut,
+    blueprint_owner, surf_image_api, surface_mut,
 };
 use crate::r::services::{microemoji_mask_service, shell3_font_service};
 use alloc::vec;
@@ -45,7 +45,7 @@ pub(crate) fn request(owner: WindowOwner, window: u32, bytes: &[u8]) -> Result<u
     let WindowOwner::Vm(vm) = owner else {
         return Err(ERROR_CONTEXT);
     };
-    let incarnation = hull_image_api::authenticate_window(u32::from(vm), window)?;
+    let incarnation = surf_image_api::authenticate_window(u32::from(vm), window)?;
     {
         let mut surfaces = SURFACES.try_lock().ok_or(ERROR_BUSY)?;
         let surface = surface_mut(&mut surfaces, owner, window).ok_or(ERROR_NOT_FOUND)?;
@@ -99,12 +99,12 @@ pub(crate) fn request(owner: WindowOwner, window: u32, bytes: &[u8]) -> Result<u
             }
         })?;
     }
-    let mut prepared = hull_image_api::prepare_rgba(width, height, &rgba)?;
+    let mut prepared = surf_image_api::prepare_rgba(width, height, &rgba)?;
     let id =
-        hull_image_api::install_prepared(u32::from(vm), window, incarnation, 0, &mut prepared)?;
+        surf_image_api::install_prepared(u32::from(vm), window, incarnation, 0, &mut prepared)?;
     let mut surfaces = SURFACES.lock();
     let surface = surface_mut(&mut surfaces, owner, window).ok_or(ERROR_NOT_FOUND)?;
-    if surface.hull_images.incarnation != incarnation {
+    if surface.surf_images.incarnation != incarnation {
         return Err(ERROR_NOT_FOUND);
     }
     surface.font_sprites.push(Sprite {

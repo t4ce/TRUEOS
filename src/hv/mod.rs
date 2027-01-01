@@ -870,7 +870,7 @@ impl BlueprintTerminalLeaseState {
         }
     }
 
-    /// Line-input apps such as Hull keep the shell prompt instead of claiming
+    /// Line-input apps such as Surf keep the shell prompt instead of claiming
     /// a terminal UI. Their launch reservation must not block ShellIO stdin.
     const fn accepts_console_input(self, app_command_passthrough: bool) -> bool {
         !self.suppresses_terminal_output()
@@ -3681,22 +3681,22 @@ pub fn stage_blueprint_launch(
     if crate::access_key_db::lico_mcp_available(&state.archive, &app_fs_root, state.access_account) {
         process_context.vars.insert(AllocString::from("TRUEOS_LICO_MCP_ACL"), AllocString::from("1"));
     }
-    if state.archive.strip_suffix(".bp").unwrap_or(state.archive.as_str()) == "hull"
-        && let Some(port) = crate::allports::hull_mcp_tcp_port(vm_id)
+    if state.archive.strip_suffix(".bp").unwrap_or(state.archive.as_str()) == "surf"
+        && let Some(port) = crate::allports::surf_mcp_tcp_port(vm_id)
     {
         process_context.vars.insert(
-            AllocString::from("TRUEOS_HULL_MCP_PORT"),
+            AllocString::from("TRUEOS_SURF_MCP_PORT"),
             alloc::format!("{port}").into(),
         );
         process_context.vars.insert(
-            AllocString::from("TRUEOS_HULL_MCP_SLOT"),
+            AllocString::from("TRUEOS_SURF_MCP_SLOT"),
             crate::hv::matrix::receipt_for_vm(vm_id)
                 .map(|receipt| receipt.slot)
-                .unwrap_or_else(|| alloc::format!("hull{vm_id}"))
+                .unwrap_or_else(|| alloc::format!("surf{vm_id}"))
                 .into(),
         );
         process_context.vars.insert(
-            AllocString::from("TRUEOS_HULL_MCP_VM"),
+            AllocString::from("TRUEOS_SURF_MCP_VM"),
             alloc::format!("{vm_id}").into(),
         );
     }

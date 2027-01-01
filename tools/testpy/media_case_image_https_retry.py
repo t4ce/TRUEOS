@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = (ROOT / "src/r/net/https.rs").read_text()
-ADMISSION = (ROOT / "src/r/services/hull_image_policy.rs").read_text()
+ADMISSION = (ROOT / "src/r/services/surf_image_policy.rs").read_text()
 DIAGNOSTICS = (ROOT / "src/r/net/download_diagnostics.rs").read_text()
 IMAGE_POLICY = ROOT / "src/r/net/image_retry.rs"
 
@@ -232,7 +232,7 @@ TESTS = r'''
             assert_eq!(request.max_bytes,4096);
             assert!(request.wire.starts_with("GET /image.png?q=1 HTTP/1.1\r\n"));
             assert!(request.wire.contains("Accept-Encoding: identity\r\n"));
-            assert!(request.wire.contains("User-Agent: TRUEOS Hull raster/1\r\n"));
+            assert!(request.wire.contains("User-Agent: TRUEOS Surf raster/1\r\n"));
         });
     }
     #[test]fn caller_budget_is_clamped_to_one_through_fifteen_thousand_milliseconds() {
@@ -586,7 +586,7 @@ TESTS = r'''
 if __name__ == "__main__":
     admission = "mod r {pub mod net { pub mod wall {\n"
     admission += "#[derive(Clone, Copy, Debug, Eq, PartialEq)] pub enum Caller { Kernel, Blueprint(u8) }\n"
-    admission += "} } pub mod services {pub mod hull_image_policy {\n" + "\n".join([
+    admission += "} } pub mod services {pub mod surf_image_policy {\n" + "\n".join([
         "const MAX_URL_BYTES:usize=4096; const ERR_INVALID:i32=-1; const ERR_UNSUPPORTED:i32=-8;",
         PRIVATE_HOST,
         CANONICAL_URL,

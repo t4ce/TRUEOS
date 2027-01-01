@@ -1,8 +1,8 @@
-//! Account-scoped kernel registry for live Hull browser MCP endpoints.
+//! Account-scoped kernel registry for live Surf browser MCP endpoints.
 //!
-//! Endpoints are registered when a Hull instance actually binds its loopback
+//! Endpoints are registered when a Surf instance actually binds its loopback
 //! MCP listener, instead of relying on filesystem-style discovery. The
-//! `vFile:hull-mcp/list` read path remains as a thin compatibility shim over
+//! `vFile:surf-mcp/list` read path remains as a thin compatibility shim over
 //! `list_for_actor`.
 
 extern crate alloc;
@@ -14,7 +14,7 @@ use serde_json::json;
 use spin::Mutex;
 use trueos_crypto::AccountId;
 
-pub(crate) const VFILE_PREFIX: &str = "vFile:hull-mcp/";
+pub(crate) const VFILE_PREFIX: &str = "vFile:surf-mcp/";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RegisteredEndpoint {
@@ -32,7 +32,7 @@ struct RegisteredEndpoint {
 static LIVE_ENDPOINTS: Mutex<Vec<RegisteredEndpoint>> = Mutex::new(Vec::new());
 
 pub(crate) fn is_read(path: &str) -> bool {
-    path == "vFile:hull-mcp/list"
+    path == "vFile:surf-mcp/list"
 }
 
 fn sanitize_slot_name(slot: &str) -> String {
@@ -50,7 +50,7 @@ fn build_endpoint(
     port: u16,
     account: Option<AccountId>,
 ) -> RegisteredEndpoint {
-    let name = format!("hull_instance_{}_{}", sanitize_slot_name(&slot), lifetime);
+    let name = format!("surf_instance_{}_{}", sanitize_slot_name(&slot), lifetime);
     let url = format!("http://127.0.0.1:{port}/mcp");
     RegisteredEndpoint {
         vm,
@@ -69,7 +69,7 @@ fn refresh_and_check_live(entry: &mut RegisteredEndpoint) -> bool {
     if crate::hv::vm_run_generation(entry.vm) != Some(entry.run) {
         return false;
     }
-    if crate::access_key_db::hull_mcp_instance_account(entry.vm) != Some(entry.account) {
+    if crate::access_key_db::surf_mcp_instance_account(entry.vm) != Some(entry.account) {
         return false;
     }
     if !entry.has_receipt {
@@ -77,7 +77,7 @@ fn refresh_and_check_live(entry: &mut RegisteredEndpoint) -> bool {
             entry.slot = receipt.slot;
             entry.lifetime = receipt.lifetime;
             entry.name = format!(
-                "hull_instance_{}_{}",
+                "surf_instance_{}_{}",
                 sanitize_slot_name(&entry.slot),
                 entry.lifetime
             );
@@ -89,14 +89,14 @@ fn refresh_and_check_live(entry: &mut RegisteredEndpoint) -> bool {
     crate::hv::matrix::running_app(&entry.slot, entry.lifetime).is_some()
 }
 
-/// Record that a Hull instance's MCP listener has bound its assigned port.
+/// Record that a Surf instance's MCP listener has bound its assigned port.
 pub(crate) fn register_listener(vm: u8, port: u16, account: Option<AccountId>) {
     let Some(run) = crate::hv::vm_run_generation(vm) else {
         return;
     };
     let (slot, lifetime, has_receipt) = match crate::hv::matrix::receipt_for_vm(vm) {
         Some(receipt) => (receipt.slot, receipt.lifetime, true),
-        None => (format!("hull{vm}"), run, false),
+        None => (format!("surf{vm}"), run, false),
     };
     let entry = build_endpoint(vm, run, slot, lifetime, has_receipt, port, account);
     let mut endpoints = LIVE_ENDPOINTS.lock();
@@ -104,7 +104,7 @@ pub(crate) fn register_listener(vm: u8, port: u16, account: Option<AccountId>) {
     endpoints.push(entry);
 }
 
-/// Remove any registered Hull MCP endpoint owned by `vm`.
+/// Remove any registered Surf MCP endpoint owned by `vm`.
 #[allow(dead_code)]
 pub(crate) fn unregister_vm(vm: u8) {
     LIVE_ENDPOINTS.lock().retain(|entry| entry.vm != vm);
@@ -140,15 +140,15 @@ pub(crate) fn list_for_actor(
     serde_json::to_vec(&json!({"servers": servers})).map_err(|_| -1)
 }
 
-/// Human-readable snapshot of currently registered Hull MCP listeners.
+/// Human-readable snapshot of currently registered Surf MCP listeners.
 pub(crate) fn summary_lines() -> Vec<String> {
     let mut endpoints = LIVE_ENDPOINTS.lock();
     endpoints.retain_mut(refresh_and_check_live);
     if endpoints.is_empty() {
-        return alloc::vec![String::from("hull-mcp: no live endpoints registered")];
+        return alloc::vec![String::from("surf-mcp: no live endpoints registered")];
     }
     let mut lines = alloc::vec![format!(
-        "hull-mcp: {} live endpoint(s)",
+        "surf-mcp: {} live endpoint(s)",
         endpoints.len()
     )];
     for entry in endpoints.iter() {

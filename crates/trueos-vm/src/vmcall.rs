@@ -189,13 +189,13 @@ const _: () = {
     assert!(OP_BP_VGPU_RETAINED_FRAME_SUBMIT_V3 == 0x17A);
 };
 pub const OP_BP_CLIPBOARD_COMMAND_V1: u32 = 0x230;
-/// Bounded pointer-free Hull microfont text runs into a retired frame lease.
-pub const OP_BP_UI4_HULL_TEXT_RUNS_V1: u32 = 0x235;
+/// Bounded pointer-free Surf microfont text runs into a retired frame lease.
+pub const OP_BP_UI4_SURF_TEXT_RUNS_V1: u32 = 0x235;
 /// Owner-scoped asynchronous web-image lifecycle; no image bytes cross the VM.
-pub const OP_BP_UI4_HULL_IMAGE_REQUEST_V1: u32 = 0x239;
-pub const OP_BP_UI4_HULL_IMAGE_STATUS_V1: u32 = 0x23A;
-pub const OP_BP_UI4_HULL_IMAGE_RELEASE_V1: u32 = 0x23B;
-pub const OP_BP_UI4_HULL_IMAGE_RESET_V1: u32 = 0x23C;
+pub const OP_BP_UI4_SURF_IMAGE_REQUEST_V1: u32 = 0x239;
+pub const OP_BP_UI4_SURF_IMAGE_STATUS_V1: u32 = 0x23A;
+pub const OP_BP_UI4_SURF_IMAGE_RELEASE_V1: u32 = 0x23B;
+pub const OP_BP_UI4_SURF_IMAGE_RESET_V1: u32 = 0x23C;
 pub const OP_BP_UI4_SCENE_KEYBOARD_STATE: u32 = 0xDB;
 pub const OP_BP_UI4_SCENE_FRAME_SET_HIT_TESTABLE: u32 = 0x123;
 pub const OP_BP_UI4_SCENE_FRAME_SET_ESCAPE_KEY_ACTION: u32 = 0x150;
@@ -364,9 +364,9 @@ pub const OP_BP_HTTP_REQUEST_DISCARD_V1: u32 = 0x253;
 /// Upload one bounded request-body chunk; arg0=request id, arg1=chunk length,
 /// payload=chunk bytes.
 pub const OP_BP_HTTP_REQUEST_BODY_V1: u32 = 0x26e;
-/// Query account-scoped live Hull browser MCP endpoints directly from the kernel.
+/// Query account-scoped live Surf MCP endpoints directly from the kernel.
 /// arg0 = output buffer capacity; response = JSON bytes or signed error code.
-pub const OP_BP_HULL_MCP_LIST_V1: u32 = 0x270;
+pub const OP_BP_SURF_MCP_LIST_V1: u32 = 0x270;
 /// Read-only standard-stream terminal classification; arg0 is 0, 1, or 2.
 pub const OP_BP_STDIO_IS_TERMINAL_V1: u32 = 0x254;
 pub const OP_BP_ASYNC_FS_OBJECT_START_V1: u32 = 0x255;

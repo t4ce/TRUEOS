@@ -63,10 +63,10 @@ def main():
         production += re.search(r"(?m)^const " + name + r":.*;$", abi_source).group(0) + "\n"
     for name in ["is_virtual_read", "is_virtual_write", "parse_path", "trueos_cabi_async_fs_read_start"]:
         production += item(abi_source, name)
-    abi_harness = (ROOT / "tools/testpy/hull_downloads_abi.rs").read_text()
+    abi_harness = (ROOT / "tools/testpy/surf_downloads_abi.rs").read_text()
     abi_harness = abi_harness.replace("@CABI_CODES@", str(ROOT / "src/r/cabi_codes.rs"))
     abi_harness = abi_harness.replace("// @PRODUCTION@", production)
-    with tempfile.TemporaryDirectory(prefix="hull-downloads-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="surf-downloads-") as temporary:
         directory = Path(temporary)
         headers = directory / "headers.rs"
         headers.write_text(harness)

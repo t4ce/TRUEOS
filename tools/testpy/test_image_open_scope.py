@@ -153,9 +153,9 @@ mod service {
 }
 #[test] fn other_app_and_prefix_lookalike_paths_stay_inside_the_callers_view() {
     reset();
-    assert_eq!(service::enqueue(0, b"/apps/hull/private.png\0/apps/codex-other/private.png"), 0);
+    assert_eq!(service::enqueue(0, b"/apps/surf/private.png\0/apps/codex-other/private.png"), 0);
     let requests = launched();
-    assert_eq!(requests[0].args[0], "apps/codex/apps/hull/private.png");
+    assert_eq!(requests[0].args[0], "apps/codex/apps/surf/private.png");
     assert!(requests[0].args.iter().all(|path| path.starts_with("apps/codex/")));
     assert!(!requests[0].args.iter().any(|path| path.starts_with("apps/codex-other/")));
 }

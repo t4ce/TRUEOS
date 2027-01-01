@@ -8,14 +8,14 @@ use alloc::{collections::VecDeque, string::String, sync::Arc, vec::Vec};
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use spin::Mutex;
 use trueos_time::{Duration, Timer};
-use v::bp_abi::TrueosUi4HullImageInfoV1 as ImageInfo;
+use v::bp_abi::TrueosUi4SurfImageInfoV1 as ImageInfo;
 
-use super::hull_image_policy::{self as policy, ERR_INVALID, ERR_TOO_LARGE, MAX_ENCODED_BYTES};
+use super::surf_image_policy::{self as policy, ERR_INVALID, ERR_TOO_LARGE, MAX_ENCODED_BYTES};
 use crate::r::cabi_codes::FS_ERR_PERMISSION_DENIED;
 use crate::r::fs::request_broker as fs;
 use crate::r::net::wall::Caller;
 use crate::ui4::blueprint_ui4::{
-    blueprint_image_source_info, copy_blueprint_image_source, hull_image_api as ui,
+    blueprint_image_source_info, copy_blueprint_image_source, surf_image_api as ui,
 };
 
 const ERR_NOT_FOUND: i32 = -3;
@@ -478,7 +478,7 @@ fn asset_failure(job: &Job, stage: &str, code: i32, reason: impl core::fmt::Disp
     // Keep failures actionable without logging signed URL query strings.
     let source = job.url.split('?').next().unwrap_or("");
     crate::log_warn!(target: "ui4";
-        "hull-image: ticket={} stage={} code={} source={} reason={}\n",
+        "surf-image: ticket={} stage={} code={} source={} reason={}\n",
         job.life.id, stage, code, source, reason);
     code
 }
@@ -683,10 +683,10 @@ async fn publish_decoded(
     if let (Some(cache), Some((encoded, key))) = (&job.cache, persistence) {
         if job.life.live() {
             if let Err(error) =
-                super::hull_svg_cache::write(cache.disk, &cache.svg_database, &key, &encoded).await
+                super::surf_svg_cache::write(cache.disk, &cache.svg_database, &key, &encoded).await
             {
                 crate::log_warn!(target: "ui4";
-                    "hull-image: SVG PNG cache write failed code={}\n", error);
+                    "surf-image: SVG PNG cache write failed code={}\n", error);
             }
         }
     }
@@ -700,7 +700,7 @@ async fn encoded_source(job: &Job) -> Result<(Vec<u8>, Option<String>), i32> {
     if !job.life.live() {
         return Err(ERR_NOT_FOUND);
     }
-    if super::hull_svg_policy::svg_url(&job.url) {
+    if super::surf_svg_policy::svg_url(&job.url) {
         return converted_svg(job).await;
     }
     let cached = match job.cache.as_ref() {
@@ -714,7 +714,7 @@ async fn encoded_source(job: &Job) -> Result<(Vec<u8>, Option<String>), i32> {
     if !job.life.live() {
         return Err(ERR_NOT_FOUND);
     }
-    if super::hull_svg_policy::svg_document(&encoded) {
+    if super::surf_svg_policy::svg_document(&encoded) {
         converted_svg(job).await
     } else {
         Ok((encoded, None))
@@ -722,10 +722,10 @@ async fn encoded_source(job: &Job) -> Result<(Vec<u8>, Option<String>), i32> {
 }
 
 async fn converted_svg(job: &Job) -> Result<(Vec<u8>, Option<String>), i32> {
-    let url = super::hull_svg_policy::conversion_url(&job.url, job.width, job.height)?;
+    let url = super::surf_svg_policy::conversion_url(&job.url, job.width, job.height)?;
     if let Some(cache) = &job.cache {
         if let Some(bytes) =
-            super::hull_svg_cache::read(cache.disk, &cache.svg_database, &url).await
+            super::surf_svg_cache::read(cache.disk, &cache.svg_database, &url).await
         {
             if !job.life.live() {
                 return Err(ERR_NOT_FOUND);

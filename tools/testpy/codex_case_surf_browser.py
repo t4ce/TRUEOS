@@ -73,12 +73,12 @@ mod app {
 }
 #[cfg(target_os = "trueos")]
 #[test]
-fn usage_link_reaches_hull_in_a_new_shell_without_native_browser_detection() {
+fn usage_link_reaches_surf_in_a_new_shell_without_native_browser_detection() {
     reset(0);
     let mut app = app::App::default();
     app.open_url_in_browser("https://chatgpt.com/settings/usage".into());
     assert!(app.chat_widget.errors.is_empty());
-    assert_eq!(*CALLS.lock().unwrap(), [b"hull\0open https://chatgpt.com/settings/usage\n\0sh3".to_vec()]);
+    assert_eq!(*CALLS.lock().unwrap(), [b"surf\0open https://chatgpt.com/settings/usage\n\0sh3".to_vec()]);
 }
 #[cfg(target_os = "trueos")]
 #[test]
@@ -119,17 +119,17 @@ def main():
     lock = tomllib.loads((CODEX / "codex-rs/Cargo.lock").read_text())
     url_version = next(p["version"] for p in lock["package"] if p["name"] == "url")
     results = []
-    with tempfile.TemporaryDirectory(prefix="trueos-codex-hull-browser-") as temp:
+    with tempfile.TemporaryDirectory(prefix="trueos-codex-surf-browser-") as temp:
         temp = Path(temp)
         (temp / "src").mkdir()
         (temp / "src/lib.rs").write_text(text)
         (temp / "Cargo.toml").write_text(
-            '[package]\nname="codex-hull-browser-check"\nversion="0.0.0"\nedition="2024"\n'
+            '[package]\nname="codex-surf-browser-check"\nversion="0.0.0"\nedition="2024"\n'
             f'[workspace]\n[dependencies]\nurl="={url_version}"\n'
         )
         for trueos in (False, True):
             command = ["cargo", "+" + toolchain(), "test", "--lib", "--no-run", "--offline", "--message-format=json",
-                       "--target", "x86_64-unknown-linux-gnu", "--target-dir", str(ROOT / "tgt/host-tools/codex-hull-browser")]
+                       "--target", "x86_64-unknown-linux-gnu", "--target-dir", str(ROOT / "tgt/host-tools/codex-surf-browser")]
             env = dict(os.environ)
             if trueos:
                 flags = env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f") if env.get("CARGO_ENCODED_RUSTFLAGS") else env.get("RUSTFLAGS", "").split()

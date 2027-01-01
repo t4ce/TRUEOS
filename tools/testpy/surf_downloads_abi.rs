@@ -25,8 +25,8 @@ mod hv {
 }
 mod r {
     pub mod services {
-        pub mod hull_download_service { pub const PREFIX: &str = "vFile:hulldownloads/"; }
-        pub mod hull_mcp_registry { pub const VFILE_PREFIX: &str = "vFile:hull-mcp/"; }
+        pub mod surf_download_service { pub const PREFIX: &str = "vFile:surfdownloads/"; }
+        pub mod surf_mcp_registry { pub const VFILE_PREFIX: &str = "vFile:surf-mcp/"; }
         pub mod audio_http {
             pub mod voice { pub const VMIC_VFILE_PREFIX: &str = "vFile:audio-voice/"; }
         }
@@ -65,12 +65,12 @@ mod tests {
                 "https://github.com/ip7z/7zip/releases/download/26.05/7z2605-arm64.exe".to_owned(),
                 format!("https://example.test/{}", "x".repeat(4096 - 21)),
             ] {
-                let path = format!("vFile:hull-navigation/{url}");
+                let path = format!("vFile:surf-navigation/{url}");
                 assert!(path.len() > 64);
                 assert_eq!(unsafe { read(path.as_ptr(), path.len()) }, 123);
                 LAST.with(|last| assert_eq!(*last.borrow(), Some((guest, path))));
             }
-            for path in ["vFile:launch", "vFile:appdb", "vFile:appbundle.json", "vFile:hulldownloads/next/18446744073709551615"] {
+            for path in ["vFile:launch", "vFile:appdb", "vFile:appbundle.json", "vFile:surfdownloads/next/18446744073709551615"] {
                 assert_eq!(unsafe { read(path.as_ptr(), path.len()) }, 123);
                 LAST.with(|last| assert_eq!(*last.borrow(), Some((guest, path.to_owned()))));
             }
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(unsafe { read(core::ptr::null(), 1) }, codes::FS_ERR_BAD_PARAM);
         assert_eq!(unsafe { read(core::ptr::null(), 0) }, codes::FS_ERR_BAD_PARAM);
         assert_eq!(unsafe { read([255].as_ptr(), 1) }, codes::FS_ERR_BAD_UTF8);
-        let path = format!("vFile:hull-navigation/{}", "x".repeat(4097));
+        let path = format!("vFile:surf-navigation/{}", "x".repeat(4097));
         assert_eq!(unsafe { read(path.as_ptr(), path.len()) }, codes::FS_ERR_TOO_LARGE);
         let path = vec![b'a'; codes::BLUEPRINT_ASYNC_FS_MAX_PATH + 1];
         assert_eq!(unsafe { read(path.as_ptr(), path.len()) }, codes::FS_ERR_TOO_LARGE);

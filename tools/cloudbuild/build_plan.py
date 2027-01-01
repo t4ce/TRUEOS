@@ -170,9 +170,9 @@ def resolve_request(request: dict[str, Any], source_commit: str) -> dict[str, An
             warnings.append(
                 "Appstore is not bundled; adding applications requires another available entry point."
             )
-        if "hull" not in buildins:
+        if "surf" not in buildins:
             warnings.append(
-                "Hull is not bundled. Default startup will not download the omitted desktop app."
+                "Surf is not bundled. Default startup will not download the omitted desktop app."
             )
     if not selected["usb"]:
         warnings.append("USB input, storage, MIDI, and USB network devices will be unavailable.")

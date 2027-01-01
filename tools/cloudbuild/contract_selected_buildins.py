@@ -67,7 +67,7 @@ def build_app(name, output, profile, cargo, binaries, env, overlays):
     if env.get("TRUEOS_TEST_FAIL_APP") == name:
         raise ValueError("sentinel compilation failed for " + name)
     payload = b"TRBP" + (ROOT / name / "src/main.rs").read_bytes()
-    if name in ("edit", "hull"):
+    if name in ("edit", "surf"):
         manifest = ROOT / name / "Cargo.toml"
         dependency = tomllib.loads(manifest.read_text())["dependencies"]["trueos-ide"]
         if "path" in dependency:
@@ -175,7 +175,7 @@ class SelectedBuildinsTests(unittest.TestCase):
         redb = self.ide.parent / "trueos-redb"
         redb.mkdir()
         (redb / "Cargo.toml").write_text('[package]\nname="trueos-redb"\nversion="0.1.0"\n')
-        for name in ("edit", "hull"):
+        for name in ("edit", "surf"):
             with (self.source / name / "Cargo.toml").open("a") as manifest:
                 manifest.write('[dependencies]\ntrueos-ide={path="../../TRUEOS-Blueprints/crates/trueos-ide"}\n')
         (self.kernel / "tools/build_api_prm.py").write_text(FAKE_REFERENCE)
@@ -438,7 +438,7 @@ class SelectedBuildinsTests(unittest.TestCase):
     def test_edit_generates_private_references_and_preserves_original_dependencies(self):
         originals = {path.relative_to(self.ide): path.read_bytes() for path in self.ide.rglob("*") if path.is_file()}
         self.environment["TRUEOS_API_SOURCE_ROOT"] = "/deliberately-wrong-inherited-root"
-        self.successful_build("edit,hull")
+        self.successful_build("edit,surf")
         staged = self.output / "dependencies/trueos-ide"
         current = {path.relative_to(self.ide): path.read_bytes() for path in self.ide.rglob("*") if path.is_file()}
         self.assertEqual(current, originals)
@@ -447,10 +447,10 @@ class SelectedBuildinsTests(unittest.TestCase):
         staged_manifest = tomllib.loads((staged / "Cargo.toml").read_text())
         self.assertEqual(staged_manifest["dependencies"]["trueos-redb"]["path"], str(self.ide.parent / "trueos-redb"))
         ready = json.loads((self.output / "ready.json").read_text())
-        self.assertEqual(ready["generated"], buildins.generated_state(self.output, ["edit", "hull"]))
-        record = buildins.preparation_record(self.output, "release", ["edit", "hull"])
+        self.assertEqual(ready["generated"], buildins.generated_state(self.output, ["edit", "surf"]))
+        record = buildins.preparation_record(self.output, "release", ["edit", "surf"])
         self.assertEqual(record["generated"], ready["generated"])
-        result = self.run_adapter("edit,hull", check=True)
+        result = self.run_adapter("edit,surf", check=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.ide), result.stdout)
         self.assertIn(str(self.kernel / "api-input.rs"), result.stdout)
@@ -458,20 +458,20 @@ class SelectedBuildinsTests(unittest.TestCase):
 
     def test_edit_uses_centralized_source_catalog_without_manifest_paths(self):
         self.environment["TRUEOS_TEST_CENTRAL_SOURCES"] = "1"
-        for name in ("edit", "hull"):
+        for name in ("edit", "surf"):
             (self.source / name / "Cargo.toml").write_text(
                 f'[package]\nname="{name}"\nversion="0.1.0"\n'
                 '[dependencies]\ntrueos-ide={version="0.1.0"}\n')
         originals = {path.relative_to(self.ide): path.read_bytes()
                      for path in self.ide.rglob("*") if path.is_file()}
-        self.successful_build("edit,hull")
+        self.successful_build("edit,surf")
         staged = self.output / "dependencies/trueos-ide"
         self.assertEqual([call[2] for call in self.recorded_calls()
                           if call[0] == "dependency"], [str(staged), str(staged)])
         self.assertEqual(
             {path.relative_to(self.ide): path.read_bytes()
              for path in self.ide.rglob("*") if path.is_file()}, originals)
-        result = self.run_adapter("edit,hull", check=True)
+        result = self.run_adapter("edit,surf", check=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_edit_reference_cache_is_preserved_and_api_changes_require_regeneration(self):
@@ -491,13 +491,13 @@ class SelectedBuildinsTests(unittest.TestCase):
         reference.write_bytes(b"tampered generated reference")
         self.assertNotEqual(self.run_adapter("edit", check=True).returncode, 0)
 
-    def test_hull_without_edit_never_stages_or_generates_api(self):
+    def test_surf_without_edit_never_stages_or_generates_api(self):
         (self.kernel / "tools/build_api_prm.py").unlink()
-        self.successful_build("hull")
+        self.successful_build("surf")
         self.assertFalse((self.output / "dependencies").exists())
         self.assertEqual([call[2] for call in self.recorded_calls() if call[0] == "dependency"], [str(self.ide)])
         self.assertFalse(any(call[0] == "api-reference" for call in self.recorded_calls()))
-        self.assertEqual(buildins.preparation_record(self.output, "release", ["hull"])["generated"], {})
+        self.assertEqual(buildins.preparation_record(self.output, "release", ["surf"])["generated"], {})
 
 
 if __name__ == "__main__":

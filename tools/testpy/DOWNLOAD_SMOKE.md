@@ -1,17 +1,17 @@
 # Native download smoke
 
-Hull's current download routes share the native rustls socket service:
+Surf's current download routes share the native rustls socket service:
 
 | Caller | Entry point | Request identity | First connection | Redirect limit |
 | --- | --- | --- | --- | --- |
 | Page navigation | `netfs::fetch_bytes_happy_eyeballs` | `TRUEOS net-fetch` | IPv6/IPv4 race | 10 |
 | General bytes and scripts | `netfs::fetch_bytes` | `TRUEOS net-fetch` | IPv4 | 10 |
-| Retained images | `ui4_scene::hull_image_request` | `TRUEOS Hull raster/1` | IPv4 | 5 |
+| Retained images | `ui4_scene::surf_image_request` | `TRUEOS Surf raster/1` | IPv4 | 5 |
 
 ```mermaid
 flowchart LR
     Page[Page / script GET] --> General[General byte service]
-    Image[Image request] --> Images[Hull image service]
+    Image[Image request] --> Images[Surf image service]
     General --> TLS[Native HTTPS / rustls]
     Images --> TLS
     TLS --> DNS[DNS and socket service]
@@ -22,7 +22,7 @@ flowchart LR
 
 Successful general-byte operations retain the final transport URL from the
 same GET as their bytes. `fetch_bytes_final_url` reads it without consuming
-the operation; query it before the final body read. Hull adopts this URL as
+the operation; query it before the final body read. Surf adopts this URL as
 the document base before resolving scripts, styles, and images. This fixes
 relative assets after both host and directory redirects.
 

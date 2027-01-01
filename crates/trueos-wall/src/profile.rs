@@ -83,7 +83,7 @@ pub(crate) const KERNEL_SERVICES: &[AppProfile] = &[
     service("filesystem-mcp", &[tcp(Local, &[42_131], &[])]),
 ];
 
-const HULL_LOCAL_TCP: Rule = tcp(
+const SURF_LOCAL_TCP: Rule = tcp(
     Local,
     &[],
     &[
@@ -115,11 +115,11 @@ const HULL_LOCAL_TCP: Rule = tcp(
 pub(crate) const BUILDIN_PROFILES: &[AppProfile] = &[
     service("apps", &[WEB]),
     service("edit", &[tcp(Local, &[], &[9773])]),
-    service("hull", &[WEB, HULL_LOCAL_TCP]),
+    service("surf", &[WEB, SURF_LOCAL_TCP]),
     service("os", &[HTTPS]),
     service("share", &[tcp(Network, &[4918], &[])]),
     service("ssh", &[tcp(Network, &[], &[22]), tcp(Local, &[], &[22])]),
-    service("trauma", &[WEB, HULL_LOCAL_TCP]),
+    service("trauma", &[WEB, SURF_LOCAL_TCP]),
 ];
 
 pub(crate) const BLUEPRINT_PROFILES: &[AppProfile] = &[

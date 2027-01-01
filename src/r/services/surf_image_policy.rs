@@ -1,4 +1,4 @@
-//! Pure admission and cache policy for Hull's finite raster projection.
+//! Pure admission and cache policy for Surf's finite raster projection.
 use alloc::{format, string::String, vec::Vec};
 use sha2::{Digest, Sha256};
 
@@ -295,7 +295,7 @@ pub(super) fn preflight(bytes: &[u8]) -> Result<SourceInfo, i32> {
 
 pub(super) fn metadata(url: &str, format: u32, bytes: &[u8]) -> String {
     format!(
-        "HULL-IMAGE-1\n{url}\n{format}\n{}\n{}\n",
+        "SURF-IMAGE-1\n{url}\n{format}\n{}\n{}\n",
         bytes.len(),
         digest(bytes)
     )
@@ -304,7 +304,7 @@ pub(super) fn metadata(url: &str, format: u32, bytes: &[u8]) -> String {
 pub(super) fn cache_descriptor<'a>(metadata: &'a [u8], url: &str) -> Option<(u32, usize, &'a str)> {
     let text = core::str::from_utf8(metadata).ok()?;
     let mut fields = text.lines();
-    if fields.next()? != "HULL-IMAGE-1" || fields.next()? != url {
+    if fields.next()? != "SURF-IMAGE-1" || fields.next()? != url {
         return None;
     }
     let format = fields.next()?.parse().ok()?;
@@ -401,7 +401,7 @@ mod tests {
         );
         assert!(cache_descriptor(m.as_bytes(), "https://a/image?q=2").is_none());
         assert!(
-            cache_descriptor(b"HULL-IMAGE-1\nhttps://a\n2\n999999999\nabc\n", "https://a")
+            cache_descriptor(b"SURF-IMAGE-1\nhttps://a\n2\n999999999\nabc\n", "https://a")
                 .is_none()
         );
     }

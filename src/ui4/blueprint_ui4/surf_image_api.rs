@@ -1,5 +1,5 @@
-//! Pointer-free Hull image transport and owner-scoped retained sprite storage.
-//! Network, cache and decode work belongs to hull_image_service. Only immutable
+//! Pointer-free Surf image transport and owner-scoped retained sprite storage.
+//! Network, cache and decode work belongs to surf_image_service. Only immutable
 //! decoded pixels reach this module, and no pixel bytes cross the Blueprint ABI.
 
 use super::{
@@ -7,10 +7,10 @@ use super::{
     GpgpuRgba8Surface, OwnedRgba8Surface, SPRITE_MUTATION, SURFACES, WindowOwner,
     allocate_sprite_gpu_va, blueprint_owner, destroy_rgba8_surface, guest_status, surface_mut,
 };
-use crate::r::services::hull_image_service;
+use crate::r::services::surf_image_service;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use v::bp_abi::TrueosUi4HullImageInfoV1;
+use v::bp_abi::TrueosUi4SurfImageInfoV1;
 
 const MAX_URL_BYTES: usize = 8_192;
 const MAX_ROOT_BYTES: usize = 2_048;
@@ -93,10 +93,10 @@ pub(crate) fn authenticate_window(owner: u32, window_id: u32) -> Result<u64, i32
     let owner = owner_from_id(owner)?;
     let mut surfaces = SURFACES.try_lock().ok_or(ERROR_BUSY)?;
     let surface = surface_mut(&mut surfaces, owner, window_id).ok_or(ERROR_NOT_FOUND)?;
-    if surface.window.raw() != window_id || surface.hull_images.incarnation == 0 {
+    if surface.window.raw() != window_id || surface.surf_images.incarnation == 0 {
         return Err(ERROR_NOT_FOUND);
     }
-    Ok(surface.hull_images.incarnation)
+    Ok(surface.surf_images.incarnation)
 }
 
 struct WireRequest<'a> {
@@ -157,7 +157,7 @@ pub(crate) fn request_wire(owner: WindowOwner, window_id: u32, payload: &[u8]) -
         Ok(request) => request,
         Err(error) => return error,
     };
-    hull_image_service::request(
+    surf_image_service::request(
         owner,
         window_id,
         request.url,
@@ -169,7 +169,7 @@ pub(crate) fn request_wire(owner: WindowOwner, window_id: u32, payload: &[u8]) -
     )
 }
 
-pub unsafe extern "C" fn trueos_cabi_ui4_hull_image_request_v1(
+pub unsafe extern "C" fn trueos_cabi_ui4_surf_image_request_v1(
     window_id: u32,
     url: *const u8,
     url_len: usize,
@@ -225,7 +225,7 @@ pub unsafe extern "C" fn trueos_cabi_ui4_hull_image_request_v1(
     }
     if guest {
         guest_status(
-            trueos_vm::vmcall::OP_BP_UI4_HULL_IMAGE_REQUEST_V1,
+            trueos_vm::vmcall::OP_BP_UI4_SURF_IMAGE_REQUEST_V1,
             window_id as u64,
             0,
             &payload,
@@ -239,24 +239,24 @@ pub(crate) fn status(
     owner: WindowOwner,
     window_id: u32,
     ticket: u32,
-) -> Result<TrueosUi4HullImageInfoV1, i32> {
+) -> Result<TrueosUi4SurfImageInfoV1, i32> {
     let owner = owner_identity(owner)?;
     authenticate_window(owner, window_id)?;
-    hull_image_service::status(owner, window_id, ticket)
+    surf_image_service::status(owner, window_id, ticket)
 }
 
-pub unsafe extern "C" fn trueos_cabi_ui4_hull_image_status_v1(
+pub unsafe extern "C" fn trueos_cabi_ui4_surf_image_status_v1(
     window_id: u32,
     ticket: u32,
-    out: *mut TrueosUi4HullImageInfoV1,
+    out: *mut TrueosUi4SurfImageInfoV1,
 ) -> i32 {
     if out.is_null() || ticket == 0 {
         return ERROR_INVALID;
     }
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
-        let mut response = [0u8; core::mem::size_of::<TrueosUi4HullImageInfoV1>()];
+        let mut response = [0u8; core::mem::size_of::<TrueosUi4SurfImageInfoV1>()];
         let (status, code) = trueos_vm::vmcall::call_with_payload(
-            trueos_vm::vmcall::OP_BP_UI4_HULL_IMAGE_STATUS_V1,
+            trueos_vm::vmcall::OP_BP_UI4_SURF_IMAGE_STATUS_V1,
             window_id as u64,
             ticket as u64,
             &[],
@@ -296,16 +296,16 @@ pub(crate) fn release(owner: WindowOwner, window_id: u32, ticket: u32) -> i32 {
     if let Err(error) = authenticate_window(owner, window_id) {
         return error;
     }
-    hull_image_service::release(owner, window_id, ticket)
+    surf_image_service::release(owner, window_id, ticket)
 }
 
-pub extern "C" fn trueos_cabi_ui4_hull_image_release_v1(window_id: u32, ticket: u32) -> i32 {
+pub extern "C" fn trueos_cabi_ui4_surf_image_release_v1(window_id: u32, ticket: u32) -> i32 {
     if ticket == 0 {
         return ERROR_INVALID;
     }
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
         return guest_status(
-            trueos_vm::vmcall::OP_BP_UI4_HULL_IMAGE_RELEASE_V1,
+            trueos_vm::vmcall::OP_BP_UI4_SURF_IMAGE_RELEASE_V1,
             window_id as u64,
             ticket as u64,
             &[],
@@ -325,13 +325,13 @@ pub(crate) fn reset(owner: WindowOwner, window_id: u32, generation: u64) -> i32 
     if let Err(error) = authenticate_window(owner, window_id) {
         return error;
     }
-    hull_image_service::reset(owner, window_id, generation)
+    surf_image_service::reset(owner, window_id, generation)
 }
 
-pub extern "C" fn trueos_cabi_ui4_hull_image_reset_v1(window_id: u32, generation: u64) -> i32 {
+pub extern "C" fn trueos_cabi_ui4_surf_image_reset_v1(window_id: u32, generation: u64) -> i32 {
     if crate::hv::current_hull_guest_context_vm_id().is_some() {
         return guest_status(
-            trueos_vm::vmcall::OP_BP_UI4_HULL_IMAGE_RESET_V1,
+            trueos_vm::vmcall::OP_BP_UI4_SURF_IMAGE_RESET_V1,
             window_id as u64,
             generation,
             &[],
@@ -384,7 +384,7 @@ pub(crate) fn prepare_rgba(width: u32, height: u32, rgba: &[u8]) -> Result<Prepa
         release_image_bytes(bytes);
         let pmm = crate::phys::pmm_stats();
         crate::log_error!(target: "ui4/blueprint-frame";
-            "hull-image: prepare-upload failed stage=system-memory extent={}x{} pitch={} requested_bytes={} image_bytes={} pmm_free_bytes={} pmm_largest_free_region={} pmm_free_regions={}\n",
+            "surf-image: prepare-upload failed stage=system-memory extent={}x{} pitch={} requested_bytes={} image_bytes={} pmm_free_bytes={} pmm_largest_free_region={} pmm_free_regions={}\n",
             width, height, pitch, bytes, IMAGE_BYTES.load(Ordering::Relaxed),
             pmm.map_or(0, |stats| stats.free_bytes),
             pmm.map_or(0, |stats| stats.largest_free_region),
@@ -439,7 +439,7 @@ pub(crate) fn install_prepared(
     let mut surfaces = SURFACES.try_lock().ok_or(ERROR_BUSY)?;
     let surface = surface_mut(&mut surfaces, owner, window_id).ok_or(ERROR_NOT_FOUND)?;
     if incarnation == 0
-        || surface.hull_images.incarnation != incarnation
+        || surface.surf_images.incarnation != incarnation
         || surface.window.raw() != window_id
     {
         return Err(ERROR_NOT_FOUND);
@@ -457,7 +457,7 @@ pub(crate) fn install_prepared(
     if count >= MAX_RETAINED_IMAGES || retained.saturating_add(image.bytes) > MAX_RETAINED_BYTES {
         return Err(ERROR_BUSY);
     }
-    let id = surface.hull_images.next_sprite;
+    let id = surface.surf_images.next_sprite;
     let next = id.checked_add(1).ok_or(ERROR_BUSY)?;
     let gpu = allocate_sprite_gpu_va(surface, id, image.bytes).ok_or(ERROR_BUSY)?;
     let Some(gpu_surface) = GpgpuRgba8Surface::new(
@@ -469,7 +469,7 @@ pub(crate) fn install_prepared(
         image.pitch,
     ) else {
         crate::log_error!(target: "ui4/blueprint-frame";
-            "hull-image: publish failed stage=surface-validation owner={:?} window={} extent={}x{} pitch={} bytes={} phys=0x{:X} gpu=0x{:X}\n",
+            "surf-image: publish failed stage=surface-validation owner={:?} window={} extent={}x{} pitch={} bytes={} phys=0x{:X} gpu=0x{:X}\n",
             owner, window_id, image.width, image.height, image.pitch, image.bytes, image.phys, gpu);
         return Err(ERROR_UI4);
     };
@@ -483,10 +483,10 @@ pub(crate) fn install_prepared(
             surface: gpu_surface,
             virt: image.virt,
             bytes: image.bytes,
-            hull_image_budget_bytes: image.bytes,
+            surf_image_budget_bytes: image.bytes,
         }),
     ));
-    surface.hull_images.next_sprite = next;
+    surface.surf_images.next_sprite = next;
     image.virt = core::ptr::null_mut();
     Ok(id)
 }
@@ -537,7 +537,7 @@ pub(super) fn reap_retired() {
         let request = retired[index];
         let owner = WindowOwner::Vm(request.owner as u8);
         let Some(surface) = surface_mut(&mut surfaces, owner, request.window_id)
-            .filter(|surface| surface.hull_images.incarnation == request.incarnation)
+            .filter(|surface| surface.surf_images.incarnation == request.incarnation)
         else {
             retired.swap_remove(index);
             continue;

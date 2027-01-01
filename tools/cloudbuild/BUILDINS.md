@@ -16,7 +16,7 @@ It does not promote any additional Blueprint to a buildin.
 | --- | --- | --- |
 | Appstore | `apps` | Browse, download, verify, and launch apps. |
 | Commander | `commander` | Terminal-to-VLayer keyboard and mouse control. |
-| Hull | `hull` | The default desktop application launched by embedded startup. |
+| Surf | `surf` | The default desktop application launched by embedded startup. |
 | Trauma | `trauma` | HTTP(S) download manager with retry support. |
 | SSH | `ssh` | SSH client for remote hosts. |
 | Image viewer | `img` | PNG/JPEG viewer with gallery browsing, pan, and zoom. |
@@ -170,8 +170,8 @@ Edit leaves no corresponding bundled explorer or editor. The selected kernel
 filesystem, app database, Blueprint runtime, and hardware APIs remain available.
 
 The unchanged embedded startup configuration skips a launch whose local app
-is absent. In particular, keeping Appstore while omitting Hull does not cause
-boot to download Hull again. A custom startup manifest or an explicit later
+is absent. In particular, keeping Appstore while omitting Surf does not cause
+boot to download Surf again. A custom startup manifest or an explicit later
 launch can still request online applications through the normal runtime path.
 
 Selecting an app bundles it; it does not add it to autostart. Users choosing a

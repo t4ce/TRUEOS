@@ -38,8 +38,8 @@ mod r {
     }
     pub mod services {
         pub(crate) use crate::codex_input_service;
-        pub mod hull_mcp_registry {
-            pub const VFILE_PREFIX: &str = "vFile:hull-mcp/";
+        pub mod surf_mcp_registry {
+            pub const VFILE_PREFIX: &str = "vFile:surf-mcp/";
             pub fn read_for_owner(_: u32, _: &str) -> Result<Vec<u8>, i32> {
                 Err(crate::r::cabi_codes::FS_ERR_NOT_FOUND)
             }

@@ -72,7 +72,7 @@ use spin::Mutex;
 static ACTOR_EPOCH: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(1);
 mod trueos_ide {pub mod store_protocol {pub const REQUEST:&str="ide-request";pub const MAX_FRAME_BYTES:usize=1024;}}
 mod trueos_appbundle {pub const RAM_INSTALL_VFILE:&[u8]=b"vFile:ram-install";pub const MAX_INSTALL_BYTES:usize=1024;}
-mod r { pub mod services {pub mod hull_download_service {pub const PREFIX:&str="download/";pub const MAX_FRAME:usize=1024;}pub mod ide_workspace_service {pub const VFILE_PREFIX:&str="workspace/";pub const MAX_FRAME_BYTES:usize=1024;}} pub mod fs { pub mod trueosfs {pub type ContentTypeId=u32; pub mod file_objects {pub fn release_owner(_:u32)->usize{0}} pub mod authorized {
+mod r { pub mod services {pub mod surf_download_service {pub const PREFIX:&str="download/";pub const MAX_FRAME:usize=1024;}pub mod ide_workspace_service {pub const VFILE_PREFIX:&str="workspace/";pub const MAX_FRAME_BYTES:usize=1024;}} pub mod fs { pub mod trueosfs {pub type ContentTypeId=u32; pub mod file_objects {pub fn release_owner(_:u32)->usize{0}} pub mod authorized {
  #[derive(Clone, Copy, Debug, Eq, PartialEq)] pub struct Actor(pub u64);
  pub fn actor_from_owner(_:u32)->Result<Actor,i32>{Ok(Actor(crate::ACTOR_EPOCH.load(core::sync::atomic::Ordering::SeqCst)))}
 }}}}

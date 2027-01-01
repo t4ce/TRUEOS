@@ -1,4 +1,4 @@
-//! Volatile, bounded work ownership for the independent Hull download VM.
+//! Volatile, bounded work ownership for the independent Surf download VM.
 extern crate alloc;
 use alloc::{collections::VecDeque, vec::Vec};
 
@@ -299,7 +299,7 @@ impl Queue {
         Ok(())
     }
 
-    /// Poll one Hull-generated reply token within its exact VM run.
+    /// Poll one Surf-generated reply token within its exact VM run.
     pub fn take_reply(&mut self, owner: u32, run: u64, token: u64, now_ms: u64) -> Result<Option<Vec<u8>>, ()> {
         self.prune_replies(now_ms);
         if let Some(index) = self.replies.iter().position(|reply| {

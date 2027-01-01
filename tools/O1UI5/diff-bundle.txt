@@ -570,7 +570,7 @@ index cb6f5ad6c..5158ba4d3 100644
 +    assert!(core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>() <= PAYLOAD_CAP);
  };
  pub const OP_BP_CLIPBOARD_COMMAND_V1: u32 = 0x230;
- pub const OP_BP_UI4_HULL_TEXT_RUNS_V1: u32 = 0x235;
+ pub const OP_BP_UI4_SURF_TEXT_RUNS_V1: u32 = 0x235;
 @@ -1956,6 +1959,29 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
              }
              DispatchOutcome::Resume

@@ -1,10 +1,10 @@
-//! Hull's shared, colour-free microfont raster cache.
+//! Surf's shared, colour-free microfont raster cache.
 //!
 //! Rasterization uses the crate's line/quad geometry, never its HEX bitmaps.
-//! Hull calls `prepare_blocking` on its existing render worker, before taking
+//! Surf calls `prepare_blocking` on its existing render worker, before taking
 //! a writable UI4 surface view. Only cache lookup/publication holds the lock;
 //! simultaneous cold requests may rasterize the same glyph and then share the
-//! winner. This avoids waiting on another Hull while holding a UI or cache lock.
+//! winner. This avoids waiting on another Surf while holding a UI or cache lock.
 //! Immutable Arc masks remain valid after eviction. No GPU source is recycled
 //! while an asynchronous copy might still reference it: composition is CPU RGBA8
 //! into the caller's already leased frame, followed by its normal publication.
@@ -29,7 +29,7 @@ const ENTRY_BYTES: usize = 128;
 /// Pixel geometry from the SVG. `advance_px` is the complete run's textLength;
 /// zero selects microfont's natural 6/11-em advance. Colour is little-endian
 /// straight RGBA. An alphabetic baseline is nine source rows into the 11-row em.
-pub(crate) struct HullTextRun {
+pub(crate) struct SurfTextRun {
     pub(crate) text: String,
     pub(crate) x: f32,
     pub(crate) baseline_y: f32,
@@ -190,7 +190,7 @@ pub(crate) fn natural_advance_px(size_px: f32) -> f32 {
 const MAX_TEXTURE_SIZE_Q8: u32 = 1_440 * 256;
 
 /// Return one canonical, colour-free glyph mask for the O1UI5 texture cache.
-/// The size is quantized by the same physical ladder as Hull's UI4 text path;
+/// The size is quantized by the same physical ladder as Surf's UI4 text path;
 /// the returned header and pixels therefore carry the exact snapped height.
 pub(crate) async fn texture_mask(
     size_q8: u32,
@@ -202,7 +202,7 @@ pub(crate) async fn texture_mask(
         let response = Arc::clone(&reply);
         let job = Box::new(move || response.signal(texture_mask_blocking(size_q8, character)));
         if let Err(job) =
-            crate::r::blocking::try_spawn_blocking_job_with_purpose(job, "hull-font-mask")
+            crate::r::blocking::try_spawn_blocking_job_with_purpose(job, "surf-font-mask")
         {
             drop(job);
             Timer::after(Duration::from_millis(20)).await;
@@ -214,7 +214,7 @@ pub(crate) async fn texture_mask(
 
 fn texture_mask_blocking(size_q8: u32, character: char) -> Result<Vec<u8>, &'static str> {
     if size_q8 == 0 || size_q8 > MAX_TEXTURE_SIZE_Q8 {
-        return Err("hull-font-mask-size");
+        return Err("surf-font-mask-size");
     }
     let height = snapped_height(size_q8 as f32 / 256.0);
     let character = if supports(character) { character } else { '?' };
@@ -262,12 +262,12 @@ pub(crate) struct PreparedText {
     missing: usize,
 }
 
-/// This synchronous entry point belongs on Hull's existing blocking worker.
+/// This synchronous entry point belongs on Surf's existing blocking worker.
 /// Several workers can prepare simultaneously. The caller retains its write
 /// lease but takes no surface view or SURFACES lock while masks are produced.
 /// No rasterization occurs under the shared cache lock.
 pub(crate) fn prepare_blocking(
-    runs: Vec<HullTextRun>,
+    runs: Vec<SurfTextRun>,
     frame_width: u32,
     frame_height: u32,
 ) -> Result<PreparedText, &'static str> {
@@ -278,7 +278,7 @@ pub(crate) fn prepare_blocking(
         .map(|run| run.text.chars().count())
         .sum::<usize>();
     if glyph_count > MAX_RUN_GLYPHS {
-        return Err("hull-font-too-many-glyphs");
+        return Err("surf-font-too-many-glyphs");
     }
     if runs.iter().any(|run| {
         !run.x.is_finite()
@@ -289,7 +289,7 @@ pub(crate) fn prepare_blocking(
             || !run.advance_px.is_finite()
             || run.advance_px < 0.0
     }) {
-        return Err("hull-font-run-geometry");
+        return Err("surf-font-run-geometry");
     }
     let output = crate::ui4::output_dimensions();
     let display = output.unwrap_or((frame_width, frame_height));
@@ -302,7 +302,7 @@ pub(crate) fn prepare_blocking(
     {
         let mut cache = CACHE.lock();
         initial_evictions = cache.stats.evictions;
-        // Display dimensions are the stable cross-Hull authority. With no
+        // Display dimensions are the stable cross-Surf authority. With no
         // scanout yet, retain the largest frame budget observed this boot.
         cache.stats.budget_bytes = if output.is_some() {
             budget
@@ -374,9 +374,9 @@ pub(crate) fn prepare_blocking(
             });
         }
     }
-    // Warm the cheap small alphabet only after fulfilling this Hull's demand.
+    // Warm the cheap small alphabet only after fulfilling this Surf's demand.
     // Larger glyphs stay demand-only. Each size gets one lookahead attempt;
-    // concurrent Hulls do not all warm it, and warming is capped at 1/8 budget.
+    // concurrent Surfs do not all warm it, and warming is capped at 1/8 budget.
     for height in sizes {
         warm_small_size(height, &mut request)?;
     }
@@ -396,8 +396,8 @@ pub(crate) fn prepare_blocking(
             cache.stats.evictions - initial_evictions,
         )
     };
-    crate::log_important!(target: "hull-font";
-        "hull-font: prepare runs={} glyphs={} rasterized={} hits={} concurrent_duplicates={} cache_bytes={} budget_bytes={} evictions={} prepare_us={} raster_us={} raster_pixels={} format=r8 quantum_mm=2.5\n",
+    crate::log_important!(target: "surf-font";
+        "surf-font: prepare runs={} glyphs={} rasterized={} hits={} concurrent_duplicates={} cache_bytes={} budget_bytes={} evictions={} prepare_us={} raster_us={} raster_pixels={} format=r8 quantum_mm=2.5\n",
         run_count, glyph_count, request.rasterized, request.hits, request.duplicates,
         bytes, budget, evictions, elapsed, request.raster_us, request.raster_pixels);
     Ok(PreparedText { glyphs, missing })
@@ -418,10 +418,10 @@ fn retain_prepared_mask(
         .saturating_add(ENTRY_BYTES);
     let next = bytes.saturating_add(cost);
     if next > budget {
-        return Err("hull-font-prepared-mask-budget");
+        return Err("surf-font-prepared-mask-budget");
     }
     // Keep exactly one owned mask per key for the complete request. A second
-    // Hull may evict this key globally between repeated letters; consulting
+    // Surf may evict this key globally between repeated letters; consulting
     // the global cache again would retain multiple allocations but charge once.
     let mask = load()?;
     retained.insert(key, Arc::clone(&mask));
@@ -487,7 +487,7 @@ impl PreparedText {
     ) -> Result<(), &'static str> {
         let row = (width as usize)
             .checked_mul(4)
-            .ok_or("hull-font-frame-size")?;
+            .ok_or("surf-font-frame-size")?;
         let required = (height as usize)
             .checked_sub(1)
             .and_then(|rows| rows.checked_mul(pitch_bytes as usize))
@@ -497,7 +497,7 @@ impl PreparedText {
             || (pitch_bytes as usize) < row
             || required.is_none_or(|required| required > pixels.len())
         {
-            return Err("hull-font-frame-size");
+            return Err("surf-font-frame-size");
         }
         let started = now_us();
         let mut composed = 0u64;
@@ -526,8 +526,8 @@ impl PreparedText {
             cache.stats.compose_us += elapsed;
             cache.stats.composed_pixels += composed;
         }
-        crate::log_important!(target: "hull-font";
-            "hull-font: paint glyphs={} missing={} pixels={} compose_us={}\n",
+        crate::log_important!(target: "surf-font";
+            "surf-font: paint glyphs={} missing={} pixels={} compose_us={}\n",
             self.glyphs.len(), self.missing, composed, elapsed);
         Ok(())
     }
@@ -589,8 +589,8 @@ fn raster_glyph(character: char, height: u32) -> Result<Mask, &'static str> {
         crate::ui4::physical_extent_pixels(10, 10).map(|(_, h)| h),
     )
     .map_err(|error| match error {
-        "font-glyph-size" => "hull-font-glyph-size",
-        _ => "hull-font-missing-glyph",
+        "font-glyph-size" => "surf-font-glyph-size",
+        _ => "surf-font-missing-glyph",
     })
 }
 
@@ -788,7 +788,7 @@ mod tests {
     }
     #[test]
     fn invisible_text_does_not_prepare_any_glyphs() {
-        let run = |x, baseline_y, rgba| HullTextRun {
+        let run = |x, baseline_y, rgba| SurfTextRun {
             text: String::from("ABC"),
             x,
             baseline_y,
@@ -812,7 +812,7 @@ mod tests {
         assert_eq!(invisible.missing, 0);
     }
     #[test]
-    fn concurrent_hulls_share_masks_and_missing_glyphs_render_red() {
+    fn concurrent_surfs_share_masks_and_missing_glyphs_render_red() {
         let barrier = Arc::new(std::sync::Barrier::new(4));
         let threads = (0..4)
             .map(|_| {
@@ -820,7 +820,7 @@ mod tests {
                 std::thread::spawn(move || {
                     barrier.wait();
                     let prepared = prepare_blocking(
-                        alloc::vec![HullTextRun {
+                        alloc::vec![SurfTextRun {
                             text: String::from("A?\u{10ffff}"),
                             x: 10.0,
                             baseline_y: 95.0,
@@ -861,7 +861,7 @@ mod tests {
         }
         let before = stats();
         let _ = prepare_blocking(
-            alloc::vec![HullTextRun {
+            alloc::vec![SurfTextRun {
                 text: String::from("A?"),
                 x: 10.0,
                 baseline_y: 95.0,

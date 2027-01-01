@@ -131,7 +131,7 @@ pub(crate) async fn restart_apps_task(spawner: Spawner) {
         super::startup_config::reload().await;
         let manifest = super::startup_config::manifest();
         // Omitting a bundled default app is intentional. In particular, a
-        // build with Appstore but without Hull must not download Hull just
+        // build with Appstore but without Surf must not download Surf just
         // because the repository's default startup manifest names it.
         let embedded_defaults = manifest.as_ref() == COLD_START_BLUEPRINTS_JSON;
         let config: ColdStartConfiguration =

@@ -19,16 +19,16 @@ impl<T> Mutex<T> {
 pub mod bp_abi { @ABI@ }
 pub mod vmcall {
     pub const STATUS_OK: u32 = 0;
-    pub const OP_BP_UI4_HULL_IMAGE_REQUEST_V1: u32 = 0x239;
-    pub const OP_BP_UI4_HULL_IMAGE_STATUS_V1: u32 = 0x23A;
-    pub const OP_BP_UI4_HULL_IMAGE_RELEASE_V1: u32 = 0x23B;
-    pub const OP_BP_UI4_HULL_IMAGE_RESET_V1: u32 = 0x23C;
+    pub const OP_BP_UI4_SURF_IMAGE_REQUEST_V1: u32 = 0x239;
+    pub const OP_BP_UI4_SURF_IMAGE_STATUS_V1: u32 = 0x23A;
+    pub const OP_BP_UI4_SURF_IMAGE_RELEASE_V1: u32 = 0x23B;
+    pub const OP_BP_UI4_SURF_IMAGE_RESET_V1: u32 = 0x23C;
     pub fn call_with_payload(_: u32, _: u64, _: u64, _: &[u8], _: &mut [u8]) -> (u32, u64) { (1, 0) }
 }
 pub mod hv { pub fn current_hull_guest_context_vm_id() -> Option<u8> { None } }
-pub mod r { pub mod services { pub mod hull_image_service {
+pub mod r { pub mod services { pub mod surf_image_service {
     pub fn request(_: u32, _: u32, _: &str, _: &str, _: &str, _: u32, _: u32, _: u64) -> i32 { 27 }
-    pub fn status(_: u32, _: u32, _: u32) -> Result<crate::bp_abi::TrueosUi4HullImageInfoV1, i32> { Err(-3) }
+    pub fn status(_: u32, _: u32, _: u32) -> Result<crate::bp_abi::TrueosUi4SurfImageInfoV1, i32> { Err(-3) }
     pub fn release(_: u32, _: u32, _: u32) -> i32 { 0 }
     pub fn reset(_: u32, _: u32, _: u64) -> i32 { 0 }
 } } }
@@ -74,7 +74,7 @@ mod fixture {
     @SURFACES@
     pub struct NonzeroAlphaRun;
     pub struct OwnedRgba8Surface {
-        pub hull_image_budget_bytes: usize, pub opaque: bool, pub premultiplied: bool,
+        pub surf_image_budget_bytes: usize, pub opaque: bool, pub premultiplied: bool,
         pub nonzero_alpha_runs: *const NonzeroAlphaRun, pub nonzero_alpha_run_count: usize,
         pub surface: GpgpuRgba8Surface, pub virt: *mut u8, pub bytes: usize,
     }
@@ -87,7 +87,7 @@ mod fixture {
     pub struct Rgba8Upload { pub owned: OwnedRgba8Surface }
     pub struct BlueprintSceneSurface {
         pub owner: WindowOwner, pub render_target: u32, pub window: WindowId,
-        pub hull_images: hull_image_api::ImageResources,
+        pub surf_images: surf_image_api::ImageResources,
         pub sprites: Vec<(u32, BlueprintSpriteSource)>, pub sprite_upload: Option<Rgba8Upload>,
         pub gpu_submission_unretired: bool,
     }
@@ -101,5 +101,5 @@ mod fixture {
     @ALLOCATE@
     @DESTROY@
     #[path = @BRIDGE_PATH@]
-    pub mod hull_image_api;
+    pub mod surf_image_api;
 }

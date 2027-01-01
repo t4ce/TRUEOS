@@ -38,11 +38,11 @@ const STARTUP_MANIFEST_VFILE: &str = "vFile:startup";
 /// Repeatable live terminal presentation, independent of the app's renderer.
 const TERMINAL_FRONTEND_VFILE: &str = "vFile:terminal-frontend";
 // Virtual read identifiers may carry a 4096-byte URL, unlike disk paths.
-const ASYNC_FS_MAX_VIRTUAL_READ_PATH: usize = "vFile:hull-navigation/".len() + 4096;
+const ASYNC_FS_MAX_VIRTUAL_READ_PATH: usize = "vFile:surf-navigation/".len() + 4096;
 /// Write one or more newline-separated downloaded archive paths for atomic AppDB import.
 /// Completion acknowledges the import; this operation never launches a VM.
 pub(crate) fn is_virtual_write(path: &str) -> bool {
-    path.starts_with(crate::r::services::hull_download_service::PREFIX)
+    path.starts_with(crate::r::services::surf_download_service::PREFIX)
         || path == "vFile:appdb-install" || path.as_bytes() == trueos_appbundle::RAM_INSTALL_VFILE
         || path == trueos_ide::store_protocol::REQUEST
         || crate::r::services::ide_workspace_service::is_write(path)
@@ -51,12 +51,12 @@ pub(crate) fn is_virtual_write(path: &str) -> bool {
 
 pub(crate) fn is_virtual_read(path: &str) -> bool {
     matches!(path, VMX_LAUNCH_SCRIPT_VFILE | STARTUP_MANIFEST_VFILE | TERMINAL_FRONTEND_VFILE | "vFile:appdb" | "vFile:appbundle.json")
-        || path.starts_with(crate::r::services::hull_download_service::PREFIX)
-        || path.starts_with("vFile:hull-navigation/")
+        || path.starts_with(crate::r::services::surf_download_service::PREFIX)
+        || path.starts_with("vFile:surf-navigation/")
         || path.starts_with("vFile:microfont-mask/")
-        || path.starts_with("vFile:hull-image/")
+        || path.starts_with("vFile:surf-image/")
         || path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX)
-        || path.starts_with(crate::r::services::hull_mcp_registry::VFILE_PREFIX)
+        || path.starts_with(crate::r::services::surf_mcp_registry::VFILE_PREFIX)
         || path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX)
         || crate::r::services::ide_workspace_service::is_read(path)
         || path == trueos_ide::store_protocol::REPLY
@@ -602,13 +602,13 @@ fn start_codex_input_read(owner: u32, path: &str) -> i32 {
     })
 }
 
-fn start_hull_mcp_read(owner: u32, path: &str) -> i32 {
+fn start_surf_mcp_read(owner: u32, path: &str) -> i32 {
     crate::allocators::with_host_alloc_domain_strong(|| {
         let id = start_completed_read_inner(owner, Vec::new());
         if id < 0 {
             return id;
         }
-        let result = crate::r::services::hull_mcp_registry::read_for_owner(owner, path);
+        let result = crate::r::services::surf_mcp_registry::read_for_owner(owner, path);
         let mut operations = lock_operations();
         let Some(operation) = operations
             .get_mut(&(id as u32))
@@ -687,8 +687,8 @@ pub(crate) fn start_read(owner: u32, path: String) -> i32 {
     if path.starts_with(crate::r::services::codex_input_service::VFILE_PREFIX) {
         return start_codex_input_read(owner, &path);
     }
-    if path.starts_with(crate::r::services::hull_mcp_registry::VFILE_PREFIX) {
-        return start_hull_mcp_read(owner, &path);
+    if path.starts_with(crate::r::services::surf_mcp_registry::VFILE_PREFIX) {
+        return start_surf_mcp_read(owner, &path);
     }
     if path.starts_with(crate::r::services::audio_http::voice::VMIC_VFILE_PREFIX) {
         return start_vmic_read(owner, &path);
@@ -827,8 +827,8 @@ fn stage_write(
     legacy_blob: bool,
     checked: Option<CheckedWriteOptions>,
 ) -> i32 {
-    let max_bytes = if path.starts_with(crate::r::services::hull_download_service::PREFIX) {
-        crate::r::services::hull_download_service::MAX_FRAME as u64
+    let max_bytes = if path.starts_with(crate::r::services::surf_download_service::PREFIX) {
+        crate::r::services::surf_download_service::MAX_FRAME as u64
     } else if path == trueos_ide::store_protocol::REQUEST {
         trueos_ide::store_protocol::MAX_FRAME_BYTES as u64
     } else if path.starts_with(crate::r::services::ide_workspace_service::VFILE_PREFIX) {
@@ -1306,12 +1306,12 @@ async fn process(request: &Request) -> OperationState {
         if let Some(state) = appdb_virtual_read(path) {
             return state;
         }
-        if path.starts_with(crate::r::services::hull_download_service::PREFIX) {
-            return match crate::r::services::hull_download_service::read_for_owner(request.owner, actor, path) {
+        if path.starts_with(crate::r::services::surf_download_service::PREFIX) {
+            return match crate::r::services::surf_download_service::read_for_owner(request.owner, actor, path) {
                 Ok(bytes) => OperationState::Read(bytes), Err(code) => OperationState::Failed(code),
             };
         }
-        if let Some(url) = path.strip_prefix("vFile:hull-navigation/") {
+        if let Some(url) = path.strip_prefix("vFile:surf-navigation/") {
             if url.len() > 4096 || url.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
                 return OperationState::Failed(FS_ERR_BAD_PARAM);
             }
@@ -1324,15 +1324,15 @@ async fn process(request: &Request) -> OperationState {
                     OperationState::Failed(FS_ERR_PERMISSION_DENIED)
                 }
                 Err(error) => {
-                    crate::log!("hull-navigation: probe failed: {}: {}\n", url, error);
+                    crate::log!("surf-navigation: probe failed: {}: {}\n", url, error);
                     OperationState::Failed(FS_ERR_IO)
                 },
             };
         }
     }
     if let RequestKind::Write { path, bytes, .. } = &request.kind {
-        if path.starts_with(crate::r::services::hull_download_service::PREFIX) {
-            return match crate::r::services::hull_download_service::write_for_owner(request.owner, actor, path, bytes) {
+        if path.starts_with(crate::r::services::surf_download_service::PREFIX) {
+            return match crate::r::services::surf_download_service::write_for_owner(request.owner, actor, path, bytes) {
                 Ok(()) => OperationState::Unit, Err(code) => OperationState::Failed(code),
             };
         }
@@ -1344,10 +1344,10 @@ async fn process(request: &Request) -> OperationState {
         let size_q8 = parts.next().and_then(|v| v.parse::<u32>().ok());
         let ch = parts.next().and_then(|v| u32::from_str_radix(v, 16).ok()).and_then(char::from_u32);
         if let (Some(size_q8), Some(ch), None) = (size_q8, ch, parts.next()) {
-            return match crate::r::services::hull_font_service::texture_mask(size_q8, ch).await {
+            return match crate::r::services::surf_font_service::texture_mask(size_q8, ch).await {
                 Ok(bytes) => OperationState::Read(bytes),
                 Err(error) => {
-                    crate::log_error!(target: "hull-font"; "mask-export: {}\n", error);
+                    crate::log_error!(target: "surf-font"; "mask-export: {}\n", error);
                     OperationState::Failed(FS_ERR_IO)
                 }
             };
@@ -1356,7 +1356,7 @@ async fn process(request: &Request) -> OperationState {
     }
 
     if let RequestKind::Read { path } = &request.kind
-        && let Some(spec) = path.strip_prefix("vFile:hull-image/") {
+        && let Some(spec) = path.strip_prefix("vFile:surf-image/") {
         let mut parts = spec.split('/');
         let window = parts.next().and_then(|v| v.parse::<u32>().ok());
         let sprite = parts.next().and_then(|v| u32::from_str_radix(v, 16).ok());
@@ -1364,7 +1364,7 @@ async fn process(request: &Request) -> OperationState {
         if let (Some(window), Some(sprite), Some(owner), None) =
             (window, sprite, owner, parts.next())
         {
-            return match crate::r::services::hull_image_service::copy_pixels(
+            return match crate::r::services::surf_image_service::copy_pixels(
                 u32::from(owner),
                 window,
                 sprite,

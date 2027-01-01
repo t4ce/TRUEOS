@@ -10,7 +10,7 @@
 TRUEOS is a Rust kernel with a native desktop, a browser, an editor, and an agent that works with all of them.
 The agent is **Codex CLI**: OpenAI's official Rust CLI, compiled with `rustc` for TRUEOS and running natively on the machine.
 Codex is an on-demand Blueprint, downloaded separately from the ~19 MB base bundle. Its current package is **about 80.5 MB**. Anyone can install it through AppDB, using the same catalog and package workflow as any other app; AppDB has no special distribution path for Codex.
-Sign in with your Codex account; sign-in pages open in Hull. Your account's usage limits still apply.
+Sign in with your Codex account; sign-in pages open in Surf. Your account's usage limits still apply.
 
 TRUEOS is a research and engineering tool for developers and hobbyists. Tech enthusiasts can get the most out of it: driver support is still small, but the tooling to wire that last mile, with AI or with both hands, is wide open in [tools/](tools/).
 
@@ -96,10 +96,10 @@ Each bar counts building blocks already in the code, not benchmarks. Keypoints 8
 `██████░░░░` **60%** · **Achieved:** RAM kernel replacement through 20 logged steps, with AP parking, PCI DMA containment, and handoff validation ([os_update.rs](src/shell3/os_update.rs), [live_update.rs](src/live_update.rs)). **Measured on the .94 hardware rig:** one LAN live update recovered Websys's Axum HTML and CSS within a **19.53 s observed downtime upper bound**, including SSH reconnect and the manual Websys restart; 250 ms probes and warm-handoff steps 18–20 verified recovery ([measurement and evidence](docs/live-update-downtime-2026-11-06.json)). **Next:** measure recovery through the existing autostart path, then reduce the service pause toward zero downtime.
 
 ### § A code harness that effectively lets AI take over
-`██████░░░░` **60%** · **Achieved:** Codex CLI runs natively with Spirit tools, and its sign-in opens in Hull ([codex-hull-integration](docs/codex-hull-integration-2026-11-03.json)). **Next:** Codex plugins return once their catalog path is hardened against fragmented RAM ([codex-plugin-disable](docs/codex-plugin-disable-2026-11-03.json)).
+`██████░░░░` **60%** · **Achieved:** Codex CLI runs natively with Spirit tools, and its sign-in opens in Surf ([codex-surf-integration](docs/codex-surf-integration-2026-11-03.json)). **Next:** Codex plugins return once their catalog path is hardened against fragmented RAM ([codex-plugin-disable](docs/codex-plugin-disable-2026-11-03.json)).
 
 ### § Revolutionary human-machine interaction
-`█████░░░░░` **50%** · **Achieved:** the native desktop runs Codex, Edit, Cubes, and Hull on real displays. Lilly shows running, waiting, and review states and moves through the mediated cursor path ([lilly_protocol.rs](src/spirit/lilly_protocol.rs), [lilly_cursor.rs](src/spirit/lilly_cursor.rs)). Codex read-aloud uses the Pocket TTS Blueprint.
+`█████░░░░░` **50%** · **Achieved:** the native desktop runs Codex, Edit, Cubes, and Surf on real displays. Lilly shows running, waiting, and review states and moves through the mediated cursor path ([lilly_protocol.rs](src/spirit/lilly_protocol.rs), [lilly_cursor.rs](src/spirit/lilly_cursor.rs)). Codex read-aloud uses the Pocket TTS Blueprint.
 
 ### § Tools and documentation to autonomously enable robotics
 `█░░░░░░░░░` **10%** · **Achieved:** a [flight controller simulator](https://github.com/t4ce/TRUEOS-Blueprints/tree/main/apps/flight_controller_sim) Blueprint: `no_std` attitude control with motor outputs, a robotics seed in the catalog. **Next:** a robotics toolkit and docs on top of the Blueprint SDK.
@@ -208,22 +208,22 @@ All of that effort aims at one thing: a machine that almost looks like one big, 
 
 <p align="center"><sub>One recording from the node, cut into four clips of four 3-second sections each.</sub></p>
 
-## HULL: CONCEPT VS. REAL
+## SURF: CONCEPT VS. REAL
 
 <table>
   <tr>
-    <td width="46%" valign="top"><img src="tools/aiupsell/assets/hull-wikipedia-concept.png" width="100%" alt="Concept illustration of Hull researching artificial intelligence and Sam Altman alongside Edit, Codex, and Lilly"></td>
+    <td width="46%" valign="top"><img src="tools/aiupsell/assets/surf-wikipedia-concept.png" width="100%" alt="Concept illustration of Surf researching artificial intelligence and Sam Altman alongside Edit, Codex, and Lilly"></td>
     <td width="8%" align="center" valign="middle"><h3 align="center">VS</h3></td>
-    <td width="46%" valign="top"><img src="tools/aiupsell/screenshots/hull-live-page.png" width="100%" alt="The concept rebuilt as real HTML and CSS, rendered fullscreen in native Hull on TRUEOS"></td>
+    <td width="46%" valign="top"><img src="tools/aiupsell/screenshots/surf-live-page.png" width="100%" alt="The concept rebuilt as real HTML and CSS, rendered fullscreen in native Surf on TRUEOS"></td>
   </tr>
   <tr>
     <td align="center"><sub><strong>CONCEPT</strong> · AI-generated illustration, made with Codex on Ubuntu Linux</sub></td>
     <td></td>
-    <td align="center"><sub><strong>REAL</strong> · the concept rebuilt as HTML/CSS, rendered natively in Hull on TRUEOS · <a href="tools/aiupsell/page/index.html">Page source</a> · <a href="tools/aiupsell/page/README.md">Open it yourself</a></sub></td>
+    <td align="center"><sub><strong>REAL</strong> · the concept rebuilt as HTML/CSS, rendered natively in Surf on TRUEOS · <a href="tools/aiupsell/page/index.html">Page source</a> · <a href="tools/aiupsell/page/README.md">Open it yourself</a></sub></td>
   </tr>
 </table>
 
-Hull is a builtin Blueprint: HTML/CSS rendering, JavaScript through QuickJS, downloads, and local project previews.
+Surf is a builtin Blueprint: HTML/CSS rendering, JavaScript through QuickJS, downloads, and local project previews.
 Codex's sign-in and browser actions open here. Web compatibility keeps growing.
 
 ## EDIT: A PROJECT WORKSPACE THAT TALKS TO CODEX.
@@ -240,7 +240,7 @@ Apps are userspace Blueprints. Builtins ship inside the kernel bundle; the rest 
 
 | # | Blueprint | Source | Why open it? |
 | --- | --- | --- | --- |
-| 1 | [Hull](https://github.com/t4ce/TRUEOS-Buildins/tree/master/hull) | Builtin | Browse, research, download, and preview a local HTML project. |
+| 1 | [Surf](https://github.com/t4ce/TRUEOS-Buildins/tree/master/surf) | Builtin | Browse, research, download, and preview a local HTML project. |
 | 2 | [Edit](https://github.com/t4ce/TRUEOS-Buildins/tree/master/edit) | Builtin | A native project workspace that Codex can work in. |
 | 3 | [Codex](https://github.com/t4ce/codex) | Catalog (`codex-cli`) | OpenAI's Codex CLI, compiled from `codex-rs` with `rustc`. Sign in and describe the task. |
 | 4 | [Cubes](https://github.com/t4ce/Cubes) | Catalog | Fullscreen cubes, worlds, and native rendering experiments. |
@@ -275,14 +275,14 @@ The app catalog sits on top of services and tools already available in TRUEOS:
 1. Download the [latest release](https://github.com/t4ce/TRUEOS/releases/latest) and check the SHA-256 in its notes.
 2. Unpack the native archive onto a FAT-formatted UEFI boot partition, following the [boot guide](tools/trueos-boot/README.md). It holds exactly `TRUEOS.elf`, `EFI/BOOT/BOOTX64.EFI`, and `EFI/BOOT/tgl_guc_70.bin`. Keep your previous boot files for recovery.
 3. Boot a supported Intel machine from the UEFI boot menu.
-4. Install Codex from AppDB, open Hull or Edit, launch Codex, sign in, and give the agent a concrete task.
+4. Install Codex from AppDB, open Surf or Edit, launch Codex, sign in, and give the agent a concrete task.
 
 **Achieved today**
 
 - **CPU:** Intel x86-64 with UEFI boot.
 - **GPU:** native Intel Gen12 Xe-LP, with display, render, compute, media, and blitter paths. Vertically validated on Alder Lake-S GT1 (8086:4680, rev 0C), and Raptor Lake-S UHD 770 (8086:A780) is validated for its forward render path. See [the GPU stack](#the-native-intel-xe-lp-gpu-stack).
 - **Network:** one NIC is enough: Intel e1000 and i226, Realtek r8169, r8125, and r8139, virtio-net, Intel Wi-Fi AX201, AX211, and 4965, and USB Ethernet with CDC-ECM (RTL8153).
-- **Desktop and agent:** the UI4 desktop runs Codex, Edit, Hull, Cubes, and Lilly.
+- **Desktop and agent:** the UI4 desktop runs Codex, Edit, Surf, Cubes, and Lilly.
 - **Blueprints:** builtins ship in the kernel bundle, and the catalog covers the rest.
 
 **Next building blocks**
@@ -291,7 +291,7 @@ The app catalog sits on top of services and tools already available in TRUEOS:
 - Harden recovery and isolation for the experimental build.
 - Bring Codex plugins back once their catalog path is hardened.
 - Measure live-update service recovery through autostart and reduce the observed pause.
-- Grow Hull's web compatibility.
+- Grow Surf's web compatibility.
 - Ship Lumen as a userspace model Blueprint.
 - Build the robotics tooling and AI-reasoned drivers: the vision blocks.
 

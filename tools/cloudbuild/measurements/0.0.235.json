@@ -55,7 +55,7 @@
       "elf_change_bytes": 0
     },
     {
-      "id": "hull",
+      "id": "surf",
       "packed_bp_bytes": 3019130,
       "elf_bytes": 6876568,
       "bp_sha256": "be88be24b73e6fac9daeb5a9620f233a60d021fd63f9490ade8e38c1d41e6aa1",
@@ -179,7 +179,7 @@
     "source_commit": "75e9b1dc08189d3bba546213b4d5f3b4f3ee9757",
     "source_path": "src/unix_compat.rs",
     "source_sha256": "dcf3fe330b9534bf148f31efde3162466a2d26e66093b9731f92c7769a679124",
-    "method": "Intersect unique undefined ELF symbol names with string literals in is_unix_import, matching upstream native-only audit. Hull's __assert_fail, modf, lrint and atanh helpers are outside that classifier."
+    "method": "Intersect unique undefined ELF symbol names with string literals in is_unix_import, matching upstream native-only audit. Surf's __assert_fail, modf, lrint and atanh helpers are outside that classifier."
   },
   "estimation": {
     "unit": "decimal kB = 1000 bytes; sum exact bytes before rounding",

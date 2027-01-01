@@ -91,9 +91,9 @@ mod r {
                 format!("trueos system services snapshot v1\n{payload}\nservice\tname\tstarted\nservice\tasync-fs\t1\n")
             }
         }
-        pub mod hull_mcp_registry {
+        pub mod surf_mcp_registry {
             pub fn summary_lines() -> Vec<String> {
-                vec![String::from("hull-mcp: no live endpoints registered")]
+                vec![String::from("surf-mcp: no live endpoints registered")]
             }
         }
     }

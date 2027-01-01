@@ -85,7 +85,7 @@ fn launch(app: ColdStartBlueprint, embedded_defaults: bool) -> Result<bool, Stri
 }
 
 fn app() -> ColdStartBlueprint {
-    ColdStartBlueprint { archive: "hull.bp".into(), online_selector: None,
+    ColdStartBlueprint { archive: "surf.bp".into(), online_selector: None,
                          instance: None, args: Vec::new(), launch_script: None }
 }
 
@@ -101,24 +101,24 @@ fn only_request() -> hv::launcher::LaunchRequest {
 }
 
 fn main() {
-    // Appstore being selected must not undo deselecting Hull at default boot.
+    // Appstore being selected must not undo deselecting Surf at default boot.
     reset(&["apps.bp"]);
     assert_eq!(launch(app(), true).unwrap(), false);
     assert!(hv::launcher::QUEUE.lock().unwrap().is_empty());
 
-    // A selected local Hull still launches, preserving its request parameters.
-    reset(&["hull.bp", "apps.bp"]);
+    // A selected local Surf still launches, preserving its request parameters.
+    reset(&["surf.bp", "apps.bp"]);
     let mut local = app();
     local.args.push("--once".into());
     local.launch_script = Some("test local script".into());
-    local.instance = Some("named-hull".into());
+    local.instance = Some("named-surf".into());
     assert_eq!(launch(local, true).unwrap(), true);
     let request = only_request();
-    assert_eq!(request.archive, "hull.bp");
-    assert_eq!(request.bytes, b"hull.bp");
+    assert_eq!(request.archive, "surf.bp");
+    assert_eq!(request.bytes, b"surf.bp");
     assert_eq!(request.args, vec!["--once"]);
     assert_eq!(request.script.as_deref(), Some("test local script"));
-    assert_eq!(request.instance.name.as_deref(), Some("named-hull"));
+    assert_eq!(request.instance.name.as_deref(), Some("named-surf"));
 
     // An explicit/custom startup configuration retains online fallback.
     reset(&["apps.bp"]);
@@ -126,17 +126,17 @@ fn main() {
     let request = only_request();
     assert_eq!(request.archive, "apps.bp");
     assert_eq!(request.bytes, b"apps.bp");
-    assert_eq!(request.script.as_deref(), Some("pull --headless hull\n"));
+    assert_eq!(request.script.as_deref(), Some("pull --headless surf\n"));
 
-    // An explicit online selector still uses Appstore even if Hull is local.
-    reset(&["hull.bp", "apps.bp"]);
+    // An explicit online selector still uses Appstore even if Surf is local.
+    reset(&["surf.bp", "apps.bp"]);
     let mut online = app();
-    online.online_selector = Some("hull-next".into());
+    online.online_selector = Some("surf-next".into());
     online.launch_script = Some("run chosen script".into());
     assert_eq!(launch(online, false).unwrap(), true);
     let request = only_request();
     assert_eq!(request.archive, "apps.bp");
-    assert_eq!(request.script.as_deref(), Some("pull --headless hull-next -- run chosen script\n"));
+    assert_eq!(request.script.as_deref(), Some("pull --headless surf-next -- run chosen script\n"));
 
     // Custom online startup fails clearly if the user also omitted Appstore.
     reset(&[]);

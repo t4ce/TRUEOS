@@ -105,7 +105,7 @@ fn run<T>(future:impl core::future::Future<Output=T>)->T {
     use trueos_redb::redb::ReadableDatabase;
     const PNG:&[u8]=include_bytes!("pixel.png");
     const DISK:DeviceHandle=DeviceHandle(1);
-    fn path(name:&str)->String {format!("apps/hull/{name}/svg-assets.redb")}
+    fn path(name:&str)->String {format!("apps/surf/{name}/svg-assets.redb")}
     #[test]fn committed_png_survives_reopen_and_roots_disks_and_keys_are_independent() {
         let a=path("roundtrip");let b=path("other-root");
         assert!(run(cache::read(DISK,&a,"https://source.test/icon.svg?w=1")).is_none());
@@ -185,18 +185,18 @@ fn run<T>(future:impl core::future::Future<Output=T>)->T {
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory(prefix="trueos-hull-svg-cache-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="trueos-surf-svg-cache-") as temporary:
         project = Path(temporary)
         (project / "src").mkdir()
         (project / "src/pixel.png").write_bytes(png())
         (project / "src/large.png").write_bytes(png(7 * 1024 * 1024))
         modules = (f"const TEST_DISK:&str={json.dumps(str(project / 'disk'))};\n"
-                   f"#[path={json.dumps(str(ROOT / 'src/r/services/hull_image_policy.rs'))}] mod hull_image_policy;\n"
-                   f"#[path={json.dumps(str(ROOT / 'src/r/services/hull_svg_cache.rs'))}] mod cache;\n")
+                   f"#[path={json.dumps(str(ROOT / 'src/r/services/surf_image_policy.rs'))}] mod surf_image_policy;\n"
+                   f"#[path={json.dumps(str(ROOT / 'src/r/services/surf_svg_cache.rs'))}] mod cache;\n")
         (project / "src/lib.rs").write_text(HARNESS + modules)
         redb = ROOT.parent / "TRUEOS-Blueprints/crates/trueos-redb"
         (project / "Cargo.toml").write_text(f'''[package]
-name = "hull-svg-cache-host-tests"
+name = "surf-svg-cache-host-tests"
 version = "0.1.0"
 edition = "2024"
 [workspace]
@@ -207,7 +207,7 @@ embassy-sync = {{ version = "=0.8.0", default-features = false }}
 sha2 = {{ version = "=0.10.9", default-features = false }}
 ''')
         environment = dict(os.environ)
-        environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/hull-svg-cache-host-tests")
+        environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/surf-svg-cache-host-tests")
         environment["RUSTUP_TOOLCHAIN"] = toolchain()
         subprocess.run(["cargo", "test", "--offline", "--manifest-path", str(project / "Cargo.toml"),
                         "--", "--test-threads=1"], cwd=project, env=environment, check=True)

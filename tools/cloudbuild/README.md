@@ -101,8 +101,8 @@ The exact app list enters the configuration hash, signed challenge, receipt,
 and provenance. A nonempty list enables the existing `buildin-apps` Cargo
 feature; the packaging adapter compiles and seeds only those app packages.
 An empty list skips the entire buildin step, source checkout, and validation.
-No app is automatically added, including Appstore and Hull. The embedded
-default startup does not fetch an omitted Hull through Appstore; a custom
+No app is automatically added, including Appstore and Surf. The embedded
+default startup does not fetch an omitted Surf through Appstore; a custom
 startup configuration can still explicitly request online apps.
 
 See [Individual buildins](BUILDINS.md) for the 12-app list, exact-set request
@@ -306,7 +306,7 @@ A request file contains only known preset, feature, app, and profile choices:
   "preset": "qemu-virgl",
   "profile": "release",
   "features": {"usb": true},
-  "buildins": ["apps", "hull", "termdir", "edit"]
+  "buildins": ["apps", "surf", "termdir", "edit"]
 }
 ```
 

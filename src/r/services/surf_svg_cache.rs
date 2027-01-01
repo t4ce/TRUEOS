@@ -8,7 +8,7 @@ use trueos_redb::{
     redb::{ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition},
 };
 
-use super::hull_image_policy as policy;
+use super::surf_image_policy as policy;
 use crate::{disc::block::DeviceHandle, r::fs::trueosfs as fs};
 
 const PNGS: TableDefinition<&str, &[u8]> = TableDefinition::new("svg_png_v1");

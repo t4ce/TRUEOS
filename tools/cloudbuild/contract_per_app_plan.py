@@ -19,7 +19,7 @@ class PerAppPlanTests(unittest.TestCase):
 
     def test_catalog_contains_only_the_twelve_existing_buildins(self):
         self.assertEqual(self.ids, sorted([
-            "apps", "commander", "hull", "trauma", "ssh", "img", "os", "backup",
+            "apps", "commander", "surf", "trauma", "ssh", "img", "os", "backup",
             "termdir", "edit", "share", "paper",
         ]))
         for preset in build_plan.catalog()["presets"]:
@@ -47,14 +47,14 @@ class PerAppPlanTests(unittest.TestCase):
         first = build_plan.resolve_request({"buildins": ["edit", "termdir"]}, self.COMMIT)
         second = build_plan.resolve_request({"buildins": ["termdir", "edit"]}, self.COMMIT)
         self.assertEqual(first, second)
-        same_kernel = build_plan.resolve_request({"buildins": ["apps", "hull"]}, self.COMMIT)
+        same_kernel = build_plan.resolve_request({"buildins": ["apps", "surf"]}, self.COMMIT)
         self.assertEqual(first["cargo_features"], same_kernel["cargo_features"])
         self.assertNotEqual(first["config_hash"], same_kernel["config_hash"])
 
     def test_exact_lists_override_preset_payload_without_changing_subsystems(self):
         for preset in ("universal", "intel-desktop", "qemu-virgl", "kernel-only"):
             original = build_plan.resolve_request({"preset": preset}, self.COMMIT)
-            for apps in ([], ["edit"], ["apps", "hull"], self.ids):
+            for apps in ([], ["edit"], ["apps", "surf"], self.ids):
                 with self.subTest(preset=preset, apps=apps):
                     plan = build_plan.resolve_request({"preset": preset, "buildins": apps,
                                                        "features": {"usb": False}}, self.COMMIT)
@@ -78,7 +78,7 @@ class PerAppPlanTests(unittest.TestCase):
 
     def test_invalid_app_selections_are_rejected_before_any_build(self):
         invalid = [None, True, False, "all", "edit", {}, 12, ["edit", "edit"],
-                   ["all"], ["none"], ["unknown"], ["../hull"], ["edit,apps"],
+                   ["all"], ["none"], ["unknown"], ["../surf"], ["edit,apps"],
                    ["$(touch bad)"], ["--help"], [1], [[]], [None], [True]]
         for apps in invalid:
             with self.subTest(apps=apps), self.assertRaises(ValueError):
@@ -86,7 +86,7 @@ class PerAppPlanTests(unittest.TestCase):
 
     def test_manifest_cannot_swap_apps_hide_them_or_use_old_schema(self):
         original = build_plan.resolve_request({"buildins": ["apps", "edit"]}, self.COMMIT)
-        for value in (["apps", "hull"], [], ["edit", "apps"], ["apps", "apps"], ["unknown"]):
+        for value in (["apps", "surf"], [], ["edit", "apps"], ["apps", "apps"], ["unknown"]):
             changed = copy.deepcopy(original)
             changed["buildins"] = value
             with self.subTest(buildins=value), self.assertRaises(ValueError):

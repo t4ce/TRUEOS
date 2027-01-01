@@ -88,7 +88,7 @@ cargo rigreal  # release kernel
 ```
 
 All twelve configured builtins use the audited core/alloc target: Commander,
-Img, OS, Backup, Termdir, Paper, Edit, Apps, Hull, Share, Trauma and SSH.
+Img, OS, Backup, Termdir, Paper, Edit, Apps, Surf, Share, Trauma and SSH.
 `cargo rigreal --native-only` verifies them in isolation. Each invocation creates a fresh
 `tgt/native-only.XXXXXX/` directory containing separate builtin and kernel
 targets, an AppDB for the exact selected apps, and a kernel link map. No prior
@@ -181,7 +181,7 @@ with `objcopy`, and creates the existing Blueprint package and AppDB image from 
 `cargo rigreal` applies `TRUEOS-Buildins/tools/release-profile.toml` to every
 builtin: full LTO, one codegen unit, aborting panics, and full host debug
 information. Optimization levels follow each app's release
-manifest: Cargo defaults to level 3, while Hull and Edit retain `"s"`.
+manifest: Cargo defaults to level 3, while Surf and Edit retain `"s"`.
 This shared file is the
 release configuration location; it does not change the fast dev profile or the
 host AppDB helper. Packaged modules still use `--strip-debug`: their symbols and

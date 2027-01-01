@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import zlib
 
-from image_hull_policy_cases import DECODERS, ROOT, chunk, production_item
+from image_surf_policy_cases import DECODERS, ROOT, chunk, production_item
 from source_contract import toolchain
 
 

@@ -87,9 +87,9 @@ pub(crate) struct DecodedImage {
 }
 
 /// Kernel-only bounded decode for UI4 assets. Admission runs before invoking
-/// any codec; compressed and decoded bytes never cross Hull's ABI.
+/// any codec; compressed and decoded bytes never cross Surf's ABI.
 pub(crate) fn decode_ui4_bounded(encoded: &[u8]) -> Result<DecodedImage, i32> {
-    use super::hull_image_policy::{preflight, MAX_SOURCE_BYTES, MAX_SOURCE_DIMENSION};
+    use super::surf_image_policy::{preflight, MAX_SOURCE_BYTES, MAX_SOURCE_DIMENSION};
     let source = preflight(encoded)?;
     let (width, height, rgba, backend) = match source.format {
         FORMAT_PNG => {

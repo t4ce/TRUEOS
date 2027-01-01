@@ -1,4 +1,4 @@
-//! Kernel-owned admission, independent of the submitting Hull lifetime.
+//! Kernel-owned admission, independent of the submitting Surf lifetime.
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::sync::atomic::{AtomicU64, Ordering};
 use spin::Mutex;
@@ -10,7 +10,7 @@ use crate::r::fs::trueosfs::authorized::Actor;
 use crate::r::net::wall::Caller;
 use queue::{Next, Queue, ReplyError};
 
-pub const PREFIX: &str = "vFile:hulldownloads/";
+pub const PREFIX: &str = "vFile:surfdownloads/";
 pub const MAX_FRAME: usize = queue::MAX_SERVICE_FRAME;
 static QUEUE: Mutex<Queue> = Mutex::new(Queue::new());
 
@@ -42,7 +42,7 @@ pub fn read_for_owner(owner: u32, actor: Actor, path: &str) -> Result<Vec<u8>, i
         .and_then(|path| path.strip_prefix("reply/"))
         .and_then(|token| token.parse::<u64>().ok())
     {
-        let (_, run) = buildin_caller(owner, actor, "hull.bp")?;
+        let (_, run) = buildin_caller(owner, actor, "surf.bp")?;
         return match QUEUE
             .lock()
             .take_reply(owner, run, token, Instant::now().as_millis())
@@ -73,7 +73,7 @@ pub fn read_for_owner(owner: u32, actor: Actor, path: &str) -> Result<Vec<u8>, i
 pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Result<(), i32> {
     if matches!(
         path,
-        "vFile:hulldownloads/submit" | "vFile:hulldownloads/received"
+        "vFile:surfdownloads/submit" | "vFile:surfdownloads/received"
     ) {
         let received = path.ends_with("/received");
         if !(if received {
@@ -84,9 +84,9 @@ pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Re
             return Err(FS_ERR_BAD_PARAM);
         }
         if !received {
-            // Trauma's web-only profile is a subset of Hull's. Each redirect
+            // Trauma's web-only profile is a subset of Surf's. Each redirect
             // opens a new request with Trauma's own application policy.
-            let (caller, _) = buildin_caller(owner, actor, "hull.bp")?;
+            let (caller, _) = buildin_caller(owner, actor, "surf.bp")?;
             let url = bytes.split(|&byte| byte == 0).next().ok_or(FS_ERR_BAD_PARAM)?;
             let url = core::str::from_utf8(url).map_err(|_| FS_ERR_BAD_PARAM)?;
             crate::r::net::https::authorize_network_url_for_caller(url, caller)
@@ -100,28 +100,28 @@ pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Re
         })
         .map_err(|_| FS_ERR_NO_SPACE)?;
         if queue.recover_unowned() {
-            crate::log!("hull-downloads: recovered unowned worker generation\n");
+            crate::log!("surf-downloads: recovered unowned worker generation\n");
         }
         if let Some(generation) = queue.begin() {
-            crate::log!("hull-downloads: worker begin admitted generation={}\n", generation);
+            crate::log!("surf-downloads: worker begin admitted generation={}\n", generation);
             if let Err(error) = enqueue_worker_once(generation) {
-                crate::log!("hull-downloads: initial worker launch failed: {}\n", error);
+                crate::log!("surf-downloads: initial worker launch failed: {}\n", error);
                 queue.cancel_pending(id);
                 queue.failed(generation);
                 return Err(FS_ERR_IO);
             }
-            crate::log!("hull-downloads: worker enqueued generation={}\n", generation);
+            crate::log!("surf-downloads: worker enqueued generation={}\n", generation);
         } else {
-            crate::log!("hull-downloads: queue begin skipped; existing generation running\n");
+            crate::log!("surf-downloads: queue begin skipped; existing generation running\n");
         }
         return Ok(());
     }
-    if path == "vFile:hulldownloads/fetch" {
-        crate::log!("hull-downloads: fetch received len={}\n", bytes.len());
+    if path == "vFile:surfdownloads/fetch" {
+        crate::log!("surf-downloads: fetch received len={}\n", bytes.len());
         if !queue::valid_fetch(bytes) {
             return Err(FS_ERR_BAD_PARAM);
         }
-        let (caller, run) = buildin_caller(owner, actor, "hull.bp")?;
+        let (caller, run) = buildin_caller(owner, actor, "surf.bp")?;
         let url_len = usize::from(u16::from_le_bytes(
             bytes[10..12].try_into().map_err(|_| FS_ERR_BAD_PARAM)?,
         ));
@@ -133,26 +133,26 @@ pub fn write_for_owner(owner: u32, actor: Actor, path: &str, bytes: &[u8]) -> Re
             .submit_fetch(bytes, owner, run)
             .map_err(|_| FS_ERR_NO_SPACE)?;
         crate::log!(
-            "hull-downloads: fetch admitted id={} token={} owner={} run={}\n",
+            "surf-downloads: fetch admitted id={} token={} owner={} run={}\n",
             id,
             queue::fetch_token(bytes).unwrap_or(0),
             owner,
             run,
         );
         if queue.recover_unowned() {
-            crate::log!("hull-downloads: recovered unowned worker generation\n");
+            crate::log!("surf-downloads: recovered unowned worker generation\n");
         }
         if let Some(generation) = queue.begin() {
-            crate::log!("hull-downloads: worker begin admitted generation={}\n", generation);
+            crate::log!("surf-downloads: worker begin admitted generation={}\n", generation);
             if let Err(error) = enqueue_worker_once(generation) {
-                crate::log!("hull-downloads: initial worker launch failed: {}\n", error);
+                crate::log!("surf-downloads: initial worker launch failed: {}\n", error);
                 queue.cancel_pending(id);
                 queue.failed(generation);
                 return Err(FS_ERR_IO);
             }
-            crate::log!("hull-downloads: worker enqueued generation={}\n", generation);
+            crate::log!("surf-downloads: worker enqueued generation={}\n", generation);
         } else {
-            crate::log!("hull-downloads: queue begin skipped; existing generation running\n");
+            crate::log!("surf-downloads: queue begin skipped; existing generation running\n");
         }
         return Ok(());
     }
@@ -231,7 +231,7 @@ impl crate::hv::launcher::LaunchObserver for Observer {
         let mut queue = QUEUE.lock();
         if queue.failed(self.generation) {
             if let Some(error) = error {
-                crate::log!("hull-downloads: worker failed: {}\n", error);
+                crate::log!("surf-downloads: worker failed: {}\n", error);
             }
             if let Some(spawner) = crate::workers::pick_background_spawner() {
                 let Some(generation) = queue.begin() else {
@@ -244,7 +244,7 @@ impl crate::hv::launcher::LaunchObserver for Observer {
                     Ok(task) => spawner.spawn(task),
                     Err(_) => {
                         queue.failed(generation);
-                        crate::log!("hull-downloads: restart pool exhausted; work retained\n");
+                        crate::log!("surf-downloads: restart pool exhausted; work retained\n");
                     }
                 }
             }
@@ -254,7 +254,7 @@ impl crate::hv::launcher::LaunchObserver for Observer {
 
 #[trueos_executor::task(pool_size = 16)]
 async fn launch_worker(mut generation: u64, predecessor: Option<(u8, u64)>) {
-    crate::log!("hull-downloads: worker launch begin generation={}\n", generation);
+    crate::log!("surf-downloads: worker launch begin generation={}\n", generation);
     if let Some((vm, run)) = predecessor {
         loop {
             let state = crate::hv::vm_state(vm);
@@ -272,10 +272,10 @@ async fn launch_worker(mut generation: u64, predecessor: Option<(u8, u64)>) {
         let result = enqueue_worker_once(generation);
         match result {
             Ok(()) => {
-                crate::log!("hull-downloads: worker launch enqueued generation={}\n", generation);
+                crate::log!("surf-downloads: worker launch enqueued generation={}\n", generation);
                 return;
             }
-            Err(error) => crate::log!("hull-downloads: launch deferred: {}\n", error),
+            Err(error) => crate::log!("surf-downloads: launch deferred: {}\n", error),
         }
         // Transient launch pressure must not lose already acknowledged jobs.
         Timer::after(Duration::from_secs(1)).await;

@@ -83,11 +83,11 @@ pub fn permits_inbound(
     scope: Scope,
     port: u16,
 ) -> bool {
-    let hull_instance = transport == Transport::Tcp
+    let surf_instance = transport == Transport::Tcp
         && scope == Scope::Local
-        && matches!(principal, Principal::Buildin("hull"))
-        && crate::hull_mcp_port(port);
-    hull_instance || (port != 0
+        && matches!(principal, Principal::Buildin("surf"))
+        && crate::surf_mcp_port(port);
+    surf_instance || (port != 0
         && principal_has_rule(principal, |rule| {
             rule.transport == transport
                 && (rule.scope == scope || scope == Scope::Local && rule.scope == Scope::Network)
@@ -101,17 +101,17 @@ pub fn permits_outbound(
     scope: Scope,
     port: u16,
 ) -> bool {
-    let hull_control = transport == Transport::Tcp
+    let surf_control = transport == Transport::Tcp
         && scope == Scope::Local
         && matches!(principal, Principal::Blueprint("codex" | "codex-cli"))
-        && crate::hull_mcp_port(port);
-    hull_control || (port != 0
+        && crate::surf_mcp_port(port);
+    surf_control || (port != 0
         && principal_has_rule(principal, |rule| {
             rule.transport == transport && rule.scope == scope && rule.outbound.contains(&port)
         }))
 }
 
-const fn hull_mcp_port(port: u16) -> bool {
+const fn surf_mcp_port(port: u16) -> bool {
     const BASE: u16 = 43_000;
     const COUNT: u16 = 64;
     port >= BASE && port < BASE + COUNT
@@ -238,12 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn codex_can_reach_only_each_live_hull_instance_port() {
-        assert!(permits_inbound(Principal::Buildin("hull"), Tcp, Local, 43_000));
-        assert!(permits_inbound(Principal::Buildin("hull"), Tcp, Local, 43_063));
-        assert!(!permits_inbound(Principal::Buildin("hull"), Tcp, Local, 42_999));
-        assert!(!permits_inbound(Principal::Buildin("hull"), Tcp, Local, 43_064));
-        assert!(!permits_inbound(Principal::Buildin("hull"), Tcp, Network, 43_000));
+    fn codex_can_reach_only_each_live_surf_instance_port() {
+        assert!(permits_inbound(Principal::Buildin("surf"), Tcp, Local, 43_000));
+        assert!(permits_inbound(Principal::Buildin("surf"), Tcp, Local, 43_063));
+        assert!(!permits_inbound(Principal::Buildin("surf"), Tcp, Local, 42_999));
+        assert!(!permits_inbound(Principal::Buildin("surf"), Tcp, Local, 43_064));
+        assert!(!permits_inbound(Principal::Buildin("surf"), Tcp, Network, 43_000));
         assert!(permits_outbound(Principal::Blueprint("codex"), Tcp, Local, 43_000));
         assert!(permits_outbound(Principal::Blueprint("codex-cli"), Tcp, Local, 43_063));
         assert!(!permits_outbound(Principal::Blueprint("codex"), Tcp, Network, 43_000));

@@ -4,7 +4,7 @@
 from testpy_case_suite import run_suite
 
 CASES = {
-    "hull-browser": "codex_case_hull_browser",
+    "surf-browser": "codex_case_surf_browser",
     "ide-client": "codex_case_ide_client",
     "input-transport": "codex_case_input_transport",
     "prompt-editor": "codex_case_prompt_editor",

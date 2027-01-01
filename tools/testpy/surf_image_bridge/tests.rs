@@ -8,14 +8,14 @@ mod lifecycle_contracts {
         let incarnation = resources.incarnation;
         SURFACES.lock().push(BlueprintSceneSurface {
             owner: WindowOwner::Vm(owner), render_target: window, window: WindowId(window),
-            hull_images: resources, sprites: Vec::new(), sprite_upload: None,
+            surf_images: resources, sprites: Vec::new(), sprite_upload: None,
             gpu_submission_unretired: false,
         });
         incarnation
     }
     fn close_all() {
         for mut surface in core::mem::take(&mut *SURFACES.lock()) {
-            forget_surface(surface.owner, surface.render_target, surface.hull_images.incarnation);
+            forget_surface(surface.owner, surface.render_target, surface.surf_images.incarnation);
             for (_, BlueprintSpriteSource::Uploaded(source)) in surface.sprites.drain(..) { destroy_rgba8_surface(source); }
             if let Some(upload) = surface.sprite_upload.take() { destroy_rgba8_surface(upload.owned); }
         }

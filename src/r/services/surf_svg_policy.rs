@@ -2,7 +2,7 @@
 //! This recognizes a bounded document prefix; it does not parse or render SVG.
 use alloc::{format, string::String};
 
-use super::hull_image_policy as image;
+use super::surf_image_policy as image;
 
 const SVG_PREFIX_BYTES: usize = 16 * 1024;
 const CONVERSION_PREFIX: &str = "https://wsrv.nl/?url=";

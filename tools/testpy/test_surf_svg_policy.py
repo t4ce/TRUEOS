@@ -21,8 +21,8 @@ def production_function(source: str, name: str) -> str:
 
 TESTS = r'''
 #[cfg(test)]mod tests {
-    use super::hull_svg_policy::{svg_url,svg_document,conversion_url};
-    use super::hull_image_policy as image;
+    use super::surf_svg_policy::{svg_url,svg_document,conversion_url};
+    use super::surf_image_policy as image;
     #[test]fn svg_extension_checks_only_the_path_case_insensitively() {
         for url in ["https://example.test/logo.svg","https://example.test/logo.SVG?version=2#part","https://example.test/logo.SvGz?format=png","//example.test/a.svg","/icons/a.svg","a.svg#view"] {
             assert!(svg_url(url),"not recognized: {url}");
@@ -85,7 +85,7 @@ TESTS = r'''
 
 
 def main() -> None:
-    source = (ROOT / "src/r/services/hull_image_policy.rs").read_text()
+    source = (ROOT / "src/r/services/surf_image_policy.rs").read_text()
     constants = "\n".join(line for line in source.splitlines() if any(
         line.startswith(f"pub(super) const {name}:") for name in (
             "MAX_URL_BYTES", "MAX_TARGET_DIMENSION", "MAX_TARGET_BYTES",
@@ -94,11 +94,11 @@ def main() -> None:
     ))
     policy = "\n".join(production_function(source, name)
                        for name in ("canonical_url", "target_extent"))
-    module = json.dumps(str(ROOT / "src/r/services/hull_svg_policy.rs"))
-    harness = ("extern crate alloc;\nmod services {\nmod hull_image_policy {\n"
+    module = json.dumps(str(ROOT / "src/r/services/surf_svg_policy.rs"))
+    harness = ("extern crate alloc;\nmod services {\nmod surf_image_policy {\n"
                "use alloc::{format,string::String};\n" + constants + "\n" + policy
-               + "\n}\n#[path=" + module + "] mod hull_svg_policy;\n" + TESTS + "\n}\n")
-    with tempfile.TemporaryDirectory(prefix="hull-svg-policy-") as directory:
+               + "\n}\n#[path=" + module + "] mod surf_svg_policy;\n" + TESTS + "\n}\n")
+    with tempfile.TemporaryDirectory(prefix="surf-svg-policy-") as directory:
         path = Path(directory)
         (path / "test.rs").write_text(harness)
         subprocess.run(["rustc", "--edition=2024", "--test", str(path / "test.rs"),

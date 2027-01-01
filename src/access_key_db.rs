@@ -455,22 +455,22 @@ pub(crate) fn codex_mcp_account(
     .flatten()
 }
 
-fn hull_mcp_instance(
+fn surf_mcp_instance(
     actor: crate::r::fs::trueosfs::authorized::Actor,
 ) -> Option<(u8, Option<AccountId>)> {
     let crate::r::fs::trueosfs::authorized::Actor::Vm(vm, epoch) = actor else { return None; };
     with_principal_at(vm, epoch, |subject| {
-        (subject.container.app().as_str() == "hull")
+        (subject.container.app().as_str() == "surf")
             .then_some(subject.account)
     })
     .flatten()
     .map(|account| (vm as u8, account))
 }
 
-pub(crate) fn hull_mcp_instance_account(vm_id: u8) -> Option<Option<AccountId>> {
+pub(crate) fn surf_mcp_instance_account(vm_id: u8) -> Option<Option<AccountId>> {
     let epoch = principal_epoch(vm_id)?;
     let actor = crate::r::fs::trueosfs::authorized::Actor::Vm(vm_id, epoch);
-    hull_mcp_instance(actor).map(|(_, account)| account)
+    surf_mcp_instance(actor).map(|(_, account)| account)
 }
 
 fn callex_control_account(
@@ -488,13 +488,13 @@ fn callex_control_account(
 }
 
 pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Actor, local: core::net::SocketAddr) -> Result<(), ()> {
-    if let Some(vm) = crate::allports::hull_mcp_port_vm(local.port()) {
+    if let Some(vm) = crate::allports::surf_mcp_port_vm(local.port()) {
         if local.ip() != core::net::IpAddr::V4(core::net::Ipv4Addr::LOCALHOST) { return Err(()); }
-        let account = hull_mcp_instance(actor)
+        let account = surf_mcp_instance(actor)
             .filter(|(owner, _)| *owner == vm)
             .map(|(_, account)| account)
             .ok_or(())?;
-        crate::r::services::hull_mcp_registry::register_listener(vm, local.port(), account);
+        crate::r::services::surf_mcp_registry::register_listener(vm, local.port(), account);
         return Ok(());
     }
     if !matches!(local.port(), CODEX_SQLITE_PORT | LICO_MCP_TCP_PORT | CALLEX_CONTROL_TCP_PORT) { return Ok(()); }
@@ -511,9 +511,9 @@ pub(crate) fn authorize_tcp_listen(actor: crate::r::fs::trueosfs::authorized::Ac
 
 /// Called before connection establishment and before each oriented transfer.
 pub(crate) fn authorize_tcp_connect(client: crate::r::fs::trueosfs::authorized::Actor, server: crate::r::fs::trueosfs::authorized::Actor, port: u16) -> Result<(), ()> {
-    if let Some(vm) = crate::allports::hull_mcp_port_vm(port) {
+    if let Some(vm) = crate::allports::surf_mcp_port_vm(port) {
         let account = codex_mcp_account(client).ok_or(())?;
-        return hull_mcp_instance(server)
+        return surf_mcp_instance(server)
             .filter(|(owner, server_account)| *owner == vm && *server_account == account)
             .map(|_| ())
             .ok_or(());

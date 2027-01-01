@@ -100,7 +100,7 @@ MODULES = (
     "src/intel/render/picasso_vue_compare.rs",
     "src/intel/render/shader_control_quarantine.rs",
     "src/net/iwl_ax201_scan.rs",
-    "src/r/services/hull_font_service.rs",
+    "src/r/services/surf_font_service.rs",
     "src/spirit/gpu_logger.rs",
     # Composite entries include their sibling #[path] fixtures in the same
     # compile: print2d also runs pwg_raster, and patch_cube also runs maxpix.
@@ -144,7 +144,7 @@ struct ResidentChurnForward {
 }
 @PICASSO_RECORD@
 ''',
-    "src/r/services/hull_font_service.rs": r'''
+    "src/r/services/surf_font_service.rs": r'''
 extern crate self as embassy_sync;
 extern crate self as spin;
 extern crate self as trueos_time;
@@ -255,7 +255,7 @@ impl Device {
 }
 
 CARGO_DEPENDENCIES = {
-    "src/r/services/hull_font_service.rs": (
+    "src/r/services/surf_font_service.rs": (
         'v={path=' + json.dumps(str(ROOT.parent / "TRUEOS-V"))
         + '}\nlibm="0.2"\n'
     ),

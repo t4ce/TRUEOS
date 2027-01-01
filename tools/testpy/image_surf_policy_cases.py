@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Hull's real admission policy and image codecs on the host.
+"""Exercise Surf's real admission policy and image codecs on the host.
 
 The kernel is freestanding. This harness compiles its production policy and
 PNG/JPEG/BMP/ICO/WebP decoders, plus real service admission and cache checks. Worker
@@ -151,7 +151,7 @@ mod integration_tests {
 
     #[test]
     fn optional_live_svg_proxy_pngs_pass_production_decode_with_transparency() {
-        let Some(directory)=std::env::var_os("HULL_SVG_LIVE_FIXTURES") else {return;};
+        let Some(directory)=std::env::var_os("SURF_SVG_LIVE_FIXTURES") else {return;};
         for name in ["commons-logo.png","wikimedia-footer.png"] {
             let bytes=std::fs::read(std::path::Path::new(&directory).join(name)).unwrap();
             let decoded=media::decode_ui4_bounded(&bytes).unwrap();
@@ -167,9 +167,9 @@ mod integration_tests {
 
     #[test]
     fn optional_wikipedia_logos_pass_the_actual_bounded_media_decoder() {
-        let Some(directory)=std::env::var_os("HULL_WIKIPEDIA_LOGO_FIXTURES") else {return;};
+        let Some(directory)=std::env::var_os("SURF_WIKIPEDIA_LOGO_FIXTURES") else {return;};
         let directory=std::path::Path::new(&directory);
-        let conversion=crate::hull_svg_policy::conversion_url(
+        let conversion=crate::surf_svg_policy::conversion_url(
             "https://de.wikipedia.org/static/images/mobile/copyright/wikipedia-wordmark-en.svg",120,18).unwrap();
         assert!(std::fs::read_to_string(directory.join("http.json")).unwrap().contains(&conversion));
         for (name,width,height) in [
@@ -396,9 +396,9 @@ mod service {
         crate::r::net::https::REQUESTS.lock().clear();
         crate::r::net::https::REPLIES.lock().clear();
         crate::r::net::https::CANCEL_AFTER_FETCH.store(false,Ordering::Relaxed);
-        crate::hull_svg_cache::VALUES.lock().clear();
-        crate::hull_svg_cache::WRITES.lock().clear();
-        crate::hull_svg_cache::FAIL_WRITE.store(false,Ordering::Relaxed);
+        crate::surf_svg_cache::VALUES.lock().clear();
+        crate::surf_svg_cache::WRITES.lock().clear();
+        crate::surf_svg_cache::FAIL_WRITE.store(false,Ordering::Relaxed);
         ui::INSTALLS.store(0,Ordering::Relaxed);
         ui::INSTALL_ERROR.store(0,Ordering::Relaxed);
         ui::PREPARES.store(0,Ordering::Relaxed);
@@ -408,7 +408,7 @@ mod service {
         guard
     }
     fn admit(owner:u32, window:u32, url:&str, w:u32, h:u32, generation:u64) -> Result<i32,i32> {
-        request_inner(owner, window, url, "apps/hull", "example.test", w,h,generation)
+        request_inner(owner, window, url, "apps/surf", "example.test", w,h,generation)
     }
 
     #[test]
@@ -602,7 +602,7 @@ mod service {
         crate::r::net::https::REQUESTS.lock().iter().map(|r|r.0.clone()).collect()
     }
     fn converted(job:&Job)->String {
-        crate::hull_svg_policy::conversion_url(&job.url,job.width,job.height).unwrap()
+        crate::surf_svg_policy::conversion_url(&job.url,job.width,job.height).unwrap()
     }
 
     #[test]
@@ -675,7 +675,7 @@ mod service {
         assert_eq!(requested(),[proxy]);
         let requests=crate::r::net::https::REQUESTS.lock();
         assert_eq!((requests[0].1,requests[0].2),(FETCH_TIMEOUT_MS,MAX_ENCODED_BYTES));
-        assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+        assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
     }
     #[test]
     fn extensionless_svg_is_sniffed_then_converted_but_rasters_stay_native() {
@@ -695,7 +695,7 @@ mod service {
         for cached in [None,Some(b"corrupt entry".as_slice()),Some(include_bytes!("rgba.png").as_slice())] {
             let _guard=setup();let job=job("https://example.test/cached.svg");let proxy=converted(&job);
             if let Some(bytes)=cached {
-                crate::hull_svg_cache::VALUES.lock().insert((1,"svg.redb".into(),proxy.clone()),bytes.to_vec());
+                crate::surf_svg_cache::VALUES.lock().insert((1,"svg.redb".into(),proxy.clone()),bytes.to_vec());
             }
             reply(&proxy,include_bytes!("rgba.png"));
             let (bytes,key)=ready(encoded_source(&job)).unwrap();assert_eq!(bytes,include_bytes!("rgba.png"));
@@ -710,12 +710,12 @@ mod service {
     fn provider_error_documents_non_png_and_fetch_errors_are_not_converted_assets() {
         for body in [b"<!doctype html><html>provider error</html>".as_slice(),b"not a png",include_bytes!("sample.jpg")] {
             let _guard=setup();let job=job("https://example.test/logo.svg");reply(&converted(&job),body);
-            assert!(ready(encoded_source(&job)).is_err());assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+            assert!(ready(encoded_source(&job)).is_err());assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
         }
         let _guard=setup();let job=job("https://example.test/logo.svg");
         crate::r::net::https::REPLIES.lock().insert(converted(&job),Err("HTTP429 provider rate limit".into()));
         assert_eq!(ready(encoded_source(&job)),Err(ERR_FAILED));
-        assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+        assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
     }
     #[test]
     fn png_conversion_is_persisted_only_after_real_decode_and_successful_publication() {
@@ -724,7 +724,7 @@ mod service {
         assert_eq!(ready(process(&job)),Ok(()));
         assert_eq!(status(7,1,job.life.id).unwrap().state,1);
         assert_eq!(ui::INSTALLS.load(Ordering::Relaxed),1);
-        assert_eq!(&*crate::hull_svg_cache::WRITES.lock(),&[(1,"svg.redb".into(),proxy,include_bytes!("rgba.png").to_vec())]);
+        assert_eq!(&*crate::surf_svg_cache::WRITES.lock(),&[(1,"svg.redb".into(),proxy,include_bytes!("rgba.png").to_vec())]);
     }
     #[test]
     fn conversion_decoder_or_publication_failure_and_stale_response_never_persist() {
@@ -733,27 +733,27 @@ mod service {
             let malformed=include_bytes!("invalid-pixels.png");assert_eq!(policy::preflight(malformed).unwrap().format,2);
             reply(&converted(&job),malformed);
             assert!(ready(process(&job)).is_err());assert_eq!(ui::INSTALLS.load(Ordering::Relaxed),0);
-            assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+            assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
         }
         {
             let _guard=setup();let job=job("https://example.test/publication-failed.svg");
             reply(&converted(&job),include_bytes!("rgba.png"));ui::INSTALL_ERROR.store(ERR_FAILED,Ordering::Relaxed);
-            assert_eq!(ready(process(&job)),Err(ERR_FAILED));assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+            assert_eq!(ready(process(&job)),Err(ERR_FAILED));assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
         }
         {
             let _guard=setup();let job=job("https://example.test/cancelled.svg");
             reply(&converted(&job),include_bytes!("rgba.png"));
             crate::r::net::https::CANCEL_AFTER_FETCH.store(true,Ordering::Relaxed);
-            assert_eq!(ready(process(&job)),Err(ERR_NOT_FOUND));assert!(crate::hull_svg_cache::WRITES.lock().is_empty());
+            assert_eq!(ready(process(&job)),Err(ERR_NOT_FOUND));assert!(crate::surf_svg_cache::WRITES.lock().is_empty());
             assert_eq!(ui::INSTALLS.load(Ordering::Relaxed),0);
         }
     }
     #[test]
     fn cache_write_failure_cannot_undo_an_already_published_svg() {
         let _guard=setup();let job=job("https://example.test/logo.svg");reply(&converted(&job),include_bytes!("rgba.png"));
-        crate::hull_svg_cache::FAIL_WRITE.store(true,Ordering::Relaxed);
+        crate::surf_svg_cache::FAIL_WRITE.store(true,Ordering::Relaxed);
         assert_eq!(ready(process(&job)),Ok(()));assert_eq!(status(7,1,job.life.id).unwrap().state,1);
-        assert_eq!(ui::INSTALLS.load(Ordering::Relaxed),1);assert_eq!(crate::hull_svg_cache::WRITES.lock().len(),1);
+        assert_eq!(ui::INSTALLS.load(Ordering::Relaxed),1);assert_eq!(crate::surf_svg_cache::WRITES.lock().len(),1);
     }
 }
 '''
@@ -798,7 +798,7 @@ SERVICE_MOCKS = r'''
     pub struct Timer;
     impl Timer {pub async fn after(_:Duration){}}
 }
-#[cfg(test)] mod hull_svg_cache {
+#[cfg(test)] mod surf_svg_cache {
     use alloc::{collections::BTreeMap,string::String,vec::Vec};
     use core::sync::atomic::{AtomicBool,Ordering};
     pub static VALUES:spin::Mutex<BTreeMap<(u32,String,String),Vec<u8>>>=spin::Mutex::new(BTreeMap::new());
@@ -874,7 +874,7 @@ SERVICE_MOCKS = r'''
 
 
 def service_harness() -> str:
-    source = (ROOT / "src/r/services/hull_image_service.rs").read_text()
+    source = (ROOT / "src/r/services/surf_image_service.rs").read_text()
     constants = source[source.index("const ERR_NOT_FOUND:"):source.index("static NEXT_ID:")]
     types = source[source.index("struct Life {"):source.index("\nfn ensure_workers(")]
     functions = "\n".join(production_item(source, name) for name in (
@@ -904,12 +904,12 @@ def bounded_media_harness() -> str:
         structures.append(source[declaration.start():end])
     functions = "\n".join(production_item(source, name) for name in
                            ("decode_ui4_bounded", "validated_image", "rgba_byte_len_within_limit"))
-    return ("pub(crate) use policy as hull_image_policy;\nmod media {\nuse alloc::vec::Vec;\n"
+    return ("pub(crate) use policy as surf_image_policy;\nmod media {\nuse alloc::vec::Vec;\n"
             + constants + "\n" + "\n".join(structures) + "\n" + functions + "\n}\n")
 
 
 def main() -> None:
-    with tempfile.TemporaryDirectory(prefix="trueos-hull-images-") as directory:
+    with tempfile.TemporaryDirectory(prefix="trueos-surf-images-") as directory:
         project = Path(directory)
         source = project / "src"
         source.mkdir()
@@ -938,8 +938,8 @@ mod wait {
 }
 mod workers { pub fn has_background_worker_slot() -> bool { false } }
 '''
-        harness += f"#[path={json.dumps(str(ROOT / 'src/r/services/hull_image_policy.rs'))}] pub(crate) mod policy;\n"
-        harness += f"#[path={json.dumps(str(ROOT / 'src/r/services/hull_svg_policy.rs'))}] pub(crate) mod hull_svg_policy;\n"
+        harness += f"#[path={json.dumps(str(ROOT / 'src/r/services/surf_image_policy.rs'))}] pub(crate) mod policy;\n"
+        harness += f"#[path={json.dumps(str(ROOT / 'src/r/services/surf_svg_policy.rs'))}] pub(crate) mod surf_svg_policy;\n"
         harness += "mod graphics {\n" + modules + "\npub(crate) use ico as ico_codec;\npub(crate) use png as png_codec;\npub(crate) use jpeg as jpeg_codec;\npub(crate) use bmp as bmp_codec;\npub(crate) use webp as webp_codec;\n"
         harness += f"#[path={json.dumps(str(source / 'png_decode_pool.rs'))}] mod png_decode_pool;\n}}\n"
         (source / "lib.rs").write_text(harness + bounded_media_harness() + "#[cfg(test)] use media as media_service;\n" + TESTS + service_harness())
@@ -967,7 +967,7 @@ mod workers { pub fn has_background_worker_slot() -> bool { false } }
             (source / ("webp-"+name+".bin")).write_bytes(base64.b64decode(data))
         (source / "sample.jpg").write_bytes((ROOT.parent / "TRUEOS-V/vendor/infer/testdata/sample.jpg").read_bytes())
         (project / "Cargo.toml").write_text(f'''[package]
-name = "hull-image-host-tests"
+name = "surf-image-host-tests"
 version = "0.1.0"
 edition = "2024"
 [workspace]
@@ -986,7 +986,7 @@ simd-adler32 = {{ path = {json.dumps(str(ROOT / 'vendor/simd-adler32-0.3.8'))} }
 crc32fast = {{ path = {json.dumps(str(ROOT / 'vendor/crc32fast-1.5.0'))} }}
 ''')
         environment = dict(os.environ)
-        environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/hull-image-host-tests")
+        environment["CARGO_TARGET_DIR"] = str(ROOT / "tgt/surf-image-host-tests")
         environment["RUSTUP_TOOLCHAIN"] = toolchain()
         subprocess.run(["cargo", "test", "--manifest-path", str(project / "Cargo.toml")],
                        cwd=project, env=environment, check=True)

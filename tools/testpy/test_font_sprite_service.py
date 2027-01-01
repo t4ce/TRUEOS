@@ -47,13 +47,13 @@ const ERROR_INVALID:i32=-1; const ERROR_BUSY:i32=-7; const ERROR_CONTEXT:i32=-2;
 const ERROR_NOT_FOUND:i32=-3; const ERROR_UI4:i32=-6;
 fn blueprint_owner()->Option<WindowOwner>{None}
 struct Images {incarnation:u64}
-struct Surface {font_sprites:Vec<font_sprite_api::Sprite>, sprites:Vec<(u32,Vec<u8>)>, hull_images:Images}
+struct Surface {font_sprites:Vec<font_sprite_api::Sprite>, sprites:Vec<(u32,Vec<u8>)>, surf_images:Images}
 static SURFACES:Mutex<Surface>=Mutex::new(Surface{
-    font_sprites:Vec::new(),sprites:Vec::new(),hull_images:Images{incarnation:1}});
+    font_sprites:Vec::new(),sprites:Vec::new(),surf_images:Images{incarnation:1}});
 fn surface_mut(s:&mut Surface,owner:WindowOwner,window:u32)->Option<&mut Surface>{
     (owner==WindowOwner::Vm(1) && window==10).then_some(s)
 }
-mod hull_image_api {
+mod surf_image_api {
     use super::*;
     pub fn authenticate_window(owner:u32,window:u32)->Result<u64,i32>{
         if owner==1 && window==10 {Ok(1)} else {Err(ERROR_NOT_FOUND)}

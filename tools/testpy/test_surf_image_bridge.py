@@ -23,13 +23,13 @@ def function(source: str, name: str) -> str:
 
 
 def main() -> None:
-    bridge = (ROOT / 'src/ui4/blueprint_ui4/hull_image_api.rs').read_text()
+    bridge = (ROOT / 'src/ui4/blueprint_ui4/surf_image_api.rs').read_text()
     parent = (ROOT / 'src/ui4/blueprint_ui4.rs').read_text()
     surfaces = (ROOT / 'src/intel/gpgpu/types/surfaces.rs').read_text()
     abi = (ROOT.parent / 'TRUEOS-V/src/bp_abi.rs').read_text()
-    harness = (ROOT / 'tools/testpy/hull_image_bridge/harness.rs').read_text()
-    tests = (ROOT / 'tools/testpy/hull_image_bridge/tests.rs').read_text()
-    with tempfile.TemporaryDirectory(prefix='trueos-hull-image-bridge-') as temporary:
+    harness = (ROOT / 'tools/testpy/surf_image_bridge/harness.rs').read_text()
+    tests = (ROOT / 'tools/testpy/surf_image_bridge/tests.rs').read_text()
+    with tempfile.TemporaryDirectory(prefix='trueos-surf-image-bridge-') as temporary:
         directory = Path(temporary)
         source = directory / 'bridge.rs'
         source.write_text(bridge + '\n' + tests)
@@ -37,7 +37,7 @@ def main() -> None:
         harness = harness.replace('@ALLOCATE@', function(parent, 'allocate_sprite_gpu_va'))
         harness = harness.replace('@DESTROY@', function(parent, 'destroy_rgba8_surface'))
         harness = harness.replace('@SURFACES@', surfaces[:surfaces.index('/// Exact private address space')])
-        info = abi[:abi.index('pub const UI4_HULL_IMAGE_PENDING')]
+        info = abi[:abi.index('pub const UI4_SURF_IMAGE_PENDING')]
         harness = harness.replace('@ABI@', info)
         fixture = directory / 'harness.rs'
         fixture.write_text(harness)

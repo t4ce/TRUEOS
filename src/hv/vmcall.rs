@@ -170,7 +170,7 @@ pub const OP_BP_SHELL3_SESSION_OPEN_V1: u32 = 0x189;
 pub const OP_BP_SHELL3_SESSION_READ_V1: u32 = 0x18a;
 pub const OP_BP_SHELL3_SESSION_WRITE_V1: u32 = 0x18b;
 pub const OP_BP_SHELL3_SESSION_CONTROL_V1: u32 = 0x18c;
-pub const OP_BP_HULL_MCP_LIST_V1: u32 = 0x270;
+pub const OP_BP_SURF_MCP_LIST_V1: u32 = 0x270;
 pub const OP_BP_LAUNCH_SCRIPT_V1: u32 = 0x186;
 pub const OP_BP_IMG_OPEN_V1: u32 = 0x17B; // NUL-separated TRUEOSFS paths -> queued/rc
 pub const OP_BP_VID_OPEN_V1: u32 = 0x182; // primary-root video path -> queued/rc
@@ -207,14 +207,14 @@ const _: () = {
     assert!(core::mem::size_of::<v::vgpu::ShingleFloorSubmitRequestV2>() <= PAYLOAD_CAP);
 };
 pub const OP_BP_CLIPBOARD_COMMAND_V1: u32 = 0x230;
-pub const OP_BP_UI4_HULL_TEXT_RUNS_V1: u32 = 0x235;
+pub const OP_BP_UI4_SURF_TEXT_RUNS_V1: u32 = 0x235;
 pub const OP_BP_UI4_SCENE_FONT_SPRITE_REQUEST_V1: u32 = 0x15E;
 pub const OP_BP_UI4_SCENE_FONT_SPRITE_STATUS_V1: u32 = 0x15F;
 /// Owner-scoped asynchronous web-image lifecycle; no image bytes cross the VM.
-pub const OP_BP_UI4_HULL_IMAGE_REQUEST_V1: u32 = 0x239;
-pub const OP_BP_UI4_HULL_IMAGE_STATUS_V1: u32 = 0x23A;
-pub const OP_BP_UI4_HULL_IMAGE_RELEASE_V1: u32 = 0x23B;
-pub const OP_BP_UI4_HULL_IMAGE_RESET_V1: u32 = 0x23C;
+pub const OP_BP_UI4_SURF_IMAGE_REQUEST_V1: u32 = 0x239;
+pub const OP_BP_UI4_SURF_IMAGE_STATUS_V1: u32 = 0x23A;
+pub const OP_BP_UI4_SURF_IMAGE_RELEASE_V1: u32 = 0x23B;
+pub const OP_BP_UI4_SURF_IMAGE_RESET_V1: u32 = 0x23C;
 pub const OP_BP_UI4_SCENE_KEYBOARD_STATE: u32 = 0xDB; // arg0 window -> rc + focused held-key state
 pub const OP_BP_UI4_SCENE_FRAME_OPEN_IMMUTABLE: u32 = 0xDC; // arg0 x/y,arg1 width/height -> window
 pub const OP_BP_UI4_SCENE_SPRITE_UPLOAD_BEGIN: u32 = 0xDD; // arg0 window,arg1 sprite,payload width/height -> rc
@@ -3101,17 +3101,17 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             }
             DispatchOutcome::Resume
         }
-        OP_BP_UI4_HULL_IMAGE_REQUEST_V1 => {
+        OP_BP_UI4_SURF_IMAGE_REQUEST_V1 => {
             let rc = request_payload(vm_id, req_len)
-                .map(|payload| crate::ui4::blueprint_ui4::hull_image_api::request_wire(
+                .map(|payload| crate::ui4::blueprint_ui4::surf_image_api::request_wire(
                     crate::ui4::WindowOwner::Vm(vm_id), arg0 as u32, payload,
                 ))
                 .unwrap_or(crate::ui4::blueprint_ui4::ERROR_INVALID);
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }
-        OP_BP_UI4_HULL_IMAGE_STATUS_V1 => {
-            match crate::ui4::blueprint_ui4::hull_image_api::status(
+        OP_BP_UI4_SURF_IMAGE_STATUS_V1 => {
+            match crate::ui4::blueprint_ui4::surf_image_api::status(
                 crate::ui4::WindowOwner::Vm(vm_id), arg0 as u32, arg1 as u32,
             ) {
                 Ok(info) => write_record_response(vm_id, seq, 0, &info),
@@ -3119,26 +3119,26 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             }
             DispatchOutcome::Resume
         }
-        OP_BP_UI4_HULL_IMAGE_RELEASE_V1 => {
-            let rc = crate::ui4::blueprint_ui4::hull_image_api::release(
+        OP_BP_UI4_SURF_IMAGE_RELEASE_V1 => {
+            let rc = crate::ui4::blueprint_ui4::surf_image_api::release(
                 crate::ui4::WindowOwner::Vm(vm_id), arg0 as u32, arg1 as u32,
             );
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }
-        OP_BP_UI4_HULL_IMAGE_RESET_V1 => {
-            let rc = crate::ui4::blueprint_ui4::hull_image_api::reset(
+        OP_BP_UI4_SURF_IMAGE_RESET_V1 => {
+            let rc = crate::ui4::blueprint_ui4::surf_image_api::reset(
                 crate::ui4::WindowOwner::Vm(vm_id), arg0 as u32, arg1,
             );
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }
-        OP_BP_UI4_HULL_TEXT_RUNS_V1 => {
+        OP_BP_UI4_SURF_TEXT_RUNS_V1 => {
             let Some(payload) = request_payload(vm_id, req_len) else {
                 write_response(vm_id, seq, STATUS_BAD_ARG, 0, 0);
                 return DispatchOutcome::Resume;
             };
-            let rc = crate::ui4::blueprint_ui4::hull_text_api::draw_wire(
+            let rc = crate::ui4::blueprint_ui4::surf_text_api::draw_wire(
                 crate::ui4::WindowOwner::Vm(vm_id),
                 arg0 as u32,
                 payload,
@@ -3856,10 +3856,10 @@ fn dispatch_inner(vm_id: u8) -> DispatchOutcome {
             write_response(vm_id, seq, STATUS_OK, (rc as i64) as u64, 0);
             DispatchOutcome::Resume
         }
-        OP_BP_HULL_MCP_LIST_V1 => {
+        OP_BP_SURF_MCP_LIST_V1 => {
             let cap = (arg0 as usize).min(PAYLOAD_CAP);
             let owner = crate::r::io::async_fs_cabi::owner_for_vm(vm_id);
-            match crate::r::services::hull_mcp_registry::list_for_owner(owner) {
+            match crate::r::services::surf_mcp_registry::list_for_owner(owner) {
                 Ok(bytes) if bytes.len() <= cap => {
                     write_record_slice_response(vm_id, seq, bytes.len() as u64, &bytes);
                 }

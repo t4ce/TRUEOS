@@ -72,8 +72,8 @@
       "description": "Terminal-to-VLayer control with keyboard and mouse input."
     },
     {
-      "id": "hull",
-      "label": "Hull",
+      "id": "surf",
+      "label": "Surf",
       "description": "The default desktop application. Omitting it also skips its default startup."
     },
     {
@@ -128,21 +128,21 @@
       "label": "Universal",
       "description": "Preserve the current default build: USB, supported Intel graphics, and the QEMU fallback.",
       "features": ["buildins", "usb", "igpu", "virgl", "h264", "native_gpgpu", "task_profile"],
-      "buildins": ["apps", "commander", "hull", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
+      "buildins": ["apps", "commander", "surf", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
     },
     {
       "id": "intel-desktop",
       "label": "Intel desktop",
       "description": "Supported Intel graphics with USB input, media streaming, and native compute.",
       "features": ["buildins", "usb", "igpu", "h264", "native_gpgpu", "task_profile"],
-      "buildins": ["apps", "commander", "hull", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
+      "buildins": ["apps", "commander", "surf", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
     },
     {
       "id": "qemu-virgl",
       "label": "QEMU / Virgl",
       "description": "USB and the virtio GPU compositor, with Intel device initialization disabled.",
       "features": ["buildins", "usb", "virgl", "task_profile"],
-      "buildins": ["apps", "commander", "hull", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
+      "buildins": ["apps", "commander", "surf", "trauma", "ssh", "img", "os", "backup", "termdir", "edit", "share", "paper"]
     },
     {
       "id": "kernel-only",
@@ -177,7 +177,7 @@
         "packed_bp_bytes": 56626,
         "elf_bytes": 111240
       },
-      "hull": {
+      "surf": {
         "packed_bp_bytes": 3019130,
         "elf_bytes": 6876568
       },

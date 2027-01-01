@@ -64,7 +64,7 @@ mod hv{
   enqueue(LaunchRequest{signal_codex_startup:true,archive:"codex.bp".into(),bytes:vec![1],frontend:None,remote_input_origin:None},None)
  }
  pub fn launch()->Result<super::matrix::AppReceipt,String>{launch_with_origin(false)}
- pub fn launch_with_origin(origin:bool)->Result<super::matrix::AppReceipt,String>{crate::EXPECT_ORIGIN.store(origin,crate::Ordering::SeqCst);enqueue(LaunchRequest{signal_codex_startup:false,archive:"hull.bp".into(),bytes:vec![1],frontend:Some(crate::shell3::tui::Frontend),remote_input_origin:origin.then_some(crate::shell3::tui::RemoteInputOrigin)},None)}
+ pub fn launch_with_origin(origin:bool)->Result<super::matrix::AppReceipt,String>{crate::EXPECT_ORIGIN.store(origin,crate::Ordering::SeqCst);enqueue(LaunchRequest{signal_codex_startup:false,archive:"surf.bp".into(),bytes:vec![1],frontend:Some(crate::shell3::tui::Frontend),remote_input_origin:origin.then_some(crate::shell3::tui::RemoteInputOrigin)},None)}
  }
 }
 fn reset(){QUEUED.lock().unwrap().clear();for a in [&LEASED,&BUSY,&POOL_BUSY,&ATTACH_FAIL,&EXPECT_ORIGIN,&ORIGIN_BOUND,&CODEX_STARTUP]{a.store(false,Ordering::SeqCst)}for a in [&RESERVED,&DISCARDED,&PARKED]{a.store(0,Ordering::SeqCst)}}

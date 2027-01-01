@@ -11,9 +11,9 @@ pub(crate) mod button_outline_api;
 pub use button_outline_api::{trueos_cabi_ui4_scene_button_regions_v1, trueos_cabi_ui4_scene_hover_regions_v1};
 pub(crate) mod display_api;
 pub(crate) mod drag_drop_api;
-pub(crate) mod hull_image_api;
+pub(crate) mod surf_image_api;
 pub(crate) mod font_sprite_api;
-pub(crate) mod hull_text_api;
+pub(crate) mod surf_text_api;
 pub(crate) mod native_compute_api;
 pub use cursor_image_api::{
     trueos_cabi_ui4_scene_register_cursor_image_v1, trueos_cabi_ui4_scene_select_cursor_image_v1,
@@ -563,7 +563,7 @@ struct BlueprintSceneSurface {
     skybox_upload: Option<Rgb565Upload>,
     skybox_kernel_upload: Option<ShaderToyPackageUpload>,
     skybox_kernel_registered: bool,
-    hull_images: hull_image_api::ImageResources,
+    surf_images: surf_image_api::ImageResources,
     sprites: Vec<(u32, BlueprintSpriteSource)>,
     font_sprites: Vec<font_sprite_api::Sprite>,
     sprite_upload: Option<Rgba8Upload>,
@@ -686,7 +686,7 @@ struct Rgb565Upload {
 #[derive(Copy, Clone)]
 struct OwnedRgba8Surface {
     // Nonzero only for service-owned web images, including GPU quarantine.
-    hull_image_budget_bytes: usize,
+    surf_image_budget_bytes: usize,
     opaque: bool,
     premultiplied: bool,
     nonzero_alpha_runs: *const NonzeroAlphaRun,
@@ -792,7 +792,7 @@ static QUARANTINED_SURFACES: Mutex<Vec<BlueprintSceneSurface>> = Mutex::new(Vec:
 /// owner-scoped resource revocation and does not inspect VM state.
 pub(crate) fn release_owner_resources(owner: WindowOwner) -> usize {
     if let WindowOwner::Vm(id) = owner {
-        crate::r::services::hull_image_service::release_owner(u32::from(id));
+        crate::r::services::surf_image_service::release_owner(u32::from(id));
     }
     release_display_color(owner, None);
     clipboard_api::release_owner(owner);
@@ -1349,7 +1349,7 @@ fn open_blueprint_surface_with_cadence_scaled(
                 skybox_upload: None,
                 skybox_kernel_upload: None,
                 skybox_kernel_registered: false,
-                hull_images: hull_image_api::ImageResources::new(),
+                surf_images: surf_image_api::ImageResources::new(),
                 sprites: Vec::new(),
                 font_sprites: Vec::new(),
 
@@ -1402,7 +1402,7 @@ fn open_blueprint_surface_with_cadence_scaled(
         skybox_upload: None,
         skybox_kernel_upload: None,
         skybox_kernel_registered: false,
-        hull_images: hull_image_api::ImageResources::new(),
+        surf_images: surf_image_api::ImageResources::new(),
         sprites: Vec::new(),
         font_sprites: Vec::new(),
 
@@ -1840,7 +1840,7 @@ fn begin_blueprint_frame_with_region(
     cpu_clear: bool,
     repaint_region: Option<DamageRect>,
 ) -> i32 {
-    hull_image_api::reap_retired();
+    surf_image_api::reap_retired();
     // Guest vmcalls enter here directly, bypassing the C-ABI wrappers. Reclaim
     // old immutable generations before admission on every producer path.
     reap_retired_frames();
@@ -5012,7 +5012,7 @@ fn publish_blueprint_frame(
         // Narrow rig experiment: keep creation order, but omit the second
         // stacking change when the application's first frame is published.
         crate::log_important!(target: "ui4/blueprint-frame";
-            "first-publish raise skipped experiment=hull-zstack owner={:?} window={}\n",
+            "first-publish raise skipped experiment=surf-zstack owner={:?} window={}\n",
             owner, launched_window.raw());
     }
     if let Some((source, x, y)) = launch_selection {
@@ -5303,7 +5303,7 @@ pub(crate) fn begin_sprite_rgba8_upload(
     let upload = Rgba8Upload {
         sprite_id,
         owned: OwnedRgba8Surface {
-            hull_image_budget_bytes: 0,
+            surf_image_budget_bytes: 0,
             opaque: false,
             premultiplied: false,
             nonzero_alpha_runs: core::ptr::null(),
@@ -6331,7 +6331,7 @@ pub(crate) fn finish_sprite_scene(owner: WindowOwner, window_id: u32) -> i32 {
     // lease and all later text/geometry instead of aborting the whole page.
     upload.quads.retain(|quad| {
         quad.flags & SPRITE_QUAD_FLAG_BCS0_OVERWRITE != 0
-            || quad.sprite_id < hull_image_api::SERVICE_SPRITE_BASE
+            || quad.sprite_id < surf_image_api::SERVICE_SPRITE_BASE
             || surface.sprites.iter().any(|(id, _)| *id == quad.sprite_id)
     });
     let Some(lease) = surface.write_lease else {
@@ -7240,7 +7240,7 @@ fn finish_emulator_sprite_scene(owner: WindowOwner, window_id: u32) -> i32 {
     // service-owned sources are transparent placeholders; preserve the frame
     // lease and all later text/geometry instead of aborting the whole page.
     upload.quads.retain(|quad| {
-        quad.sprite_id < hull_image_api::SERVICE_SPRITE_BASE
+        quad.sprite_id < surf_image_api::SERVICE_SPRITE_BASE
             || surface.sprites.iter().any(|(id, _)| *id == quad.sprite_id)
     });
     let mut sources: Vec<(u32, Arc<Image>)> = Vec::new();
@@ -7399,7 +7399,7 @@ fn ensure_solid_source(surface: &mut BlueprintSceneSurface) -> Result<OwnedRgba8
         return Err(ERROR_UI4);
     };
     let owned = OwnedRgba8Surface {
-        hull_image_budget_bytes: 0,
+        surf_image_budget_bytes: 0,
         opaque: true,
         premultiplied: true,
         nonzero_alpha_runs: core::ptr::null(),
@@ -7905,7 +7905,7 @@ fn destroy_rgba8_surface(surface: OwnedRgba8Surface) {
         unsafe { drop(alloc::boxed::Box::from_raw(runs)) };
     }
     crate::dma::dealloc(surface.virt, surface.bytes);
-    hull_image_api::release_image_bytes(surface.hull_image_budget_bytes);
+    surf_image_api::release_image_bytes(surface.surf_image_budget_bytes);
 }
 
 const fn pack_i32_pair(first: i32, second: i32) -> u64 {
@@ -8186,9 +8186,9 @@ fn blueprint_surface_close_request(
 
 fn release_surface(mut surface: BlueprintSceneSurface, release: BlueprintSurfaceRelease) {
     if let WindowOwner::Vm(id) = surface.owner {
-        crate::r::services::hull_image_service::release_window(u32::from(id), surface.render_target);
+        crate::r::services::surf_image_service::release_window(u32::from(id), surface.render_target);
     }
-    hull_image_api::forget_surface(surface.owner, surface.render_target, surface.hull_images.incarnation);
+    surf_image_api::forget_surface(surface.owner, surface.render_target, surface.surf_images.incarnation);
     release_display_color(surface.owner, Some(surface.render_target));
     clipboard_api::release_window(surface.owner, surface.window);
     DYNAMIC_CONTEXT_MENU_EVENTS

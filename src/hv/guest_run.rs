@@ -397,17 +397,17 @@ pub extern "C" fn trueos_hv_guest_blueprint_run() -> bool {
         if crate::access_key_db::lico_mcp_available(&state.archive, &state.app_fs_root, state.access_account) {
             process_env.insert(String::from("TRUEOS_LICO_MCP_ACL"), String::from("1"));
         }
-        if state.archive.strip_suffix(".bp").unwrap_or(state.archive.as_str()) == "hull"
-            && let Some(port) = crate::allports::hull_mcp_tcp_port(vm_id)
+        if state.archive.strip_suffix(".bp").unwrap_or(state.archive.as_str()) == "surf"
+            && let Some(port) = crate::allports::surf_mcp_tcp_port(vm_id)
         {
-            process_env.insert(String::from("TRUEOS_HULL_MCP_PORT"), alloc::format!("{port}"));
+            process_env.insert(String::from("TRUEOS_SURF_MCP_PORT"), alloc::format!("{port}"));
             process_env.insert(
-                String::from("TRUEOS_HULL_MCP_SLOT"),
+                String::from("TRUEOS_SURF_MCP_SLOT"),
                 crate::hv::matrix::receipt_for_vm(vm_id)
                     .map(|receipt| receipt.slot)
-                    .unwrap_or_else(|| alloc::format!("hull{vm_id}")),
+                    .unwrap_or_else(|| alloc::format!("surf{vm_id}")),
             );
-            process_env.insert(String::from("TRUEOS_HULL_MCP_VM"), alloc::format!("{vm_id}"));
+            process_env.insert(String::from("TRUEOS_SURF_MCP_VM"), alloc::format!("{vm_id}"));
         }
         if timing.request != 0 {
             process_env.insert(String::from("TRUEOS_STARTUP_REQUEST"), alloc::format!("{}", timing.request));

@@ -198,7 +198,7 @@ mod shell3 {
         fn drag_matrix(&mut self, _: (i32, i32), _: bool, _: bool, _: bool, _: (usize, usize)) { self.drag_calls += 1; }
         fn record_terminal_notice(&mut self, text: &str) { self.notices.push(text.into()); }
         @SHELL_PASTE_METHOD@
-        @HULL_PASTE_METHOD@
+        @SURF_PASTE_METHOD@
     }
 
     pub(super) mod tty {
@@ -229,7 +229,7 @@ mod shell3 {
                     shell: Shell3 { tui_frontend: 1, active_matrix_slot: Some("first".into()),
                         active_matrix_lifetime: Some(10), prompt: "keep this prompt".into(),
                         keyboard: Vec::new(), replay: Vec::new(), notices: Vec::new(),
-                        scroll: Vec::new(), drag_calls: 0, mode: 1, vmx: false, command_history: CommandHistory::default(), app_name: "hull.bp".into(),
+                        scroll: Vec::new(), drag_calls: 0, mode: 1, vmx: false, command_history: CommandHistory::default(), app_name: "surf.bp".into(),
                         matrix_scroll: 0, matrix_column: 0, matrix_drag: None },
                     line: "keep this prompt".into(), line_overflow: false,
                     history: CommandHistory::default(), decoder: input::InputDecoder::default(),
@@ -280,7 +280,7 @@ mod shell3 {
         }
 
         #[test]
-        fn hull_paste_fills_prompt_without_submitting() {
+        fn surf_paste_fills_prompt_without_submitting() {
             let mut terminal = setup(true);
             terminal.shell.vmx = true;
             let bytes = pasted(b"https://example.com/path?q=1\r\n");
@@ -294,7 +294,7 @@ mod shell3 {
         }
 
         #[test]
-        fn hull_paste_rejects_multiline_commands_and_changed_slots() {
+        fn surf_paste_rejects_multiline_commands_and_changed_slots() {
             let mut terminal = setup(true);
             terminal.shell.vmx = true;
             terminal.input(&pasted(b"https://example.com/\nexit"));
@@ -315,7 +315,7 @@ mod shell3 {
             terminal.input(&pasted(b"https://example.com/"));
             untouched(&terminal);
             context(Some("first"), "https://example.com/");
-            terminal.shell.app_name = "hull.bp".into();
+            terminal.shell.app_name = "surf.bp".into();
             terminal.input(START);
             matrix_slots().lock().lifetimes[0].1 = 11;
             terminal.input(b"https://example.com/");

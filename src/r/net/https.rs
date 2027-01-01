@@ -2306,7 +2306,7 @@ pub(crate) async fn probe_navigation_headers_shared(
                     return Err(String::from("timeout"));
                 }
                 if use_get {
-                    crate::log_info!(target: "net"; "hull-navigation: retry with GET headers host={}\n", target.host);
+                    crate::log_info!(target: "net"; "surf-navigation: retry with GET headers host={}\n", target.host);
                 }
                 request_https_happy_eyeballs(
                     target,
@@ -2354,7 +2354,7 @@ pub(crate) async fn get_image_bytes_shared(
         headers: vec![
             (String::from("Accept"), String::from("image/png,image/jpeg,image/bmp,image/webp,*/*;q=0.1")),
             (String::from("Accept-Encoding"), String::from("identity")),
-            (String::from("User-Agent"), String::from("TRUEOS Hull raster/1")),
+            (String::from("User-Agent"), String::from("TRUEOS Surf raster/1")),
         ],
         body: &[],
     };
@@ -2365,7 +2365,7 @@ pub(crate) async fn get_image_bytes_shared(
     let mut retries = 0u32;
     for hop in 0..=5 {
         if cancellation.0.is_cancelled() { return Err(String::from(HTTPS_REQUEST_CANCELLED)); }
-        current = crate::r::services::hull_image_policy::canonical_url(&current)
+        current = crate::r::services::surf_image_policy::canonical_url(&current)
             .map_err(|_| String::from("unsupported image redirect URL"))?;
         if !seen.insert(current.clone()) { return Err(String::from("redirect loop")); }
         let target = parse_fetch_url(&current).map_err(String::from)?;
