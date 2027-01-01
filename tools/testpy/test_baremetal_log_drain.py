@@ -21,6 +21,24 @@ reader = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(reader)
 
 
+class StopDrain(Exception):
+    pass
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def timestamp(self):
+        return f"t={self.now:g}"
+
+
 class BaremetalLogDrain(unittest.TestCase):
     def test_boot_marker_after_long_offline_retry_history_is_found(self):
         with tempfile.TemporaryDirectory(prefix="trueos-late-boot-marker-") as temporary:
@@ -64,6 +82,120 @@ class BaremetalLogDrain(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 reader.copy_stream("rig", 1, io.BytesIO())
         stream.__exit__.assert_called_once()
+
+    def test_waiting_peer_refreshes_one_row_every_fifteen_seconds(self):
+        clock = FakeClock()
+        output = io.BytesIO()
+        attempts = 0
+
+        def connect(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts > 32:
+                raise StopDrain
+            raise TimeoutError("expected during rig restart")
+
+        with self.assertRaises(StopDrain):
+            reader.drain_forever(
+                "rig",
+                1,
+                output,
+                "0123456789abcdef",
+                1,
+                connect=connect,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                timestamp=clock.timestamp,
+            )
+
+        status = output.getvalue()
+        self.assertEqual(status.count(b"state=waiting"), 3)
+        self.assertEqual(status.count(b"reason=timeout"), 3)
+        self.assertEqual(status.count(b"\r"), 2)
+        self.assertNotIn(b"\n", status)
+        self.assertNotIn(b"Traceback", status)
+        self.assertIn(b"connect_attempt=1 ", status)
+        self.assertIn(b"connect_attempt=15 ", status)
+        self.assertIn(b"connect_attempt=30 ", status)
+        self.assertIn(b"log drain is still running and reconnecting", status)
+        self.assertIn(b"at=t=0\rtrueos baremetal log drain:", status)
+        self.assertIn(b"at=t=15\rtrueos baremetal log drain:", status)
+        self.assertTrue(status.endswith(b"at=t=30"))
+
+    def test_reconnect_closes_waiting_row_before_streaming(self):
+        clock = FakeClock()
+        output = io.BytesIO()
+        attempts = 0
+        stream = MagicMock()
+        stream.__enter__.return_value = stream
+        stream.recv.side_effect = [b"fresh boot\n", b""]
+
+        def connect(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise TimeoutError("machine restarting")
+            if attempts == 2:
+                return stream
+            raise StopDrain
+
+        with self.assertRaises(StopDrain):
+            reader.drain_forever(
+                "rig",
+                1,
+                output,
+                "0123456789abcdef",
+                1,
+                connect=connect,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                timestamp=clock.timestamp,
+            )
+
+        status = output.getvalue()
+        waiting = b"state=waiting"
+        self.assertEqual(status.count(waiting), 2)
+        self.assertIn(b"reason=peer_closed", status)
+        self.assertLess(status.index(waiting), status.index(b"state=connected"))
+        self.assertIn(
+            b"at=t=0\ntrueos baremetal log drain: run_id=0123456789abcdef "
+            b"state=connected target=rig:1 connect_attempt=2 at=t=1\nfresh boot\n",
+            status,
+        )
+        self.assertTrue(status.endswith(b"at=t=1"))
+        stream.__exit__.assert_called_once()
+
+    def test_long_retry_delay_still_refreshes_waiting_row_every_fifteen_seconds(self):
+        clock = FakeClock()
+        output = io.BytesIO()
+        attempts = 0
+
+        def connect(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise TimeoutError("machine restarting")
+            raise StopDrain
+
+        with self.assertRaises(StopDrain):
+            reader.drain_forever(
+                "rig",
+                1,
+                output,
+                "0123456789abcdef",
+                20,
+                connect=connect,
+                monotonic=clock.monotonic,
+                sleep=clock.sleep,
+                timestamp=clock.timestamp,
+            )
+
+        status = output.getvalue()
+        self.assertEqual(clock.now, 20)
+        self.assertEqual(status.count(b"state=waiting"), 2)
+        self.assertEqual(status.count(b"\r"), 1)
+        self.assertIn(b"at=t=0\rtrueos baremetal log drain:", status)
+        self.assertTrue(status.endswith(b"at=t=15"))
 
     def test_reconnect_appends_same_capture_without_rotating_slots(self):
         with tempfile.TemporaryDirectory(prefix="trueos-log-drain-") as temporary:

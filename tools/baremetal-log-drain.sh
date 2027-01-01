@@ -294,7 +294,6 @@ collect() {
     local run_id="${2:-}"
     local log_path="${3:-}"
     local child_pid=""
-    local attempt=0
 
     [[ "$run_id" =~ ^[0-9a-f]{16,64}$ ]] || die "invalid collector run id"
     [[ "$log_path" == "$log_dir"/trueos-baremetal.*.log ]] ||
@@ -318,18 +317,17 @@ collect() {
     fi
 
     while :; do
-        attempt=$((attempt + 1))
-        printf 'trueos baremetal log drain: run_id=%s connect_attempt=%s target=%s:%s at=%s\n' \
-            "$run_id" "$attempt" "$host" "$port" "$(date -Is)" >> "$log_path"
         python3 -u "$repo_root/tools/baremetal-log-reader.py" \
-            "$host" "$port" >> "$log_path" 2>&1 &
+            --collect "$run_id" "$retry_delay" "$host" "$port" >> "$log_path" 2>&1 &
         child_pid=$!
         set +e
         wait "$child_pid"
         local status=$?
         set -e
         child_pid=""
-        printf 'trueos baremetal log drain: run_id=%s disconnected_status=%s retry_seconds=%s at=%s\n' \
+        # The reader owns normal reconnects and waiting-status updates. An exit
+        # here is unexpected (such as a reader crash), so preserve it and restart.
+        printf 'trueos baremetal log drain: run_id=%s reader_exited_status=%s restart_seconds=%s at=%s\n' \
             "$run_id" "$status" "$retry_delay" "$(date -Is)" >> "$log_path"
         sleep "$retry_delay"
     done
