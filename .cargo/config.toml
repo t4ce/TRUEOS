@@ -10,6 +10,8 @@ target = ".cargo/x86_64-unknown-trueos.json"
 
 [alias]
 boot = ["build", "--manifest-path", "tools/trueos-boot/Cargo.toml", "--target", "x86_64-unknown-uefi", "--release", "--target-dir", "tgt/boot", "--locked"]
+# Check the kernel ELF with all default subsystems except bundled buildin-apps.
+kcheck = ["check", "--no-default-features", "--features", "subsystem-usb,subsystem-igpu,subsystem-virgl,trueos_h264_encode_stream,odin-native-gpgpu,trueos_task_profile"]
 # Explicitly opt into the experimental headless KVM platform. The exact target
 # runner overrides the normal cargo-run guard and receives the freshly built ELF.
 kvm = ["run", "--config", "target.x86_64-unknown-trueos.runner=['sh','tools/kvm/run.sh']"]

@@ -28,8 +28,10 @@ pub(super) fn admit(
         tui::request(frontend, name).map_err(String::from)?;
         return Ok(None);
     }
-    let spawner =
-        crate::workers::pick_background_spawner().ok_or("No background worker is ready.")?;
+    let spawner = crate::workers::pick_eff_background_spawner_with_slot()
+        .map(|(_, _, spawner)| spawner)
+        .or_else(crate::workers::pick_background_spawner)
+        .ok_or("No background worker is ready.")?;
     if super::matrix_slots().lock().ids.iter().any(|id| id == name) {
         return Err("Helper slot is occupied.".into());
     }

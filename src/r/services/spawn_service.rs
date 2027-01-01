@@ -682,7 +682,7 @@ fn spawn_ui4_slot4_service_task(spawner: Spawner) -> SpawnAttempt {
 }
 
 fn spawn_ui4_screenshot_service_task(spawner: Spawner) -> SpawnAttempt {
-    spawn_on_worker(spawner, |_worker_spawner| crate::ui4::ui4_screenshot_service_task())
+    spawn_on_eff_worker(spawner, |_worker_spawner| crate::ui4::ui4_screenshot_service_task())
 }
 
 #[cfg(feature = "trueos_h264_encode_stream")]
