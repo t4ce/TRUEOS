@@ -617,7 +617,7 @@ async fn hid_boot_stream_task(
             return;
         }
         Err(InterfaceEndpointError::Usb(err)) => {
-            crate::log_info!(target: "usb";
+            crate::log_important!(target: "usb";
                 "crabusb: hid {} {:04X}:{:04X} interrupt open failed ep=0x{:02X}: {:?}\n",
                 target.kind.as_str(),
                 vendor_id,
@@ -632,7 +632,7 @@ async fn hid_boot_stream_task(
 
     register_hut_stream_device(target.kind, controller_id, slot_id, ep_target);
 
-    crate::log_info!(target: "usb";
+    crate::log_important!(target: "usb";
         "crabusb: hid {} {:04X}:{:04X} ready slot={} if#{} alt={} cfg={} int_in=0x{:02X} mps={} ep_target={} proto={:02X} selected_protocol={} protocol_set={} idle={}\n",
         target.kind.as_str(),
         vendor_id,
@@ -686,7 +686,7 @@ async fn hid_boot_stream_task(
                 let sample = &report[..read.min(report.len())];
                 if first_report_pending {
                     first_report_pending = false;
-                    crate::log_info!(target: "usb";
+                    crate::log_important!(target: "usb";
                         "crabusb: hid {} {:04X}:{:04X} first-report ep=0x{:02X} bytes={:02X?}\n",
                         target.kind.as_str(),
                         vendor_id,
@@ -750,7 +750,7 @@ async fn hid_boot_stream_task(
                 }
             }
             Err(err) => {
-                crate::log_info!(target: "usb";
+                crate::log_important!(target: "usb";
                     "crabusb: hid {} {:04X}:{:04X} stream stop ep=0x{:02X} err={:?}\n",
                     target.kind.as_str(),
                     vendor_id,
