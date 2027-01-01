@@ -1291,6 +1291,19 @@ fn enable_mem_and_bus_master(dev: &pci::PciDevice) {
     pci::config_write_u16(dev.bus, dev.slot, dev.function, VIRTIO_PCI_COMMAND_OFFSET, cmd);
 }
 
+#[inline(always)]
+unsafe fn mmio_read_u16(ptr: *const u16) -> u16 {
+    // Keep MMIO reads on scalar GPRs; KVM cannot emulate AVX loads like vpinsrw on MMIO exits.
+    let val: u32;
+    core::arch::asm!(
+        "movzx {val:e}, word ptr [{ptr}]",
+        ptr = in(reg) ptr,
+        val = out(reg) val,
+        options(nostack, preserves_flags),
+    );
+    val as u16
+}
+
 fn setup_queue_modern(
     common: core::ptr::NonNull<VirtioPciCommonCfg>,
     queue_index: u16,
@@ -1299,7 +1312,7 @@ fn setup_queue_modern(
     unsafe {
         core::ptr::write_volatile(&mut (*common).queue_select, queue_index);
     }
-    let size_max = unsafe { core::ptr::read_volatile(&(*common).queue_size) };
+    let size_max = unsafe { mmio_read_u16(&(*common).queue_size) };
     if size_max == 0 {
         return Err(());
     }
@@ -1337,12 +1350,12 @@ fn setup_queue_modern(
 
     unsafe {
         core::ptr::write_volatile(&mut (*common).queue_enable, 1);
-        if core::ptr::read_volatile(&(*common).queue_enable) != 1 {
+        if mmio_read_u16(&(*common).queue_enable) != 1 {
             return Err(());
         }
     }
 
-    let notify_off = unsafe { core::ptr::read_volatile(&(*common).queue_notify_off) };
+    let notify_off = unsafe { mmio_read_u16(&(*common).queue_notify_off) };
     Ok(VirtQueue::new(size, mem, desc, avail, used, queue_index, notify_off))
 }
 
