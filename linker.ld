@@ -3,9 +3,16 @@ ENTRY(_start)
 KERNEL_OFFSET = 0xffffffff80000000;
 KERNEL_PHYS_BASE = 0x00100000;
 
+/*
+ * W^X: one PT_LOAD per permission class (PF_X=1, PF_W=2, PF_R=4). Every
+ * segment starts on a 4 KiB boundary, so loaders can map each page with its
+ * segment's permissions: code RX, constants R, and writable data RW+NX.
+ */
 PHDRS {
   headers PT_PHDR PHDRS FLAGS(0x4); /* Map the program header table itself. */
-  text    PT_LOAD FILEHDR PHDRS FLAGS(0x7); /* Map ELF header + PHDRs in higher half. */
+  text    PT_LOAD FILEHDR PHDRS FLAGS(0x5); /* ELF header + PHDRs + code: R+X. */
+  rodata  PT_LOAD FLAGS(0x4); /* Constants: R. */
+  data    PT_LOAD FLAGS(0x6); /* Data, boot requests, live-update state, BSS: R+W. */
 }
 
 SECTIONS
@@ -34,20 +41,20 @@ SECTIONS
     *(.rodata*)
     . = ALIGN(0x1000);
     __rodata_end = .;
-  } :text
+  } :rodata
 
   .debug_gdb_scripts : AT(ADDR(.debug_gdb_scripts) - KERNEL_OFFSET) {
     KEEP(*(.debug_gdb_scripts))
-  } :text
+  } :rodata
 
   .eh_frame_hdr : AT(ADDR(.eh_frame_hdr) - KERNEL_OFFSET) {
     KEEP(*(.eh_frame_hdr))
-  } :text
+  } :rodata
 
   .text_padding : AT(ADDR(.text_padding) - KERNEL_OFFSET) {
     . = ALIGN(0x1000);
     LONG(0);
-  } :text
+  } :rodata
 
   . = ALIGN(0x1000);
 
@@ -57,13 +64,13 @@ SECTIONS
     *(.data*)
     . = ALIGN(0x1000);
     __data_end = .;
-  } :text
+  } :data
 
   .limine_requests : AT(ADDR(.limine_requests) - KERNEL_OFFSET) {
     __limine_requests_start = .;
     KEEP(*(.limine_requests))
     __limine_requests_end = .;
-  } :text
+  } :data
 
   /*
    * Keep all file-backed GOT variants ahead of .bss. If one is left as an
@@ -73,12 +80,12 @@ SECTIONS
   .got : AT(ADDR(.got) - KERNEL_OFFSET) {
     *(.got)
     *(.igot)
-  } :text
+  } :data
 
   .got.plt : AT(ADDR(.got.plt) - KERNEL_OFFSET) {
     *(.got.plt)
     *(.igot.plt)
-  } :text
+  } :data
 
   /*
    * A candidate kernel publishes a tiny fixed ABI manifest. The old
@@ -88,7 +95,7 @@ SECTIONS
     __live_update_handoff_start = .;
     KEEP(*(.live_update_handoff))
     __live_update_handoff_end = .;
-  } :text
+  } :data
 
   .live_update_slot ALIGN(8) : AT(ADDR(.live_update_slot) - KERNEL_OFFSET) {
     QUAD(0x545255454F534C55); /* TRUEOSLU */
@@ -97,14 +104,17 @@ SECTIONS
     QUAD(trueos_live_update_ap_entry);
     QUAD(__live_update_handoff_start);
     QUAD(__live_update_handoff_end - __live_update_handoff_start);
-  } :text
+  } :data
 
-  /* Copied verbatim into a temporary PML4 slot during FULLFORGET. */
+  /*
+   * Copied verbatim into a temporary PML4 slot during FULLFORGET and executed
+   * only from that copy, so the in-image bytes may stay non-executable data.
+   */
   .live_update_trampoline ALIGN(16) : AT(ADDR(.live_update_trampoline) - KERNEL_OFFSET) {
     __live_update_trampoline_start = .;
     KEEP(*(.live_update_trampoline))
     __live_update_trampoline_end = .;
-  } :text
+  } :data
 
   .bss : AT(ADDR(.bss) - KERNEL_OFFSET) {
     __bss_start = .;
@@ -118,7 +128,7 @@ SECTIONS
     BYTE(0);
     . = ALIGN(0x1000);
     __bss_end = .;
-  } :text
+  } :data
 
   . = ALIGN(0x1000);
   kernel_end = .;
